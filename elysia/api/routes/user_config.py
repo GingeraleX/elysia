@@ -55,11 +55,29 @@ router = APIRouter()
 
 @router.get("/models")
 async def get_models():
+    """
+    Get all available models grouped by provider.
+    Returns structure: { "provider_name": { "model_id": { "name", "api_keys", "speed", "accuracy" } } }
+    """
     try:
-        return JSONResponse(content={"models": models, "error": ""})
+        # Ensure models dict is properly serialized
+        # Convert all nested dicts to ensure they're JSON-serializable
+        serialized_models = {}
+        for provider_name, provider_models in models.items():
+            serialized_models[provider_name] = {}
+            for model_id, model_data in provider_models.items():
+                serialized_models[provider_name][model_id] = {
+                    "name": model_data.get("name", model_id),
+                    "api_keys": model_data.get("api_keys", []),
+                    "speed": model_data.get("speed", "unknown"),
+                    "accuracy": model_data.get("accuracy", "unknown"),
+                }
+        
+        logger.debug(f"Returning {len(serialized_models)} providers with models")
+        return JSONResponse(content={"models": serialized_models, "error": ""})
     except Exception as e:
-        logger.exception(f"Error in /get_models API")
-        return JSONResponse(content={"models": {}, "error": str(e)})
+        logger.exception(f"Error in /models API")
+        return JSONResponse(content={"models": {}, "error": str(e)}, status_code=500)
 
 
 @router.patch("/frontend_config/{user_id}")
@@ -105,10 +123,28 @@ async def get_current_user_config(
     headers = {"Cache-Control": "no-cache"}
 
     try:
+        # Check if user is initialized
+        if not user_manager.user_exists(user_id):
+            error_msg = f"User {user_id} not initialized. Initialize via POST /init/user/{user_id}"
+            logger.warning(error_msg)
+            return JSONResponse(
+                content={"error": error_msg, "config": {}, "frontend_config": {}, "user_initialized": False},
+                headers=headers,
+                status_code=404,
+            )
+        
         user = await user_manager.get_user_local(user_id)
         config = user["tree_manager"].config.to_json()
         frontend_config = user["frontend_config"].to_json()
 
+    except ValueError as ve:
+        error_msg = f"User {user_id} not initialized. Call POST /init/user/{user_id} first."
+        logger.warning(error_msg)
+        return JSONResponse(
+            content={"error": error_msg, "config": {}, "frontend_config": {}, "user_initialized": False},
+            headers=headers,
+            status_code=404,
+        )
     except Exception as e:
         logger.exception(f"Error in /get_current_user_config API")
         return JSONResponse(
@@ -121,6 +157,7 @@ async def get_current_user_config(
             "error": "",
             "config": config,
             "frontend_config": frontend_config,
+            "user_initialized": True,
         },
         headers=headers,
     )

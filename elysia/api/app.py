@@ -12,6 +12,7 @@ from elysia.api.core.log import logger, set_log_level
 from elysia.api.dependencies.common import get_user_manager
 from elysia.api.middleware.error_handlers import register_error_handlers
 from elysia.api.routes import (
+    auth,
     collections,
     feedback,
     init,
@@ -80,6 +81,7 @@ app.add_middleware(
 register_error_handlers(app)
 
 # Include routers
+app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(init.router, prefix="/init", tags=["init"])
 app.include_router(query.router, prefix="/ws", tags=["websockets"])
 app.include_router(processor.router, prefix="/ws", tags=["websockets"])
