@@ -55,11 +55,29 @@ router = APIRouter()
 
 @router.get("/models")
 async def get_models():
+    """
+    Get all available models grouped by provider.
+    Returns structure: { "provider_name": { "model_id": { "name", "api_keys", "speed", "accuracy" } } }
+    """
     try:
-        return JSONResponse(content={"models": models, "error": ""})
+        # Ensure models dict is properly serialized
+        # Convert all nested dicts to ensure they're JSON-serializable
+        serialized_models = {}
+        for provider_name, provider_models in models.items():
+            serialized_models[provider_name] = {}
+            for model_id, model_data in provider_models.items():
+                serialized_models[provider_name][model_id] = {
+                    "name": model_data.get("name", model_id),
+                    "api_keys": model_data.get("api_keys", []),
+                    "speed": model_data.get("speed", "unknown"),
+                    "accuracy": model_data.get("accuracy", "unknown"),
+                }
+        
+        logger.debug(f"Returning {len(serialized_models)} providers with models")
+        return JSONResponse(content={"models": serialized_models, "error": ""})
     except Exception as e:
-        logger.exception(f"Error in /get_models API")
-        return JSONResponse(content={"models": {}, "error": str(e)})
+        logger.exception(f"Error in /models API")
+        return JSONResponse(content={"models": {}, "error": str(e)}, status_code=500)
 
 
 @router.patch("/frontend_config/{user_id}")
@@ -105,10 +123,28 @@ async def get_current_user_config(
     headers = {"Cache-Control": "no-cache"}
 
     try:
+        # Check if user is initialized
+        if not user_manager.user_exists(user_id):
+            error_msg = f"User {user_id} not initialized. Initialize via POST /init/user/{user_id}"
+            logger.warning(error_msg)
+            return JSONResponse(
+                content={"error": error_msg, "config": {}, "frontend_config": {}, "user_initialized": False},
+                headers=headers,
+                status_code=404,
+            )
+        
         user = await user_manager.get_user_local(user_id)
         config = user["tree_manager"].config.to_json()
         frontend_config = user["frontend_config"].to_json()
 
+    except ValueError as ve:
+        error_msg = f"User {user_id} not initialized. Call POST /init/user/{user_id} first."
+        logger.warning(error_msg)
+        return JSONResponse(
+            content={"error": error_msg, "config": {}, "frontend_config": {}, "user_initialized": False},
+            headers=headers,
+            status_code=404,
+        )
     except Exception as e:
         logger.exception(f"Error in /get_current_user_config API")
         return JSONResponse(
@@ -121,6 +157,7 @@ async def get_current_user_config(
             "error": "",
             "config": config,
             "frontend_config": frontend_config,
+            "user_initialized": True,
         },
         headers=headers,
     )
@@ -146,10 +183,19 @@ async def load_a_config(
         frontend_config = user["frontend_config"]
 
         # check if the user has a valid save location (allow local without API key)
-        if not frontend_config.save_location_client_manager.is_client:
+        if frontend_config.save_location_wcd_url == "" or (
+            frontend_config.save_location_wcd_api_key == ""
+            and not frontend_config.save_location_weaviate_is_local
+        ):
+            raise Exception("WCD URL or API key not found.")
+
+        if frontend_config.save_location_wcd_url == "" or (
+            frontend_config.save_location_wcd_api_key == ""
+            and not frontend_config.save_location_weaviate_is_local
+        ):
             raise Exception(
-                "No valid Weaviate database destination for config load location found. "
-                "Cannot load config from Weaviate database."
+                "No valid destination for config load location found. "
+                "Please update the save location using the /update_save_location API."
             )
 
         # Retrieve the config from the weaviate database
@@ -317,24 +363,24 @@ async def save_config_user(
         user_id (str): Required. The user ID.
         data (SaveConfigUserData): Required. Containing the following attributes:
             name (str): Optional. The name of the config.
-            config (dict): Optional. A dictionary of config values to set, follows the same format as the Settings.configure() method.
-            frontend_config (dict): Optional. A dictionary of frontend config values to set, follows the same format as the FrontendConfig.configure() method.
-            default (bool): Optional. Whether the config is the one currently set for that user (future requests will use these values).
+            settings (dict): Optional. A dictionary of config values to set, follows the same format as the Settings.configure() method.
+            style (str): Optional. The writing style of the agent.
+            agent_description (str): Optional. The description of the agent.
+            end_goal (str): Optional. The end goal of the agent.
+            branch_initialisation (str): Optional. The branch initialisation of the agent.
         user_manager (UserManager): The user manager instance.
 
     Returns:
         JSONResponse: A JSON response with the following attributes:
             error (str): An error message. Empty if no error.
             config (dict): A dictionary of the updated config values.
-            frontend_config (dict): A dictionary of the updated frontend config values.
-            warnings (list): A list of warning messages.
     """
     logger.debug(f"/save_config_user API request received")
     logger.debug(f"User ID: {user_id}")
     logger.debug(f"Config ID: {config_id}")
     logger.debug(f"Name: {data.name}")
     logger.debug(f"Backend Config: {data.config}")
-    logger.debug(f"Frontend Config: {data.frontend_config}")
+    logger.debug(f"Frontend config: {data.frontend_config}")
     logger.debug(f"Default: {data.default}")
 
     warnings = []
@@ -436,10 +482,14 @@ async def save_config_user(
         # storage cluster for configs/conversations is controlled via frontend payload
 
         # Check if the user has a valid save location (allow local without API key)
-        if not user["frontend_config"].save_location_client_manager.is_client:
+        if user["frontend_config"].save_location_wcd_url == "" or (
+            user["frontend_config"].save_location_wcd_api_key == ""
+            and not user["frontend_config"].save_location_weaviate_is_local
+        ):
             warnings.append(
-                "No valid Weaviate database destination for config save location found. "
-                "Config has not been saved to Weaviate database."
+                "No valid destination for config save location found. "
+                "Config has not been saved to Weaviate. "
+                "Saving to Weaviate requires a Config Storage WCD_URL and WCD_API_KEY."
             )
         else:
 
@@ -759,7 +809,14 @@ async def list_configs(
 
         if (
             "frontend_config" not in user
-            or not user["frontend_config"].save_location_client_manager.is_client
+            or "save_location_wcd_url" not in user["frontend_config"].__dict__
+            or "save_location_wcd_api_key" not in user["frontend_config"].__dict__
+            or user["frontend_config"].save_location_wcd_url is None
+            or user["frontend_config"].save_location_wcd_url == ""
+            or (
+                user["frontend_config"].save_location_wcd_api_key in [None, ""]
+                and not user["frontend_config"].save_location_weaviate_is_local
+            )
         ):
             logger.warning(
                 "In /list_configs API, "
@@ -769,6 +826,20 @@ async def list_configs(
             warnings.append(
                 "No valid destination for config location found. "
                 "Cannot show saved configs."
+            )
+            return JSONResponse(
+                content={"error": "", "configs": [], "warnings": warnings},
+                headers=headers,
+            )
+
+        if not user["frontend_config"].save_location_client_manager.is_client:
+            logger.warning(
+                "In /list_configs API, "
+                "Client manager is not connected to a client. "
+                "Returning no error but an empty list of configs."
+            )
+            warnings.append(
+                "Weaviate client is not connected. Cannot show saved configs."
             )
             return JSONResponse(
                 content={"error": "", "configs": [], "warnings": warnings},

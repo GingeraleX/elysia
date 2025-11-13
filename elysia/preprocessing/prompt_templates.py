@@ -207,17 +207,17 @@ class PromptSuggestorPrompt(dspy.Signature):
         desc="Example objects to help you understand the data.", format=list[dict]
     )
 
+class PromptSuggestorPrompt(dspy.Signature):
+    # ... (inputs remain the same) ...
+
     prompt_suggestions: list[str] = dspy.OutputField(
         desc="""
         A list of prompts that would be useful for the user to use to query the data.
+        IMPORTANT: GENERATE THESE QUESTIONS IN ITALIAN.
         These should be in the form of a question that the user could ask to get information about the data.
         These prompts should be around 5-10 words long.
-        They should show actual understanding of the data, and not just be a generic question.
+        They should show actual understanding of the data.
         Use no formatting, just the plain text of the prompt.
-        Aim to impress the user with your understanding of the data, and generate interesting and meaningful questions.
-        Also aim to create questions that will help the user dive deeper into their data.
-        Look for interactions between the fields, and connections that the user may not see themselves.
-        Produce 10 questions.
-        The prompts should either: specifically reference the collection, or be specific enough to the data that at a glance someone would recognise the data.
+        Produce 10 questions IN ITALIAN (e.g., "Qual è il fatturato totale?", "Chi sono i dipendenti?").
         """
     )

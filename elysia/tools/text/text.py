@@ -18,6 +18,9 @@ from elysia.tools.text.prompt_templates import (
 from elysia.tree.objects import TreeData
 from elysia.util.client import ClientManager
 
+# --- IMPORT THE BRAIN ---
+from elysia.api.core.brain import format_environment_context, BRAIN_SYSTEM_INSTRUCTION
+
 
 class CitedSummarizer(Tool):
     def __init__(self, **kwargs):
@@ -55,18 +58,28 @@ class CitedSummarizer(Tool):
         client_manager: ClientManager | None = None,
         **kwargs,
     ):
+        # --- BRAIN INTEGRATION ---
+        # 1. Transform the environment using the Brain's parser
+        # This decodes the JSON raw_details from importer.py into readable text
+        supercharged_context = format_environment_context(tree_data.environment)
+
         summarizer = ElysiaChainOfThought(
             CitedSummarizingPrompt,
             tree_data=tree_data,
             reasoning=False,
             impossible=False,
-            environment=True,
+            # We set environment=False to bypass the default generic formatter
+            # because we are supplying a superior one manually.
+            environment=False, 
             tasks_completed=True,
             message_update=False,
         )
 
+        # 2. Inject the Brain's context and System Instructions into dspy
         summary = await summarizer.aforward(
             lm=base_lm,
+            context=supercharged_context,
+            instructions=BRAIN_SYSTEM_INSTRUCTION
         )
 
         yield TextWithCitations(
@@ -113,16 +126,23 @@ class Summarizer(Tool):
         client_manager: ClientManager | None = None,
         **kwargs,
     ):
+        # --- BRAIN INTEGRATION ---
+        supercharged_context = format_environment_context(tree_data.environment)
+
         summarizer = ElysiaChainOfThought(
             SummarizingPrompt,
             tree_data=tree_data,
-            environment=True,
+            # Bypass default environment formatting
+            environment=False,
             tasks_completed=True,
             message_update=False,
         )
 
+        # Inject Brain context
         summary = await summarizer.aforward(
             lm=base_lm,
+            context=supercharged_context,
+            instructions=BRAIN_SYSTEM_INSTRUCTION
         )
 
         yield TextWithTitle(text=summary.summary, title=summary.subtitle)
@@ -147,17 +167,33 @@ class TextResponse(Tool):
         client_manager: ClientManager | None = None,
         **kwargs,
     ):
+        # Note: TextResponse usually relies more on conversation history
+        # than retrieved documents, but if documents exist, we should use the Brain.
+        
+        has_docs = not tree_data.environment.is_empty()
+        custom_context = None
+        custom_instructions = None
+
+        if has_docs:
+            custom_context = format_environment_context(tree_data.environment)
+            custom_instructions = BRAIN_SYSTEM_INSTRUCTION
+
         text_response = ElysiaChainOfThought(
             TextResponsePrompt,
             tree_data=tree_data,
-            environment=True,
+            # If we have docs, use Brain (env=False), otherwise default (env=True/False doesn't matter much if empty)
+            environment=not has_docs, 
             tasks_completed=True,
             message_update=False,
         )
 
-        output = await text_response.aforward(
-            lm=base_lm,
-        )
+        # Conditionally pass arguments only if we have data to supercharge
+        kwargs_to_pass = {"lm": base_lm}
+        if has_docs:
+            kwargs_to_pass["context"] = custom_context
+            kwargs_to_pass["instructions"] = custom_instructions
+
+        output = await text_response.aforward(**kwargs_to_pass)
 
         yield Response(text=output.response)
 

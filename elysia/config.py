@@ -115,7 +115,6 @@ def is_api_key(key: str) -> bool:
         or key.lower().endswith("_access_key_id")
         or key.lower().endswith("_secret_access_key")
         or key.lower().endswith("_region_name")
-        or key.lower().endswith("_token")
     )
 
 
@@ -161,16 +160,6 @@ class Settings:
         self.WEAVIATE_IS_LOCAL: bool = False
         self.LOCAL_WEAVIATE_PORT: int = 8080
         self.LOCAL_WEAVIATE_GRPC_PORT: int = 50051
-
-        # Custom connection settings
-        self.WEAVIATE_IS_CUSTOM: bool = False
-        self.CUSTOM_HTTP_HOST: str | None = None
-        self.CUSTOM_HTTP_PORT: int = 8080
-        self.CUSTOM_HTTP_SECURE: bool = False
-        self.CUSTOM_GRPC_HOST: str | None = None
-        self.CUSTOM_GRPC_PORT: int = 50051
-        self.CUSTOM_GRPC_SECURE: bool = False
-
         self.MODEL_API_BASE: str | None = None
 
         self.API_KEYS: dict[str, str] = {}
@@ -261,16 +250,6 @@ class Settings:
         self.WEAVIATE_IS_LOCAL = os.getenv("WEAVIATE_IS_LOCAL", "False") == "True"
         self.LOCAL_WEAVIATE_PORT = os.getenv("LOCAL_WEAVIATE_PORT", 8080)
         self.LOCAL_WEAVIATE_GRPC_PORT = os.getenv("LOCAL_WEAVIATE_GRPC_PORT", 50051)
-
-        # Custom connection settings from environment
-        self.WEAVIATE_IS_CUSTOM = os.getenv("WEAVIATE_IS_CUSTOM", "False") == "True"
-        self.CUSTOM_HTTP_HOST = os.getenv("CUSTOM_HTTP_HOST", None)
-        self.CUSTOM_HTTP_PORT = int(os.getenv("CUSTOM_HTTP_PORT", 8080))
-        self.CUSTOM_HTTP_SECURE = os.getenv("CUSTOM_HTTP_SECURE", "False") == "True"
-        self.CUSTOM_GRPC_HOST = os.getenv("CUSTOM_GRPC_HOST", None)
-        self.CUSTOM_GRPC_PORT = int(os.getenv("CUSTOM_GRPC_PORT", 50051))
-        self.CUSTOM_GRPC_SECURE = os.getenv("CUSTOM_GRPC_SECURE", "False") == "True"
-
         self.set_api_keys_from_env()
 
     def set_api_keys_from_env(self):
@@ -366,15 +345,7 @@ class Settings:
                 - weaviate_is_local (bool): Whether the Weaviate cluster is local.
                 - local_weaviate_port (int): The port to use for the local Weaviate cluster.
                 - local_weaviate_grpc_port (int): The gRPC port to use for the local Weaviate cluster.
-                - weaviate_is_custom (bool): Whether to use custom connection parameters.
-                - custom_http_host (str): HTTP host for custom Weaviate connection.
-                - custom_http_port (int): HTTP port for custom connection. Defaults to 8080.
-                - custom_http_secure (bool): Use HTTPS for custom connection. Defaults to False.
-                - custom_grpc_host (str): gRPC host for custom Weaviate connection.
-                - custom_grpc_port (int): gRPC port for custom connection. Defaults to 50051.
-                - custom_grpc_secure (bool): Use secure gRPC for custom connection. Defaults to False.
                 - logging_level (str): The logging level to use. e.g. "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"
-                - api_keys (dict): A dictionary of API keys to set. E.g. `{"openai_apikey": "..."}`.
                 - use_feedback (bool): EXPERIMENTAL. Whether to use feedback from previous runs of the tree.
                     If True, the tree will use TrainingUpdate objects that have been saved in previous runs of the decision tree.
                     These are implemented via few-shot examples for the decision node.
@@ -465,35 +436,6 @@ class Settings:
         if "local_weaviate_grpc_port" in kwargs:
             self.LOCAL_WEAVIATE_GRPC_PORT = kwargs["local_weaviate_grpc_port"]
             kwargs.pop("local_weaviate_grpc_port")
-
-        # Custom connection settings
-        if "weaviate_is_custom" in kwargs:
-            self.WEAVIATE_IS_CUSTOM = kwargs["weaviate_is_custom"]
-            kwargs.pop("weaviate_is_custom")
-
-        if "custom_http_host" in kwargs:
-            self.CUSTOM_HTTP_HOST = kwargs["custom_http_host"]
-            kwargs.pop("custom_http_host")
-
-        if "custom_http_port" in kwargs:
-            self.CUSTOM_HTTP_PORT = kwargs["custom_http_port"]
-            kwargs.pop("custom_http_port")
-
-        if "custom_http_secure" in kwargs:
-            self.CUSTOM_HTTP_SECURE = kwargs["custom_http_secure"]
-            kwargs.pop("custom_http_secure")
-
-        if "custom_grpc_host" in kwargs:
-            self.CUSTOM_GRPC_HOST = kwargs["custom_grpc_host"]
-            kwargs.pop("custom_grpc_host")
-
-        if "custom_grpc_port" in kwargs:
-            self.CUSTOM_GRPC_PORT = kwargs["custom_grpc_port"]
-            kwargs.pop("custom_grpc_port")
-
-        if "custom_grpc_secure" in kwargs:
-            self.CUSTOM_GRPC_SECURE = kwargs["custom_grpc_secure"]
-            kwargs.pop("custom_grpc_secure")
 
         if "weaviate_url" in kwargs:
             self.WCD_URL = kwargs["weaviate_url"]
@@ -592,11 +534,6 @@ class Settings:
             out += f"Model API base: {self.MODEL_API_BASE}\n"
         else:
             out += "Model API base: not set\n"
-        if "WEAVIATE_IS_CUSTOM" in dir(self):
-            out += f"Weaviate is custom: {self.WEAVIATE_IS_CUSTOM}\n"
-            if self.WEAVIATE_IS_CUSTOM:
-                out += f"Custom HTTP: {self.CUSTOM_HTTP_HOST}:{self.CUSTOM_HTTP_PORT} (secure: {self.CUSTOM_HTTP_SECURE})\n"
-                out += f"Custom gRPC: {self.CUSTOM_GRPC_HOST}:{self.CUSTOM_GRPC_PORT} (secure: {self.CUSTOM_GRPC_SECURE})\n"
         return out
 
     def to_json(self):
@@ -633,9 +570,6 @@ class Settings:
             "weaviate_is_local": self.WEAVIATE_IS_LOCAL,
             "local_weaviate_port": self.LOCAL_WEAVIATE_PORT != 8080,
             "local_weaviate_grpc_port": self.LOCAL_WEAVIATE_GRPC_PORT != 50051,
-            "weaviate_is_custom": self.WEAVIATE_IS_CUSTOM,
-            "custom_http_host": self.CUSTOM_HTTP_HOST is not None,
-            "custom_grpc_host": self.CUSTOM_GRPC_HOST is not None,
         }
 
 
@@ -693,58 +627,19 @@ class ElysiaKeyManager:
         # save existing env
         self.existing_env = deepcopy(os.environ)
 
-        items_to_remove = []
-        for key in os.environ:
-            if is_api_key(key):
-                items_to_remove.append(key)
-
-        for key in items_to_remove:
-            del os.environ[key]
-
-        if (
-            "MODEL_API_BASE" in dir(self.settings)
-            and self.settings.MODEL_API_BASE is not None
-        ):
-            os.environ["MODEL_API_BASE"] = self.settings.MODEL_API_BASE
-
-        if "WCD_URL" in dir(self.settings) and self.settings.WCD_URL is not None:
-            os.environ["WCD_URL"] = self.settings.WCD_URL
-        if (
-            "WCD_API_KEY" in dir(self.settings)
-            and self.settings.WCD_API_KEY is not None
-        ):
-            os.environ["WCD_API_KEY"] = self.settings.WCD_API_KEY
-        if (
-            "WEAVIATE_IS_LOCAL" in dir(self.settings)
-            and self.settings.WEAVIATE_IS_LOCAL is not None
-        ):
-            os.environ["WEAVIATE_IS_LOCAL"] = str(self.settings.WEAVIATE_IS_LOCAL)
-        if (
-            "LOCAL_WEAVIATE_PORT" in dir(self.settings)
-            and self.settings.LOCAL_WEAVIATE_PORT is not None
-        ):
-            os.environ["LOCAL_WEAVIATE_PORT"] = str(self.settings.LOCAL_WEAVIATE_PORT)
-        if (
-            "LOCAL_WEAVIATE_GRPC_PORT" in dir(self.settings)
-            and self.settings.LOCAL_WEAVIATE_GRPC_PORT is not None
-        ):
-            os.environ["LOCAL_WEAVIATE_GRPC_PORT"] = str(
-                self.settings.LOCAL_WEAVIATE_GRPC_PORT
-            )
+        # blank out the environ except for certain values
+        os.environ = {
+            "MODEL_API_BASE": self.settings.MODEL_API_BASE,
+            "WCD_URL": self.settings.WCD_URL,
+            "WCD_API_KEY": self.settings.WCD_API_KEY,
+            "WEAVIATE_IS_LOCAL": str(self.settings.WEAVIATE_IS_LOCAL),
+            "LOCAL_WEAVIATE_PORT": str(self.settings.LOCAL_WEAVIATE_PORT),
+            "LOCAL_WEAVIATE_GRPC_PORT": str(self.settings.LOCAL_WEAVIATE_GRPC_PORT),
+        }
 
         # update all api keys in env
-        warning_api_keys = []
         for api_key, value in self.settings.API_KEYS.items():
-            if isinstance(value, str):
-                os.environ[api_key.upper()] = value
-            else:
-                warning_api_keys.append(api_key)
-
-        if len(warning_api_keys) > 0:
-            self.settings.logger.warning(
-                f"The following API keys are either not found or not strings: {', '.join(warning_api_keys)}. "
-                "These have been ignored. Please ensure the API keys in the settings are available and strings."
-            )
+            os.environ[api_key.upper()] = value
 
         pass
 
@@ -867,17 +762,15 @@ def load_lm(
     if provider is None or lm_name is None:
         raise ValueError("Provider and LM name must be set")
 
+    api_base = model_api_base if provider == "ollama" else None
     full_lm_name = f"{provider}/{lm_name}"
 
     if lm_name.startswith("o1") or lm_name.startswith("o3"):
         return LM(
-            model=full_lm_name,
-            api_base=model_api_base,
-            max_tokens=8000,
-            temperature=1.0,
+            model=full_lm_name, api_base=api_base, max_tokens=8000, temperature=1.0
         )
 
-    return LM(model=full_lm_name, api_base=model_api_base, max_tokens=8000)
+    return LM(model=full_lm_name, api_base=api_base, max_tokens=8000)
 
 
 # global settings that should never be used by the frontend
@@ -918,13 +811,6 @@ def configure(**kwargs) -> None:
             - weaviate_is_local (bool): Whether the Weaviate cluster is local.
             - local_weaviate_port (int): The port to use for the local Weaviate cluster.
             - local_weaviate_grpc_port (int): The gRPC port to use for the local Weaviate cluster.
-            - weaviate_is_custom (bool): Whether to use custom connection parameters.
-            - custom_http_host (str): HTTP host for custom Weaviate connection.
-            - custom_http_port (int): HTTP port for custom connection. Defaults to 8080.
-            - custom_http_secure (bool): Use HTTPS for custom connection. Defaults to False.
-            - custom_grpc_host (str): gRPC host for custom Weaviate connection.
-            - custom_grpc_port (int): gRPC port for custom connection. Defaults to 50051.
-            - custom_grpc_secure (bool): Use secure gRPC for custom connection. Defaults to False.
             - logging_level (str): The logging level to use. e.g. "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"
             - use_feedback (bool): EXPERIMENTAL. Whether to use feedback from previous runs of the tree.
                 If True, the tree will use TrainingUpdate objects that have been saved in previous runs of the decision tree.

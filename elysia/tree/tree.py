@@ -1,3 +1,4 @@
+import os
 import inspect
 import json
 import time
@@ -41,6 +42,8 @@ from elysia.tools.retrieval.aggregate import Aggregate
 from elysia.tools.retrieval.query import Query
 from elysia.tools.visualisation.visualise import Visualise
 from elysia.tools.postprocessing.summarise_items import SummariseItems
+from elysia.tools.business.analyst import CorporateAnalyst
+
 from elysia.tools.text.text import (
     FakeTextResponse,
     CitedSummarizer,
@@ -248,22 +251,81 @@ class Tree:
         self.add_tool(SummariseItems, branch_id="search", from_tool_ids=["query"])
 
     def one_branch_init(self) -> None:
+        from elysia.tools.business.analyst import CorporateAnalyst
+
+        # 1. ROOT BRANCH - ISTRUZIONI COMPLETE IN ITALIANO
         self.add_branch(
             root=True,
             branch_id="base",
             instruction="""
-            Choose a base-level task based on the user's prompt and available information.
-            Decide based on the tools you have available as well as their descriptions.
-            Read them thoroughly and match the actions to the user prompt.
+            Sei un Router Intelligente. Analizza la richiesta dell'utente e scegli lo strumento migliore.
+            
+            REGOLE CRITICHE:
+            1. Se l'utente chiede "Chi sei?", "Cosa fai?" o dettagli sull'azienda: DEVI USARE 'query'.
+               (La tua identità è definita nei documenti, non nella tua conoscenza di base).
+            2. Se l'utente chiede dati (fatturato, staff, procedure): USA 'query'.
+            3. Usa 'text_response' SOLO per saluti semplici ("Ciao", "Grazie").
+            4. Se hai già cercato (query) e trovato dati, usa 'corporate_analyst' per rispondere.
+
+            IMPORTANTE:
+            Il campo 'reasoning' (il tuo pensiero) DEVE ESSERE SCRITTO IN ITALIANO.
+            Esempio: "Cerco nel database i dettagli sui costi dei fornitori..."
+            NON scrivere in inglese ("I will query...").
             """,
-            status="Choosing a base-level task...",
+            status="Analisi richiesta...",
         )
+        
+        # 2. AGGIUNTA TOOL STANDARD
         self.add_tool(branch_id="base", tool=CitedSummarizer)
-        self.add_tool(branch_id="base", tool=FakeTextResponse)
         self.add_tool(branch_id="base", tool=Aggregate)
-        self.add_tool(branch_id="base", tool=Query, summariser_in_tree=True)
         self.add_tool(branch_id="base", tool=Visualise)
+        self.add_tool(branch_id="base", tool=FakeTextResponse) 
+        self.add_tool(branch_id="base", tool=Query, summariser_in_tree=True)
         self.add_tool(SummariseItems, branch_id="base", from_tool_ids=["query"])
+        
+        # 3. AGGIUNTA DEL "BRAIN" (CorporateAnalyst)
+        self.add_tool(
+            CorporateAnalyst, 
+            branch_id="base", 
+            from_tool_ids=["query"] 
+        )
+
+        # 4. OVERRIDE DESCRIZIONI E STATUS (TRADUZIONE TOTALE)
+        # Qui forziamo i messaggi di caricamento e le regole dei tool in Italiano
+        
+        # Tool: QUERY
+        if "query" in self.tools:
+            self.tools["query"].status = "Sto interrogando il database vettoriale..."
+            self.tools["query"].description = """
+            USARE SEMPRE PER PRIMO per qualsiasi domanda sull'azienda, sui dati, O SULL'IDENTITÀ ("Chi sei?", "Chi è Aurora Studio?").
+            Cerca nella Knowledge Base vettoriale per trovare la risposta.
+            Non rispondere mai a domande sull'identità senza prima aver cercato qui.
+            """
+
+        # Tool: TEXT RESPONSE (Chit-chat)
+        if "text_response" in self.tools:
+            self.tools["text_response"].status = "Sto scrivendo la risposta..."
+            self.tools["text_response"].description = """
+            USARE SOLO per saluti vuoti (es. "Ciao", "Buongiono", "Grazie").
+            NON USARE per domande tipo "Chi sei?" o "Cosa sai fare?".
+            NON USARE se servono informazioni aziendali.
+            """
+
+        # Tool: CORPORATE ANALYST (Il cervello business)
+        if "corporate_analyst" in self.tools:
+            self.tools["corporate_analyst"].status = "Analisi dei dati aziendali in corso..."
+
+        # Tool: AGGREGATE
+        if "aggregate" in self.tools:
+            self.tools["aggregate"].status = "Sto aggregando i dati statistici..."
+
+        # Tool: VISUALISE
+        if "visualise" in self.tools:
+            self.tools["visualise"].status = "Generazione grafico..."
+            
+        # Tool: SUMMARISE ITEMS
+        if "query_postprocessing" in self.tools: 
+             self.tools["query_postprocessing"].status = "Sintesi dei singoli documenti..."
 
     def empty_init(self) -> None:
         self.add_branch(
@@ -1445,13 +1507,37 @@ class Tree:
         """
 
         if client_manager is None:
+            # --- PATCH: FORCE GOOGLE HEADER FOR WEAVIATE ---
+            # Weaviate GRPC requires 'X-Goog-Api-Key', but env usually has 'GOOGLE_API_KEY'
+            
+            # 1. Copy existing keys
+            api_keys_payload = self.settings.API_KEYS.copy()
+            
+            # 2. Find the key (check Settings first, then OS Env as fallback)
+            google_key = api_keys_payload.get("GOOGLE_API_KEY")
+            if not google_key:
+                google_key = os.getenv("GOOGLE_API_KEY")
+            
+            # 3. Inject the specific header Weaviate demands
+            if google_key:
+                api_keys_payload["X-Goog-Api-Key"] = google_key
+                # Add these aliases just to be safe
+                api_keys_payload["X-Goog-Vertex-Api-Key"] = google_key
+                api_keys_payload["X-Goog-Studio-Api-Key"] = google_key
+            
+            # 4. Initialize Client Manager with the patched keys
             client_manager = ClientManager(
                 wcd_url=self.settings.WCD_URL,
                 wcd_api_key=self.settings.WCD_API_KEY,
                 logger=self.settings.logger,
                 client_timeout=None,
-                **self.settings.API_KEYS,
+                **api_keys_payload, 
             )
+            # -----------------------------------------------
+            
+            close_clients_after_completion = True
+        else:
+            close_clients_after_completion = False
 
         # If training route is provided, split it into a list
         if training_route != "":
