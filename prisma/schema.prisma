@@ -27,7 +27,7 @@ model Tenant {
   whitelabeling       Json?
   users               User[]
   subscriptions       Subscription[]
-  config              TenantConfig?
+  configs             TenantConfig[]
   createdAt           DateTime         @default(now())
   updatedAt           DateTime         @updatedAt
 }
@@ -56,15 +56,30 @@ model TenantConfig {
   // CONFIG METADATA
   // ============================================
   name                     String    @default("Default Configuration")
+  default                  Boolean   @default(false)  // Mark this as the default config for the tenant
   settings                 String?   // JSON string: {WEAVIATE_IS_LOCAL, WCD_URL, BASE_PROVIDER, BASE_MODEL, COMPLEX_PROVIDER, COMPLEX_MODEL, API_KEYS, ...}
+  
+  // ============================================
+  // WEAVIATE STORAGE CONFIGURATION
+  // ============================================
+  weaviateStorageUrl       String    @default("http://localhost:8080")  // URL for storing configs & conversations
+  weaviateStorageApiKey    String?   // API key for storage cluster
+  saveConfigs              Boolean   @default(true)   // Whether to save configs to Weaviate
+  saveConversations        Boolean   @default(true)   // Whether to save conversations to Weaviate
+  configCollectionId       String?   // Weaviate collection ID for configs
+  conversationCollectionId String?   // Weaviate collection ID for conversations
   
   // ============================================
   // WEAVIATE CONFIGURATION
   // ============================================
   weaviateUrl              String    @default("http://localhost:8080")
-  weaviateApiKey           String?
+  weaviateApiKey           String?   // API key for main Weaviate cluster
   weaviateCollectionName   String    @default("documents")
   weaviateTenancyField     String    @default("tenant_id")    // Property used to filter by tenant in Weaviate
+  weaviateTreeTimeout      Int       @default(0)    // Tree timeout in milliseconds
+  weaviateClientTimeout    Int       @default(0)    // Client timeout in milliseconds
+  weaviateGrpcPort         Int       @default(50051)  // gRPC port for Weaviate
+  weaviateGrpcHost         String    @default("localhost")  // gRPC host for Weaviate
   
   // ============================================
   // LLM/MODEL CONFIGURATION
@@ -140,3 +155,43 @@ model OwnerSettings {
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
 }
+
+model DataCollection {
+  id                    String    @id @default(uuid())
+  tenantId              String
+  weaviateCollectionName String  @unique  // The actual Weaviate collection name
+  displayName           String              // User-friendly name for the UI
+  description           String?
+  recordCount           Int       @default(0)
+  embedderProvider      String              // openai, local, anthropic
+  embedderModel         String
+  vectorField           String              // The field that was vectorized
+  weaviateDimension     Int?                // Vector dimensions
+  status                String    @default("active") // active, archived, deleted
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  @@index([tenantId])
+  @@index([weaviateCollectionName])
+}
+
+model DataImport {
+  id                    String    @id @default(uuid())
+  tenantId              String
+  collectionId          String?   // Reference to DataCollection
+  fileName              String
+  fileSize              Int
+  recordCount           Int
+  embedderProvider      String
+  embedderModel         String
+  status                String    @default("pending") // pending, processing, completed, failed
+  progress              Int       @default(0) // 0-100
+  errorMessage          String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  @@index([tenantId])
+  @@index([status])
+}
+
+
