@@ -5,6 +5,7 @@ import { jwt } from "@elysiajs/jwt";
 import { PrismaClient } from "@prisma/client";
 import * as bcrypt from "bcrypt";
 import createSettingsRoutes from "./routes/settings";
+import createDataImportRoutes from "./routes/data-import";
 
 // Initialize Prisma client
 const prisma = new PrismaClient();
@@ -51,17 +52,33 @@ const app = new Elysia()
   // ============================================
 
   // Register endpoint
-  .post("/auth/register", async ({ body, prisma }) => {
+  .post("/auth/register", async ({ body, prisma, set }) => {
     try {
       const { email, password, company_name } = body as RegisterRequest;
 
       // Validate input
       if (!email || !password) {
-        throw new Error("Email and password are required");
+        set.status = 400;
+        return {
+          success: false,
+          message: "Email and password are required",
+        };
       }
 
       if (password.length < 6) {
-        throw new Error("Password must be at least 6 characters");
+        set.status = 400;
+        return {
+          success: false,
+          message: "Password must be at least 6 characters",
+        };
+      }
+
+      if (!/(?=.*[a-zA-Z])(?=.*\d)/.test(password)) {
+        set.status = 400;
+        return {
+          success: false,
+          message: "Password must contain both letters and numbers",
+        };
       }
 
       // Check if user already exists
@@ -70,7 +87,11 @@ const app = new Elysia()
       });
 
       if (existingUser) {
-        throw new Error("Registration failed");
+        set.status = 400;
+        return {
+          success: false,
+          message: "User already exists with this email",
+        };
       }
 
       // Hash password
@@ -106,10 +127,21 @@ const app = new Elysia()
         message: "User registered successfully",
         tenant_id: tenant.id,
         user_id: user.id,
+        user: {
+          id: user.id,
+          email: user.email,
+          role: user.role,
+          tenantId: user.tenantId,
+        },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Registration failed";
-      throw new Error(message);
+      console.error("[AUTH] Registration error:", message);
+      set.status = 500;
+      return {
+        success: false,
+        message: "Registration failed. Please try again.",
+      };
     }
   }, {
     body: t.Object({
@@ -120,13 +152,17 @@ const app = new Elysia()
   })
 
   // Login endpoint
-  .post("/auth/login", async ({ body, jwt }) => {
+  .post("/auth/login", async ({ body, jwt, prisma, set }) => {
     try {
       const { email, password } = body as LoginRequest;
 
       // Validate input
       if (!email || !password) {
-        throw new Error("Invalid email or password");
+        set.status = 400;
+        return {
+          success: false,
+          message: "Email and password are required",
+        };
       }
 
       // Find user by email
@@ -136,23 +172,32 @@ const app = new Elysia()
       });
 
       if (!user) {
-        throw new Error("Invalid email or password");
+        set.status = 401;
+        return {
+          success: false,
+          message: "Invalid email or password",
+        };
       }
 
       // Verify password
       const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
       if (!isPasswordValid) {
-        throw new Error("Invalid email or password");
+        set.status = 401;
+        return {
+          success: false,
+          message: "Invalid email or password",
+        };
       }
 
       // Create JWT token
       const token = await jwt.sign({
         userId: user.id,
         email: user.email,
-        tenantId: user.tenantId,
         role: user.role,
+        tenantId: user.tenantId,
       });
 
+      set.status = 200;
       return {
         success: true,
         access_token: token,
@@ -163,12 +208,16 @@ const app = new Elysia()
           email: user.email,
           role: user.role,
           tenantId: user.tenantId,
-          tenantName: user.tenant?.name,
         },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Login failed";
-      throw new Error(message);
+      console.error("[AUTH] Login error:", message);
+      set.status = 500;
+      return {
+        success: false,
+        message: "Login failed. Please try again.",
+      };
     }
   }, {
     body: t.Object({
@@ -200,8 +249,8 @@ const app = new Elysia()
       });
 
       if (user) {
-        // Real authenticated user - get their tenant config
-        let config = await prisma.tenantConfig.findUnique({
+        // Real authenticated user - get their tenant config (get first/default)
+        let config = await prisma.tenantConfig.findFirst({
           where: { tenantId: user.tenantId },
         });
 
@@ -444,22 +493,84 @@ const app = new Elysia()
     try {
       const { user_id } = params;
 
+      console.log(`\n📋 FETCHING COLLECTIONS FOR USER: ${user_id}`);
+
       const user = await prisma.user.findUnique({
         where: { id: user_id },
+        include: { tenant: true },
       });
 
       if (!user) {
-        return { error: "User not found", collections: [] };
+        console.warn(`⚠️  User not found (might be guest): ${user_id}`);
+        console.log(`Guest users have no persistent collections`);
+        return { 
+          error: "", 
+          collections: [],
+          warnings: ["Guest mode - collections are not persisted"],
+        };
       }
 
-      // TODO: Implement collections retrieval from Weaviate
-      // For now, return empty array
+      const tenantId = user.tenantId;
+      console.log(`✅ User belongs to tenant: ${tenantId}`);
+
+      // Get tenant config to access Weaviate
+      const tenantConfig = await prisma.tenantConfig.findFirst({
+        where: { tenantId },
+      });
+
+      if (!tenantConfig) {
+        console.error(`❌ No tenant config for tenant: ${tenantId}`);
+        return { error: "Tenant not configured", collections: [] };
+      }
+
+      console.log(`📊 Fetching data collections from database...`);
+
+      // Get all data collections for this tenant from our database
+      const dataCollections = await prisma.dataCollection.findMany({
+        where: { tenantId },
+      });
+
+      console.log(`✅ Found ${dataCollections.length} data collections in database`);
+
+      // Transform to response format
+      const collections = dataCollections.map((dc) => ({
+        collection_id: dc.id,
+        weaviate_collection_name: dc.weaviateCollectionName,
+        display_name: dc.displayName || dc.weaviateCollectionName,
+        record_count: dc.recordCount,
+        embedder_provider: dc.embedderProvider,
+        embedder_model: dc.embedderModel,
+        vector_field: dc.vectorField,
+        status: dc.status,
+        created_at: dc.createdAt?.toISOString(),
+        updated_at: dc.updatedAt?.toISOString(),
+      }));
+
+      const warnings: string[] = [];
+      if (collections.length === 0) {
+        warnings.push("No collections found for this tenant");
+      }
+
+      console.log(`\n${'='.repeat(60)}`);
+      console.log(`📋 COLLECTIONS LIST RESPONSE`);
+      console.log(`${'='.repeat(60)}`);
+      collections.forEach((c, i) => {
+        console.log(`[${i + 1}] ${c.display_name}`);
+        console.log(`    Weaviate Collection: ${c.weaviate_collection_name}`);
+        console.log(`    Records: ${c.record_count}`);
+        console.log(`    Status: ${c.status}`);
+      });
+      console.log(`${'='.repeat(60)}\n`);
+
       return {
-        collections: [],
-        count: 0,
+        collections,
+        count: collections.length,
+        tenant_id: tenantId,
+        warnings,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get collections";
+      console.error(`❌ Error fetching collections:`, message);
       return { error: message, collections: [] };
     }
   })
@@ -539,7 +650,7 @@ const app = new Elysia()
           config_id: config.id,
           name: config.name || "Default Configuration",
           last_update_time: config.updatedAt?.toISOString() || new Date().toISOString(),
-          default: true,
+          default: config.default || false,  // Use actual default field from DB!
         })),
         warnings: [],
       };
@@ -582,8 +693,8 @@ const app = new Elysia()
         };
       }
 
-      // Get tenant config
-      let config = await prisma.tenantConfig.findUnique({
+      // Get tenant config (get first/default)
+      let config = await prisma.tenantConfig.findFirst({
         where: { tenantId: user.tenantId },
       });
 
@@ -730,48 +841,103 @@ const app = new Elysia()
         updatedAt: new Date(),
       };
 
+      // Add Elysia Storage Configuration from frontend_config
+      if (data.frontend_config) {
+        updateData.weaviateStorageUrl = data.frontend_config.save_location_wcd_url;
+        updateData.weaviateStorageApiKey = data.frontend_config.save_location_wcd_api_key;
+        updateData.saveConfigs = data.frontend_config.save_configs_to_weaviate !== false;
+        updateData.saveConversations = data.frontend_config.save_trees_to_weaviate !== false;
+        updateData.weaviateGrpcPort = data.frontend_config.save_location_weaviate_grpc_port || 50051;
+        updateData.weaviateGrpcHost = data.frontend_config.save_location_weaviate_grpc_host || "localhost";
+        updateData.weaviateTreeTimeout = data.frontend_config.save_location_local_weaviate_port || 0;
+        updateData.weaviateClientTimeout = data.frontend_config.save_location_local_weaviate_grpc_port || 0;
+      }
+
+      // If marking as default, unmark other configs first
+      if (data.default === true) {
+        await prisma.tenantConfig.updateMany({
+          where: { tenantId: user.tenantId },
+          data: { default: false },
+        });
+        updateData.default = true;
+      } else if (data.default === false) {
+        updateData.default = false;
+      }
+
       // Save settings if provided
       if (data.config?.settings) {
         updateData.settings = JSON.stringify(data.config.settings);
       }
 
-      const config = await prisma.tenantConfig.update(
-        {
-          where: { tenantId: user.tenantId },
-          data: updateData,
-        }
-      ).catch(async () => {
-        // If config doesn't exist, create it with ALL required fields
-        const createData: any = {
-          tenantId: user.tenantId,
-          name: data.name || data.config?.name || "Default Configuration",
-          modelProvider: data.config?.modelProvider || "openai",
-          modelName: data.config?.modelName || "gpt-4-turbo",
-          weaviateUrl: data.config?.weaviateUrl || "http://localhost:8080",
-          weaviateApiKey: data.config?.weaviateApiKey || null,
-          weaviateCollectionName: "documents",
-          weaviateTenancyField: "tenant_id",
-          enableVectorSearch: true,
-          enableAiFeatures: true,
-          maxTokensPerRequest: 2000,
-          maxDocumentsPerQuery: 100,
-          canAccessExternalApis: false,
-          canInviteUsers: true,
-        };
+      // Parse and validate numeric fields
+      if (data.frontend_config) {
+        // Convert string numbers to integers
+        const grpcPort = parseInt(String(data.frontend_config.save_location_weaviate_grpc_port)) || 50051;
+        const treeTimeout = parseInt(String(data.frontend_config.save_location_local_weaviate_port)) || 0;
+        const clientTimeout = parseInt(String(data.frontend_config.save_location_local_weaviate_grpc_port)) || 0;
 
-        if (data.config?.settings) {
-          createData.settings = JSON.stringify(data.config.settings);
-        }
+        updateData.weaviateGrpcPort = grpcPort;
+        updateData.weaviateTreeTimeout = treeTimeout;
+        updateData.weaviateClientTimeout = clientTimeout;
+      }
 
-        return prisma.tenantConfig.create({
-          data: createData,
-        });
+      // First, try to update existing config by ID
+      let config = await prisma.tenantConfig.findUnique({
+        where: { id: config_id },
       });
+
+      if (config && config.tenantId === user.tenantId) {
+        // Config exists and belongs to this tenant - update it
+        config = await prisma.tenantConfig.update({
+          where: { id: config_id },
+          data: updateData,
+        });
+      } else {
+        // Config doesn't exist or doesn't belong to this tenant
+        // Check if there's a config with the same name - if so, replace it
+        const existingByName = await prisma.tenantConfig.findFirst({
+          where: {
+            tenantId: user.tenantId,
+            name: updateData.name,
+          },
+        });
+
+        if (existingByName) {
+          // Replace the existing config with same name
+          config = await prisma.tenantConfig.update({
+            where: { id: existingByName.id },
+            data: updateData,
+          });
+        } else {
+          // Create new config - ensure all required fields are present
+          const createData = {
+            id: config_id,
+            tenantId: user.tenantId,
+            ...updateData,
+            // Set defaults for any missing fields
+            weaviateUrl: updateData.weaviateUrl || "http://localhost:8080",
+            modelProvider: updateData.modelProvider || "openai",
+            modelName: updateData.modelName || "gpt-4-turbo",
+            weaviateCollectionName: "documents",
+            weaviateTenancyField: "tenant_id",
+            enableVectorSearch: true,
+            enableAiFeatures: true,
+            maxTokensPerRequest: 2000,
+            maxDocumentsPerQuery: 100,
+            canAccessExternalApis: false,
+            canInviteUsers: true,
+          };
+
+          config = await prisma.tenantConfig.create({
+            data: createData,
+          });
+        }
+      }
 
       // Parse settings back to object if it's a string
       const configWithParsedSettings = {
         ...config,
-        settings: typeof config.settings === 'string' ? JSON.parse(config.settings) : config.settings,
+        settings: typeof config.settings === 'string' ? JSON.parse(config.settings || '{}') : config.settings,
       };
 
       return {
@@ -782,8 +948,20 @@ const app = new Elysia()
           weaviateApiKey: config.weaviateApiKey,
           modelProvider: config.modelProvider,
           modelName: config.modelName,
+          // Elysia Storage Configuration
+          save_location_weaviate_is_local: config.weaviateStorageUrl?.includes("localhost") || false,
+          save_location_weaviate_is_custom: config.weaviateStorageUrl ? !config.weaviateStorageUrl.includes("localhost") && !config.weaviateStorageUrl.includes("cloud") : false,
+          save_location_wcd_url: config.weaviateStorageUrl || "http://localhost:8080",
+          save_location_wcd_api_key: config.weaviateStorageApiKey || "",
+          save_configs_to_weaviate: config.saveConfigs !== false,
+          save_trees_to_weaviate: config.saveConversations !== false,
+          // Weaviate Cluster Configuration
+          save_location_weaviate_grpc_port: config.weaviateGrpcPort || 50051,
+          save_location_weaviate_grpc_host: config.weaviateGrpcHost || "localhost",
+          save_location_local_weaviate_port: config.weaviateTreeTimeout || 0,
+          save_location_local_weaviate_grpc_port: config.weaviateClientTimeout || 0,
         },
-        warnings: data.default ? [] : ["Config saved but not set as default"],
+        warnings: [],
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to save config";
@@ -803,7 +981,7 @@ const app = new Elysia()
     }),
   })
 
-  // Load/Get user config by config_id
+  // Load/Get user config by config_id - FIXED to actually use config_id
   .get("/user/config/:user_id/:config_id/load", async ({ params, prisma }) => {
     try {
       const { user_id, config_id } = params;
@@ -835,17 +1013,52 @@ const app = new Elysia()
         };
       }
 
-      // Get authenticated user's config
-      const config = await prisma.tenantConfig.findUnique({
-        where: { tenantId: user.tenantId },
+      // Get the specific config by ID (not just the first one!)
+      let config = await prisma.tenantConfig.findUnique({
+        where: { id: config_id },
       });
 
+      // If config doesn't exist by ID, try finding by name for backward compatibility
       if (!config) {
+        config = await prisma.tenantConfig.findFirst({
+          where: { 
+            tenantId: user.tenantId,
+            name: config_id, // config_id might be a name
+          },
+        });
+      }
+
+      if (!config) {
+        // Return a default empty config
         return {
-          error: "Config not found",
-          config: null,
-          frontend_config: null,
-          warnings: [],
+          error: "",
+          config: {
+            id: config_id,
+            tenantId: user.tenantId,
+            weaviateUrl: "http://localhost:8080",
+            weaviateApiKey: null,
+            modelProvider: "openai",
+            modelName: "gpt-4-turbo",
+            weaviateCollectionName: "documents",
+            weaviateTenancyField: "tenant_id",
+            enableVectorSearch: true,
+            enableAiFeatures: true,
+            maxTokensPerRequest: 2000,
+            maxDocumentsPerQuery: 100,
+            canAccessExternalApis: false,
+            canInviteUsers: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+          frontend_config: {
+            weaviateUrl: "http://localhost:8080",
+            modelProvider: "openai",
+            modelName: "gpt-4-turbo",
+            save_location_wcd_url: "http://localhost:8080",
+            save_location_weaviate_is_local: true,
+            save_location_weaviate_is_custom: false,
+          },
+          warnings: ["Config not found, using defaults"],
         };
       }
 
@@ -863,6 +1076,18 @@ const app = new Elysia()
           weaviateApiKey: config.weaviateApiKey,
           modelProvider: config.modelProvider,
           modelName: config.modelName,
+          // Elysia Storage Configuration
+          save_location_weaviate_is_local: config.weaviateStorageUrl?.includes("localhost") || true,
+          save_location_weaviate_is_custom: config.weaviateStorageUrl ? !config.weaviateStorageUrl.includes("localhost") && !config.weaviateStorageUrl.includes("cloud") : false,
+          save_location_wcd_url: config.weaviateStorageUrl || "http://localhost:8080",
+          save_location_wcd_api_key: config.weaviateStorageApiKey || "",
+          save_configs_to_weaviate: config.saveConfigs !== false,
+          save_trees_to_weaviate: config.saveConversations !== false,
+          // Weaviate Cluster Configuration
+          save_location_weaviate_grpc_port: config.weaviateGrpcPort || 50051,
+          save_location_weaviate_grpc_host: config.weaviateGrpcHost || "localhost",
+          save_location_local_weaviate_port: config.weaviateTreeTimeout || 0,
+          save_location_local_weaviate_grpc_port: config.weaviateClientTimeout || 0,
         },
         warnings: [],
       };
@@ -919,6 +1144,9 @@ const app = new Elysia()
 
   // Add settings routes
   createSettingsRoutes(app);
+
+  // Add data import routes
+  createDataImportRoutes(app);
 
 app.listen(process.env.PORT || 3000);
 
