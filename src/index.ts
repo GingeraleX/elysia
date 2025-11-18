@@ -6,9 +6,21 @@ import { PrismaClient } from "@prisma/client";
 import * as bcrypt from "bcrypt";
 import createSettingsRoutes from "./routes/settings";
 import createDataImportRoutes from "./routes/data-import";
+import { createEmbeddingsRoute } from "./routes/embeddings";
+import { IngestionManager } from "./embeddings/IngestionManager";
+import { EmbeddingRouter } from "./embeddings/EmbeddingRouter";
+import { AuditLogger } from "./audit/AuditLogger";
 
 // Initialize Prisma client
 const prisma = new PrismaClient();
+
+// Initialize embedding system
+const embeddingRouter = new EmbeddingRouter();
+const auditLogger = new AuditLogger(async (record) => {
+  // TODO: Persist to audit table if needed
+  console.log("[AUDIT]", record);
+});
+const ingestionManager = new IngestionManager(embeddingRouter, auditLogger);
 
 // JWT Secret from environment
 const JWT_SECRET = process.env.JWT_SECRET || "dev-insecure-secret-change-me-in-production";
@@ -361,6 +373,52 @@ const app = new Elysia()
     }
   })
 
+  // Analyze endpoint - triggers collection analysis and embedding
+  .post("/api/analyze/collection", async ({ body, headers }) => {
+    try {
+      const { userId, collectionId } = body as { userId: string; collectionId: string };
+      
+      if (!userId || !collectionId) {
+        return { success: false, error: "Missing userId or collectionId" };
+      }
+
+      console.log(`\n📊 Analyzing collection: ${collectionId} for user: ${userId}`);
+
+      // Get user and collection details
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+      });
+
+      if (!user) {
+        return { success: false, error: "User not found" };
+      }
+
+      // TODO: Analyze collection from Weaviate and return insights
+      // This is a placeholder - real implementation would:
+      // 1. Query Weaviate for collection stats
+      // 2. Run semantic analysis
+      // 3. Extract key topics
+      // 4. Return insights
+
+      return {
+        success: true,
+        collection_id: collectionId,
+        status: "analyzed",
+        insights: {
+          totalChunks: 0,
+          topicsIdentified: [],
+          semanticDensity: 0,
+        },
+      };
+    } catch (error) {
+      console.error("❌ Analysis failed:", error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
+      };
+    }
+  })
+
   // WebSocket endpoint for process_collection
   .ws("/ws/process_collection", {
     open(ws) {
@@ -542,6 +600,7 @@ const app = new Elysia()
         embedder_model: dc.embedderModel,
         vector_field: dc.vectorField,
         status: dc.status,
+        processed: dc.status === "analyzed", // Mark as processed if analyzed
         created_at: dc.createdAt?.toISOString(),
         updated_at: dc.updatedAt?.toISOString(),
       }));
@@ -1141,6 +1200,9 @@ const app = new Elysia()
       };
     }
   })
+
+  // Add embeddings routes (new clean implementation)
+  createEmbeddingsRoute(app);
 
   // Add settings routes
   createSettingsRoutes(app);
