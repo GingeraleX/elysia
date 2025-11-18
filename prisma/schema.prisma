@@ -159,7 +159,7 @@ model OwnerSettings {
 model DataCollection {
   id                    String    @id @default(uuid())
   tenantId              String
-  weaviateCollectionName String  @unique  // The actual Weaviate collection name
+  weaviateCollectionName String              // The actual Weaviate collection name
   displayName           String              // User-friendly name for the UI
   description           String?
   recordCount           Int       @default(0)
@@ -171,6 +171,7 @@ model DataCollection {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
   
+  @@unique([weaviateCollectionName, tenantId])
   @@index([tenantId])
   @@index([weaviateCollectionName])
 }

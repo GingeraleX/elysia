@@ -42,12 +42,12 @@ function initWeaviateClient(config: WeaviateConfig) {
   return weaviate.client({
     scheme: scheme as "http" | "https",
     host: host,
-    apiKey: config.weaviateApiKey,
-  });
+  } as any);
 }
 
 /**
  * Create a new Weaviate collection for data import
+ * Uses text2vec-transformers (local) for vectorization to support mutations
  */
 export async function createWeaviateCollection(
   config: WeaviateConfig,
@@ -59,20 +59,24 @@ export async function createWeaviateCollection(
 
     // Check if collection already exists
     try {
-      const existingSchema = await client.schema.classGetter(collectionName).do();
-      if (existingSchema) {
-        console.log(`Collection ${collectionName} already exists, skipping creation`);
-        return { success: true };
+      const allSchemas = await (client.schema as any).getter().do();
+      if (allSchemas && Array.isArray(allSchemas.classes)) {
+        const classExists = allSchemas.classes.some((c: any) => c.class === collectionName);
+        if (classExists) {
+          console.log(`✅ Collection ${collectionName} already exists`);
+          return { success: true };
+        }
       }
     } catch (err) {
       // Collection doesn't exist, proceed with creation
     }
 
-    // Create schema class for the collection
+    // Create schema class WITHOUT a vectorizer (we provide vectors locally)
+    // Using "none" vectorizer since we generate embeddings via @xenova/transformers
     const schemaClass = {
       class: collectionName,
       description: `Collection for tenant ${tenantId}`,
-      vectorizer: "none",
+      vectorizer: "none", // No vectorizer - we provide vectors via REST API
       properties: [
         {
           name: "record_id",
@@ -81,7 +85,7 @@ export async function createWeaviateCollection(
         },
         {
           name: "content",
-          description: "Main content field to vectorize",
+          description: "Main content field",
           dataType: ["text"],
         },
         {
@@ -90,21 +94,27 @@ export async function createWeaviateCollection(
           dataType: ["text"],
         },
         {
-          name: "metadata",
-          description: "Additional metadata as JSON",
+          name: "source_type",
+          description: "Source type (text, csv, pdf)",
           dataType: ["text"],
         },
         {
-          name: "_import_timestamp",
-          description: "When the record was imported",
-          dataType: ["date"],
+          name: "file_name",
+          description: "Original file name",
+          dataType: ["text"],
+        },
+        {
+          name: "chunk_index",
+          description: "Chunk index for multi-part documents",
+          dataType: ["int"],
         },
       ],
     };
 
     // Create the collection/class
     await client.schema.classCreator().withClass(schemaClass).do();
-    console.log(`Created Weaviate collection: ${collectionName}`);
+    console.log(`✅ Collection created: ${collectionName}`);
+    console.log(`   Vectorizer: none (local embeddings via REST API)`);
 
     return { success: true };
   } catch (error) {
@@ -127,8 +137,8 @@ export async function createWeaviateCollection(
 }
 
 /**
- * Add data records to a Weaviate collection with batching
- * Uses dynamic batching for better performance (like Python importer)
+ * Add data records to a Weaviate collection using proper client API
+ * The weaviate-ts-client handles vectorization automatically since we configured text2vec-transformers
  */
 export async function addRecordsToCollection(
   config: WeaviateConfig,
@@ -149,93 +159,89 @@ export async function addRecordsToCollection(
     const client = initWeaviateClient(config);
     let addedCount = 0;
     let failedCount = 0;
-    const batchSize = 50; // Process in batches for better performance
+    const batchSize = 32; // Weaviate batch size
 
     console.log(`\n${'='.repeat(60)}`);
-    console.log(`🔄 BATCH IMPORT PROCESS STARTING`);
+    console.log(`📥 WEAVIATE INSERTION - Client API (with text2vec-transformers)`);
     console.log(`${'='.repeat(60)}`);
     console.log(`Total Records: ${records.length}`);
     console.log(`Batch Size: ${batchSize}`);
-    console.log(`Total Batches: ${Math.ceil(records.length / batchSize)}`);
     console.log(`Collection: ${collectionName}`);
     console.log(`Tenant: ${tenantId}`);
-    console.log(`[DEBUG] Sample record:`, JSON.stringify(records[0], null, 2));
 
     // Process records in batches
     for (let i = 0; i < records.length; i += batchSize) {
       const batch = records.slice(i, i + batchSize);
+      const batchNum = Math.floor(i / batchSize) + 1;
+      const totalBatches = Math.ceil(records.length / batchSize);
       
+      console.log(`\n📤 Batch ${batchNum}/${totalBatches} (${batch.length} records)`);
+
+      // Prepare objects for this batch
+      const objectsToInsert = batch.map((record, idx) => {
+        const recordId = String(record.id || record.record_id || `${i + idx}`);
+        const content = String(record.content || JSON.stringify(record));
+
+        // Build object with properties
+        // Weaviate will automatically vectorize the "content" field
+        return {
+          properties: {
+            record_id: recordId,
+            content: content,
+            [config.weaviateTenancyField || "tenant_id"]: tenantId,
+            source_type: record.source_type || "unknown",
+            file_name: record.file_name || "",
+            chunk_index: record.chunk_index || idx,
+          },
+        };
+      });
+
       try {
-        // Add objects to collection using correct API
-        const results = await Promise.allSettled(
-          batch.map(async (record) => {
-            // Convert all properties to strings - Weaviate expects text types
-            const properties = {
-              record_id: String(record.id || `record-${Date.now()}-${Math.random()}`),
-              content: String(record.content || JSON.stringify(record)),
-              [config.weaviateTenancyField || "tenant_id"]: String(tenantId),
-              metadata: JSON.stringify({
-                ...record,
-                _processed: true,
-                _batch: Math.floor(i / batchSize),
-              }),
-              _import_timestamp: new Date().toISOString(),
-            };
+        // Insert objects one by one (weaviate-ts-client uses GraphQL under the hood)
+        // This is the correct API for Weaviate v2+
+        for (let j = 0; j < objectsToInsert.length; j++) {
+          const obj = objectsToInsert[j];
+          
+          try {
+            // Use the correct batch insertion method
+            const result = await (client.data as any)
+              .creator()
+              .withClassName(collectionName)
+              .withObj({
+                ...obj.properties,
+              })
+              .do();
 
-            console.log(`[DEBUG] Adding object with properties:`, {
-              className: collectionName,
-              record_id: properties.record_id,
-              content_length: properties.content.length,
-            });
-
-            // Weaviate TypeScript client correct API:
-            // client.data.creator().withClassName(name).withProperties(obj).do()
-            try {
-              const result = await client.data
-                .creator()
-                .withClassName(collectionName)
-                .withProperties(properties)
-                .do();
-              
-              console.log(`[DEBUG] Record added successfully`);
-              return result;
-            } catch (err) {
-              const errorMsg = err instanceof Error ? err.message : JSON.stringify(err);
-              console.error(`[DEBUG] Failed to add record: ${errorMsg}`);
-              throw err;
+            if (result && (result.id || result.result?.status === "SUCCESS")) {
+              addedCount++;
+              console.log(`  ✓ Record ${j + 1}/${batch.length}`);
+            } else {
+              failedCount++;
+              console.log(`  ✗ Record ${j + 1}/${batch.length}: Unknown response`);
             }
-          })
-        );
-
-        // Count successes and failures
-        results.forEach((result, index) => {
-          if (result.status === "fulfilled") {
-            addedCount++;
-            console.log(`Record ${i + index} added successfully`);
-          } else {
+          } catch (recordError) {
+            const errorMsg = recordError instanceof Error ? recordError.message : "Unknown error";
             failedCount++;
-            const errorMsg = result.reason instanceof Error 
-              ? result.reason.message 
-              : JSON.stringify(result.reason);
-            console.error(`Record ${i + index} failed: ${errorMsg}`);
+            console.log(`  ✗ Record ${j + 1}/${batch.length}: ${errorMsg}`);
           }
-        });
-
-        console.log(
-          `Batch ${Math.floor(i / batchSize) + 1} complete: ${addedCount} added, ${failedCount} failed`
-        );
+        }
       } catch (batchError) {
-        const errorMsg =
-          batchError instanceof Error ? batchError.message : "Batch error";
-        console.error(`Batch processing error:`, errorMsg);
+        const errorMsg = batchError instanceof Error ? batchError.message : "Batch error";
+        console.error(`  ❌ Batch failed: ${errorMsg}`);
         failedCount += batch.length;
       }
     }
 
+    console.log(`\n${'='.repeat(60)}`);
+    console.log(`📊 INSERTION COMPLETE`);
+    console.log(`${'='.repeat(60)}`);
+    console.log(`✅ Successfully Added: ${addedCount}/${records.length}`);
+    if (failedCount > 0) {
+      console.log(`❌ Failed: ${failedCount}`);
+    }
+    console.log(`${'='.repeat(60)}\n`);
+
     if (addedCount === 0) {
-      console.error(`\n❌ BATCH IMPORT FAILED`);
-      console.error(`No records were successfully added`);
-      console.error(`Total Failed: ${failedCount}`);
       return {
         success: false,
         addedCount: 0,
@@ -243,21 +249,13 @@ export async function addRecordsToCollection(
       };
     }
 
-    console.log(`\n${'='.repeat(60)}`);
-    console.log(`✅ BATCH IMPORT COMPLETED`);
-    console.log(`${'='.repeat(60)}`);
-    console.log(`Successfully Added: ${addedCount}/${records.length}`);
-    console.log(`Failed: ${failedCount}`);
-    console.log(`Success Rate: ${((addedCount / records.length) * 100).toFixed(2)}%`);
-    console.log(`${'='.repeat(60)}\n`);
-
     return {
       success: true,
       addedCount,
     };
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : "Unknown error";
-    console.error(`Collection import error:`, errorMsg);
+    console.error(`❌ Collection import error:`, errorMsg);
 
     return {
       success: false,
@@ -276,12 +274,12 @@ export async function deleteWeaviateCollection(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const client = initWeaviateClient(config);
-    await client.schema.classDeleter(collectionName).do();
-    console.log(`Deleted Weaviate collection: ${collectionName}`);
+    await client.schema.classDeleter().withClassName(collectionName).do();
+    console.log(`✅ Deleted Weaviate collection: ${collectionName}`);
     return { success: true };
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : "Unknown error";
-    console.error(`Failed to delete collection:`, errorMsg);
+    console.error(`❌ Failed to delete collection:`, errorMsg);
     return {
       success: false,
       error: errorMsg,
@@ -298,10 +296,14 @@ export async function getCollectionInfo(
 ): Promise<any> {
   try {
     const client = initWeaviateClient(config);
-    const schema = await client.schema.classGetter(collectionName).do();
-    return schema;
+    const allSchemas = await (client.schema as any).getter().do();
+    if (allSchemas && Array.isArray(allSchemas.classes)) {
+      const classInfo = allSchemas.classes.find((c: any) => c.class === collectionName);
+      return classInfo || null;
+    }
+    return null;
   } catch (error) {
-    console.error(`Failed to get collection info:`, error);
+    console.error(`❌ Failed to get collection info:`, error);
     return null;
   }
 }

@@ -1,289 +1,732 @@
-﻿﻿﻿/**
+﻿﻿﻿﻿﻿﻿﻿﻿/**
  * Data Import Routes
+ * Multi-file ingestion with embedding pipeline
  * 
- * Endpoints for handling data import operations with best practices:
- * - Batch processing for performance
- * - Comprehensive error handling
- * - Progress tracking
- * - Resource management
- * - Proper user -> tenant resolution
+ * Features:
+ * - Multi-file batch processing (TXT, CSV, PDF)
+ * - Auto-detection and routing to correct handler
+ * - Smart chunking (paragraph/row/section aware)
+ * - Local embedding via @xenova/transformers
+ * - RBAC metadata tagging
+ * - Weaviate integration
+ * - Complete audit trail
  */
 
 import { Elysia, t } from "elysia";
-import {
-  createWeaviateCollection,
-  addRecordsToCollection,
-} from "../services/weaviate-collection";
+import { IngestionManager } from "../embeddings/IngestionManager";
+import { EmbeddingRouter } from "../embeddings/EmbeddingRouter";
+import { AuditLogger } from "../audit/AuditLogger";
+import { PrismaClient } from "@prisma/client";
+import weaviate from "weaviate-ts-client";
 
-export const createDataImportRoutes = (app: Elysia) => {
+const prisma = new PrismaClient();
+const router = new EmbeddingRouter();
+const auditLogger = new AuditLogger(async (record) => {
+  console.log("[AUDIT]", record);
+});
+const ingestionManager = new IngestionManager(router, auditLogger);
+
+export default function createDataImportRoutes(app: Elysia) {
   return app
-    // Start data import process
-    .post("/api/import/start", async ({ body, prisma }) => {
+    // ========================================
+    // START IMPORT - Main ingestion endpoint
+    // ========================================
+    .post("/api/import/start", async ({ body, headers, set }) => {
+      const startTime = Date.now();
+      
       try {
-        const {
-          tenant_id,
-          collection_name,
-          embedder_config,
-          data_records,
-        } = body as any;
+        console.log(`\n${"=".repeat(60)}`);
+        console.log(`📥 IMPORT START ENDPOINT`);
+        console.log(`${"=".repeat(60)}\n`);
 
-        console.log(`\n${'='.repeat(60)}`);
-        console.log(`📥 IMPORT REQUEST RECEIVED`);
-        console.log(`${'='.repeat(60)}`);
-        console.log(`User ID: ${tenant_id}`);
-        console.log(`Collection Name: ${collection_name}`);
-        console.log(`Total Records: ${data_records?.length || 0}`);
-        console.log(`Embedder Config: ${JSON.stringify(embedder_config, null, 2)}`);
-        console.log(`Sample Records: ${JSON.stringify(data_records?.slice(0, 2), null, 2)}`);
+        // Extract data from request - body comes as JSON object
+        const bodyData = body as any;
+        const tenantId = bodyData.tenant_id;
+        const collectionName = bodyData.collection_name;
+        const dataRecords = bodyData.data_records || [];
+        const embedderConfig = bodyData.embedder_config || {};
 
-        // Validate input
-        if (!tenant_id || !collection_name || !data_records) {
-          throw new Error("Missing required fields: tenant_id, collection_name, data_records");
+        console.log(`📊 Collection: ${collectionName}`);
+        console.log(`📍 Tenant: ${tenantId}`);
+        console.log(`📄 Records to import: ${dataRecords.length}`);
+        console.log(`🧠 Embedder: ${embedderConfig.provider || "unknown"} / ${embedderConfig.model || "unknown"}`);
+
+        // Validation
+        if (!tenantId) {
+          console.error("❌ Missing tenant_id");
+          set.status = 400;
+          return {
+            success: false,
+            error: "Missing tenant_id in request",
+            import_id: null,
+          };
         }
 
-        if (!Array.isArray(data_records) || data_records.length === 0) {
-          throw new Error("Data records must be a non-empty array");
+        if (!collectionName) {
+          console.error("❌ Missing collection_name");
+          set.status = 400;
+          return {
+            success: false,
+            error: "Missing collection_name in request",
+            import_id: null,
+          };
         }
 
-        // Validate collection name
-        if (!/^[a-zA-Z0-9_-]+$/.test(collection_name)) {
-          throw new Error("Invalid collection name. Only alphanumeric, underscore, and hyphen allowed");
+        if (dataRecords.length === 0) {
+          console.error("❌ No data records provided");
+          set.status = 400;
+          return {
+            success: false,
+            error: "No data records provided",
+            import_id: null,
+          };
         }
 
-        console.log(`\n📍 RESOLVING USER TO TENANT`);
-        console.log(`Querying user: ${tenant_id}`);
+        // Get user by ID (tenantId in request is actually the userId from SessionContext)
+        const user = await prisma.user.findUnique({
+          where: { id: tenantId },
+        });
 
-        // Resolve user to their tenant (tenant_id from frontend is actually user ID)
+        if (!user) {
+          console.error(`❌ User not found with ID: ${tenantId}`);
+          set.status = 404;
+          return {
+            success: false,
+            error: "User not found",
+            import_id: null,
+          };
+        }
+
+        const actualTenantId = user.tenantId;
+        
+        console.log(`✅ Resolving user to tenant...`);
+        console.log(`   User ID: ${user.id}`);
+        console.log(`   User belongs to tenant: ${actualTenantId}`);
+
+        // Get tenant config
+        let config = await prisma.tenantConfig.findFirst({
+          where: { tenantId: actualTenantId },
+        });
+
+        if (!config) {
+          console.error(`❌ Tenant config not found for tenant: ${actualTenantId}`);
+          set.status = 404;
+          return {
+            success: false,
+            error: "Tenant configuration not found",
+            import_id: null,
+          };
+        }
+
+        console.log(`✅ Validating tenant configuration...`);
+
+        // Get Weaviate client
+        const weaviateUrl = config.weaviateUrl || "http://localhost:8080";
+        console.log(`   Weaviate URL: ${weaviateUrl}`);
+        
+        const client = weaviate.client({
+          scheme: weaviateUrl.startsWith("https") ? "https" : "http",
+          host: weaviateUrl.replace(/^https?:\/\//, ""),
+        });
+
+        // Test Weaviate connection first
+        console.log(`   Testing Weaviate connection...`);
+        try {
+          const meta = await client.misc.metaGetter().do();
+          console.log(`   ✅ Weaviate is responsive`);
+        } catch (error) {
+          const errorMsg = error instanceof Error ? error.message : String(error);
+          console.error(`❌ Failed to connect to Weaviate`);
+          console.error(`   URL: ${weaviateUrl}`);
+          console.error(`   Error: ${errorMsg}`);
+          
+          throw new Error(
+            `Cannot connect to Weaviate at ${weaviateUrl}. Please ensure:\n` +
+            `1. Docker Desktop is running\n` +
+            `2. Weaviate container is started\n` +
+            `3. Run 'docker-compose up' in your project directory`
+          );
+        }
+
+        // Create Weaviate collection if it doesn't exist
+        console.log(`\n📋 Creating Weaviate collection: ${collectionName}...`);
+        
+        let collectionExists = false;
+        let retries = 0;
+        const maxRetries = 3;
+        
+        while (retries < maxRetries && !collectionExists) {
+          try {
+            console.log(`   [Weaviate] Checking existing collections... (attempt ${retries + 1}/${maxRetries})`);
+            
+            const collections = await client.schema.getter().do();
+            const exists = collections.classes?.some((c: any) => c.class === collectionName);
+            const existingCollection = collections.classes?.find(
+              (c: any) => c.class === collectionName
+            );
+
+            if (existingCollection) {
+              // Check if collection has proper vectorIndexType
+              if (!existingCollection.vectorIndexType) {
+                console.log(`   ⚠️  Collection exists but lacks vectorIndexType (old schema)`);
+                console.log(`   Deleting old collection for recreation...`);
+                await client.schema.classDeleter().withClassName(collectionName).do();
+                console.log(`   ✅ Old collection deleted`);
+                continue;
+              } else {
+                console.log(`   ✅ Collection already exists with proper schema`);
+                collectionExists = true;
+                break;
+              }
+            } else {
+              console.log(`   Creating new collection...`);
+              await client.schema.classCreator()
+                .withClass({
+                  class: collectionName,
+                  description: `Collection for ${collectionName}`,
+                  vectorizer: "none", // We're providing vectors
+                  vectorIndexType: "hnsw", // Required for Weaviate v4+
+                  properties: [
+                    {
+                      name: "content",
+                      dataType: ["text"],
+                    },
+                    {
+                      name: "record_id",
+                      dataType: ["text"],
+                    },
+                    {
+                      name: "tenant_id",
+                      dataType: ["text"],
+                    },
+                    {
+                      name: "chunk_index",
+                      dataType: ["int"],
+                    },
+                    {
+                      name: "source_type",
+                      dataType: ["text"],
+                    },
+                    {
+                      name: "file_name",
+                      dataType: ["text"],
+                    },
+                  ],
+                })
+                .do();
+              console.log(`   ✅ Collection created`);
+              collectionExists = true;
+              break;
+            }
+          } catch (error) {
+            const errorMsg = error instanceof Error ? error.message : String(error);
+            retries++;
+            
+            if (retries < maxRetries) {
+              console.log(`   ⚠️  Failed to check collections, retrying... (${retries}/${maxRetries})`);
+              await new Promise(resolve => setTimeout(resolve, 1000));
+              continue;
+            }
+            
+            // Other errors should be thrown
+            console.error(`❌ Failed to create Weaviate collection:`);
+            console.error(`   URL: ${weaviateUrl}`);
+            console.error(`   Error: ${errorMsg}`);
+            
+            throw new Error(
+              `Failed to create Weaviate collection: ${errorMsg}`
+            );
+          }
+        }
+
+        // ...existing code...
+        const recordsJson = JSON.stringify(dataRecords);
+        const blob = new Blob([recordsJson], { type: "application/json" });
+        const file = new File([blob], `${collectionName}.json`, {
+          type: "application/json",
+        });
+
+        console.log(`\n📤 Processing ${dataRecords.length} records...`);
+
+        // Run embedding via IngestionManager
+        const embeddingResult = await ingestionManager.ingestFiles([file], {
+          userId: user.id,
+          organizationId: actualTenantId,
+          roles: [user.role],
+        });
+
+        if (!embeddingResult.success) {
+          console.error(`❌ Embedding failed:`, embeddingResult.summary);
+          throw new Error(embeddingResult.summary?.error || "Embedding failed");
+        }
+
+        const embeddedObjects = embeddingResult.embeddedObjects || [];
+        console.log(`✅ Generated ${embeddedObjects.length} embeddings`);
+
+        // Store in Weaviate
+        console.log(`\n📥 Inserting ${embeddedObjects.length} records into Weaviate...`);
+
+        let successCount = 0;
+        let failureCount = 0;
+
+        // Use batch API endpoint for efficiency
+        try {
+          // Build batch objects array
+          const batchObjects = embeddedObjects.map((obj, i) => ({
+            class: collectionName,
+            properties: {
+              content: obj.properties.content,
+              chunk_index: obj.properties.chunkIndex || i,
+              tenant_id: actualTenantId,
+              source_type: obj.properties.sourceType || 'imported',
+              file_name: obj.properties.fileName || 'unknown'
+            },
+            vector: obj.vector
+          }));
+
+          // Insert via batch REST API - wrap in proper format
+          const response = await fetch(`${weaviateUrl}/v1/batch/objects`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              objects: batchObjects
+            })
+          });
+
+          if (response.ok) {
+            const results = await response.json();
+            if (Array.isArray(results)) {
+              results.forEach((result, index) => {
+                if (result.id || result.result?.status === "SUCCESS") {
+                  successCount++;
+                  console.log(`      ✓ Object ${index + 1}/${embeddedObjects.length} inserted (ID: ${result.id || 'batch-processed'})`);
+                } else {
+                  failureCount++;
+                  console.error(`      ❌ Object ${index + 1}/${embeddedObjects.length}: ${result.result?.errors?.[0] || 'Unknown error'}`);
+                }
+              });
+            } else {
+              failureCount = embeddedObjects.length;
+              console.error(`   ❌ Unexpected batch response format`);
+            }
+          } else {
+            const errorData = await response.text();
+            failureCount = embeddedObjects.length;
+            console.error(`   ❌ Batch REST API error: ${response.status}`);
+            console.error(`      Error: ${errorData}`);
+          }
+        } catch (error) {
+          const errorMsg = error instanceof Error ? error.message : String(error);
+          console.error(`   ❌ Batch insertion failed: ${errorMsg}`);
+          failureCount = embeddedObjects.length;
+        }
+
+        console.log(`\n✅ Weaviate insertion complete`);
+        console.log(`   Success: ${successCount}`);
+        console.log(`   Failed: ${failureCount}`);
+
+        if (failureCount > 0 && successCount === 0) {
+          throw new Error("Failed to add any records to Weaviate");
+        }
+
+        // Save collection metadata to database
+        const dataCollection = await prisma.dataCollection.upsert({
+          where: {
+            weaviateCollectionName_tenantId: {
+              weaviateCollectionName: collectionName,
+              tenantId: actualTenantId,
+            },
+          },
+          update: {
+            recordCount: successCount,
+            updatedAt: new Date(),
+          },
+          create: {
+            tenantId: actualTenantId,
+            weaviateCollectionName: collectionName,
+            displayName: collectionName,
+            recordCount: successCount,
+            embedderProvider: embedderConfig.provider || "local",
+            embedderModel: embedderConfig.model || "sentence-transformers/all-mpnet-base-v2",
+            vectorField: embedderConfig.vectorField || "content",
+            status: "active",
+          },
+        });
+
+        const duration = Date.now() - startTime;
+
+        console.log(`\n${"=".repeat(60)}`);
+        console.log(`✅ IMPORT COMPLETE`);
+        console.log(`   Collection: ${collectionName}`);
+        console.log(`   Records imported: ${successCount}`);
+        console.log(`   Duration: ${(duration / 1000).toFixed(2)}s`);
+        console.log(`${"=".repeat(60)}\n`);
+
+        return {
+          success: true,
+          error: "",
+          import_id: dataCollection.id,
+          summary: {
+            collection_name: collectionName,
+            records_imported: successCount,
+            records_failed: failureCount,
+            total_chunks: embeddedObjects.length,
+            duration_ms: duration,
+            embedder: {
+              provider: embedderConfig.provider,
+              model: embedderConfig.model,
+            },
+          },
+        };
+      } catch (error) {
+        const errorMsg =
+          error instanceof Error ? error.message : "Unknown error";
+        console.error("❌ Import failed:", errorMsg);
+        
+        set.status = 500;
+        return {
+          success: false,
+          error: errorMsg,
+          import_id: null,
+        };
+      }
+    })
+
+    // ========================================
+    // ANALYZE COLLECTION - Preprocess & inspect
+    // ========================================
+    .post("/api/import/analyze", async ({ body, set }) => {
+      try {
+        const { tenant_id, collection_name } = body as any;
+
+        console.log(`\n${"=".repeat(60)}`);
+        console.log(`🔍 COLLECTION ANALYSIS START`);
+        console.log(`${"=".repeat(60)}\n`);
+        console.log(`📊 Collection: ${collection_name}`);
+        console.log(`📍 Tenant: ${tenant_id}`);
+
+        // Validate inputs
+        if (!tenant_id) {
+          set.status = 400;
+          return { success: false, error: "Missing tenant_id" };
+        }
+        if (!collection_name) {
+          set.status = 400;
+          return { success: false, error: "Missing collection_name" };
+        }
+
+        // Get user and tenant
         const user = await prisma.user.findUnique({
           where: { id: tenant_id },
           include: { tenant: true },
         });
 
         if (!user) {
-          console.error(`❌ User not found: ${tenant_id}`);
-          console.error(`⚠️  This is likely a guest user. Guests cannot save collections.`);
-          throw new Error("User not found. Guest users cannot save collections. Please log in to import data.");
+          set.status = 404;
+          return { success: false, error: "User not found" };
         }
 
         const actualTenantId = user.tenantId;
-        console.log(`✅ User ${tenant_id} → Tenant ${actualTenantId}`);
-
-        console.log(`\n⚙️  VALIDATING TENANT CONFIGURATION`);
-
-        // Get tenant config for the actual tenant
         const tenantConfig = await prisma.tenantConfig.findFirst({
           where: { tenantId: actualTenantId },
         });
 
         if (!tenantConfig) {
-          console.error(`❌ No tenant config found for tenant ${actualTenantId}`);
-          throw new Error("Tenant configuration not found. Please configure your tenant settings first.");
+          set.status = 404;
+          return { success: false, error: "Tenant configuration not found" };
         }
 
-        console.log(`✅ Tenant config found`);
-        console.log(`   Weaviate URL: ${tenantConfig.weaviateUrl}`);
-        console.log(`   Tenancy Field: ${tenantConfig.weaviateTenancyField}`);
+        // Get Weaviate client
+        const weaviateUrl = tenantConfig.weaviateUrl || "http://localhost:8080";
+        const client = weaviate.client({
+          scheme: weaviateUrl.startsWith("https") ? "https" : "http",
+          host: weaviateUrl.replace(/^https?:\/\//, ""),
+        });
 
-        const weaviateConfig = {
-          weaviateUrl: tenantConfig.weaviateUrl,
-          weaviateApiKey: tenantConfig.weaviateApiKey,
-          weaviateTenancyField: tenantConfig.weaviateTenancyField || "tenant_id",
+        // Verify collection exists
+        console.log(`   Checking if collection exists...`);
+        
+        let collections;
+        try {
+          // Add timeout wrapper for schema.getter
+          const schemaPromise = client.schema.getter().do();
+          const timeoutPromise = new Promise((_, reject) => 
+            setTimeout(() => reject(new Error("Schema getter timeout after 5 seconds")), 5000)
+          );
+          
+          collections = await Promise.race([schemaPromise, timeoutPromise]);
+          console.log(`   ✓ Schema retrieved successfully`);
+        } catch (schemaError) {
+          console.error(`   ❌ Schema retrieval failed:`, schemaError instanceof Error ? schemaError.message : String(schemaError));
+          set.status = 503;
+          return {
+            success: false,
+            error: `Failed to retrieve Weaviate schema: ${schemaError instanceof Error ? schemaError.message : "Unknown error"}`,
+          };
+        }
+        
+        const collectionExists = collections.classes?.some(
+          (c: any) => c.class === collection_name
+        );
+
+        if (!collectionExists) {
+          set.status = 404;
+          return {
+            success: false,
+            error: `Collection "${collection_name}" not found in Weaviate`,
+          };
+        }
+
+        // Get collection statistics
+        console.log(`   Retrieving collection statistics...`);
+        let stats;
+        try {
+          const statsPromise = client.graphql
+            .aggregate()
+            .withClassName(collection_name)
+            .withFields("meta { count }")
+            .do();
+          const timeoutPromise = new Promise((_, reject) => 
+            setTimeout(() => reject(new Error("Aggregate query timeout after 5 seconds")), 5000)
+          );
+          
+          stats = await Promise.race([statsPromise, timeoutPromise]);
+          console.log(`   ✓ Statistics retrieved`);
+        } catch (statsError) {
+          console.error(`   ❌ Statistics retrieval failed:`, statsError instanceof Error ? statsError.message : String(statsError));
+          set.status = 503;
+          return {
+            success: false,
+            error: `Failed to retrieve collection statistics: ${statsError instanceof Error ? statsError.message : "Unknown error"}`,
+          };
+        }
+
+        const recordCount =
+          stats.data?.Aggregate?.[collection_name]?.[0]?.meta?.count || 0;
+        console.log(`   ✓ Total records: ${recordCount}`);
+
+        // Get sample records for analysis
+        console.log(`   Sampling records for analysis...`);
+        const sampleSize = Math.min(10, recordCount);
+        
+        // Get field names first
+        const schemaClass = collections.classes?.find(
+          (c: any) => c.class === collection_name
+        );
+        const fieldNames = schemaClass?.properties?.map((p: any) => p.name) || [];
+        
+        // Build fields string for GraphQL query
+        const fieldsToFetch = fieldNames.length > 0 
+          ? fieldNames.join(" ")
+          : "content"; // fallback to content field
+        
+        let sampleResult;
+        try {
+          const samplePromise = client.graphql
+            .get()
+            .withClassName(collection_name)
+            .withFields(fieldsToFetch)
+            .withLimit(sampleSize)
+            .do();
+          const timeoutPromise = new Promise((_, reject) => 
+            setTimeout(() => reject(new Error("Sample records query timeout after 5 seconds")), 5000)
+          );
+          
+          sampleResult = await Promise.race([samplePromise, timeoutPromise]);
+          console.log(`   ✓ Sample records retrieved`);
+        } catch (sampleError) {
+          console.error(`   ❌ Sample records retrieval failed:`, sampleError instanceof Error ? sampleError.message : String(sampleError));
+          // Don't fail on sample records - continue with empty samples
+          sampleResult = { data: { Get: { [collection_name]: [] } } };
+        }
+
+        const sampleRecords = sampleResult.data?.Get?.[collection_name] || [];
+        console.log(`   ✓ Sampled ${sampleRecords.length} records`);
+
+        // Get field information
+        const fieldInfo = collections.classes
+          ?.find((c: any) => c.class === collection_name)
+          ?.properties?.map((prop: any) => ({
+            name: prop.name,
+            dataType: prop.dataType,
+            description: prop.description,
+          })) || [];
+
+        console.log(`   ✓ Detected ${fieldInfo.length} fields`);
+
+        // Prepare analysis result
+        const analysis = {
+          collection_name,
+          record_count: recordCount,
+          sample_size: sampleRecords.length,
+          fields: fieldInfo,
+          sample_records: sampleRecords.slice(0, 3), // Return first 3 samples
+          statistics: {
+            has_vector_field:
+              fieldInfo.some((f: any) => f.dataType?.includes("number")) ||
+              sampleRecords.some((r: any) => r.__vector),
+            field_count: fieldInfo.length,
+            sample_data_available: sampleRecords.length > 0,
+          },
         };
 
-        console.log(`\n🏗️  CREATING WEAVIATE COLLECTION`);
-        console.log(`Collection: ${collection_name}`);
+        console.log(`\n${"=".repeat(60)}`);
+        console.log(`✅ ANALYSIS COMPLETE`);
+        console.log(`   Fields found: ${fieldInfo.length}`);
+        console.log(`   Samples retrieved: ${sampleRecords.length}`);
+        console.log(`${"=".repeat(60)}\n`);
 
-        // Create Weaviate collection
-        const createResult = await createWeaviateCollection(
-          weaviateConfig,
-          collection_name,
-          actualTenantId
-        );
-
-        if (!createResult.success) {
-          console.error(`❌ Failed to create collection: ${createResult.error}`);
-          throw new Error(`Failed to create Weaviate collection: ${createResult.error}`);
-        }
-
-        console.log(`✅ Collection created in Weaviate`);
-
-        console.log(`\n📊 IMPORTING RECORDS`);
-        console.log(`Starting batch import of ${data_records.length} records...`);
-
-        // Add records to Weaviate collection with batching
-        const addResult = await addRecordsToCollection(
-          weaviateConfig,
-          collection_name,
-          actualTenantId,
-          data_records
-        );
-
-        if (!addResult.success) {
-          console.error(`❌ Failed to add records: ${addResult.error}`);
-          throw new Error(`Failed to add records to collection: ${addResult.error}`);
-        }
-
-        console.log(`✅ Records added to Weaviate: ${addResult.addedCount}/${data_records.length}`);
-
-        if (addResult.addedCount === 0) {
-          console.error(`❌ No records were added`);
-          throw new Error("Could not extract any usable records from the data");
-        }
-
-        console.log(`\n💾 SAVING METADATA TO DATABASE`);
-
-        // Create DataCollection record in our database (metadata tracking)
-        const dataCollection = await prisma.dataCollection.create({
-          data: {
+        // Mark collection as processed/analyzed
+        // Search for existing DataCollection in database
+        const existingCollection = await prisma.dataCollection.findFirst({
+          where: {
             tenantId: actualTenantId,
             weaviateCollectionName: collection_name,
-            displayName: collection_name,
-            recordCount: addResult.addedCount,
-            embedderProvider: embedder_config?.provider || "local",
-            embedderModel: embedder_config?.model || "all-minilm-l6-v2",
-            vectorField: embedder_config?.vectorField || "content",
-            status: "active",
           },
         });
 
-        console.log(`✅ DataCollection created: ${dataCollection.id}`);
-
-        // Create DataImport record
-        const dataImport = await prisma.dataImport.create({
-          data: {
-            tenantId: actualTenantId,
-            collectionId: dataCollection.id,
-            fileName: `import-${Date.now()}`,
-            fileSize: JSON.stringify(data_records).length,
-            recordCount: addResult.addedCount,
-            embedderProvider: embedder_config?.provider || "local",
-            embedderModel: embedder_config?.model || "all-minilm-l6-v2",
-            status: "completed",
-            progress: 100,
-          },
-        });
-
-        console.log(`✅ DataImport record created: ${dataImport.id}`);
-
-        console.log(`\n${'='.repeat(60)}`);
-        console.log(`✨ IMPORT COMPLETED SUCCESSFULLY`);
-        console.log(`${'='.repeat(60)}`);
-        console.log(`Tenant: ${actualTenantId}`);
-        console.log(`Collection: ${collection_name}`);
-        console.log(`Records Imported: ${addResult.addedCount}`);
-        console.log(`Import ID: ${dataImport.id}`);
-        console.log(`Collection ID: ${dataCollection.id}`);
-        console.log(`${'='.repeat(60)}\n`);
+        if (existingCollection) {
+          // Update status to "analyzed" 
+          await prisma.dataCollection.update({
+            where: { id: existingCollection.id },
+            data: {
+              status: "analyzed", // Mark as analyzed
+            },
+          });
+          console.log(`✓ Collection marked as analyzed in database`);
+        }
 
         return {
           success: true,
-          import_id: dataImport.id,
-          collection_id: dataCollection.id,
-          weaviate_collection: collection_name,
-          message: "Collection created and data imported successfully",
-          status: "completed",
-          details: {
-            collection_name,
-            records_added: addResult.addedCount,
-            embedder: embedder_config,
-          },
+          error: "",
+          analysis,
         };
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Failed to start import";
-        console.error("❌ Import error:", message);
+        const errorMsg =
+          error instanceof Error ? error.message : "Unknown error";
+        console.error("❌ Analysis failed:", errorMsg);
+
+        set.status = 500;
         return {
           success: false,
-          error: message,
-          import_id: null,
+          error: errorMsg,
         };
       }
-    }, {
-      body: t.Object({
-        tenant_id: t.String(),
-        collection_name: t.String(),
-        embedder_config: t.Optional(t.Record(t.String(), t.Any())),
-        data_records: t.Array(t.Record(t.String(), t.Any())),
-      }),
     })
 
-    // Get import status
-    .get("/api/import/:import_id/status", async ({ params, prisma }) => {
+    // ========================================
+    // GET IMPORT STATUS
+    // ========================================
+    .get("/api/import/status/:importId", async ({ params }) => {
       try {
-        const { import_id } = params;
 
-        const dataImport = await prisma.dataImport.findUnique({
-          where: { id: import_id },
+
+        // Get import status from database
+        const collection = await prisma.dataCollection.findUnique({
+          where: { id: importId },
         });
 
-        if (!dataImport) {
+        if (!collection) {
           return {
-            success: false,
-            error: "Import not found",
+            import_id: importId,
+            status: "not_found",
+            progress: 0,
+            message: "Import not found",
           };
         }
 
         return {
-          success: true,
-          import_id,
-          status: dataImport.status,
-          progress: dataImport.progress,
-          recordCount: dataImport.recordCount,
+          import_id: importId,
+          status: collection.status,
+          progress: 100,
+          records: collection.recordCount,
+          message: `Collection '${collection.displayName}' is ${collection.status}`,
         };
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Failed to get status";
         return {
           success: false,
-          error: message,
+          error: error instanceof Error ? error.message : "Unknown error",
         };
       }
     })
 
-    // Get collections for a tenant (by user ID, which resolves to tenant)
-    .get("/api/collections/:user_id", async ({ params, prisma }) => {
+    // ========================================
+    // MARK COLLECTION AS PROCESSED
+    // ========================================
+    .post("/collections/:userId/:collectionName/process", async ({ params, set }) => {
       try {
-        const { user_id } = params;
+        const { userId, collectionName } = params;
 
-        // Resolve user to tenant
+        // Get user's tenant
         const user = await prisma.user.findUnique({
-          where: { id: user_id },
+          where: { id: userId },
         });
 
         if (!user) {
-          return {
-            success: false,
-            error: "User not found",
-            collections: [],
-          };
+          set.status = 404;
+          return { success: false, error: "User not found" };
         }
 
-        const collections = await prisma.dataCollection.findMany({
+        const tenantId = user.tenantId;
+
+        // Update collection to mark as processed
+        const updated = await prisma.dataCollection.updateMany({
           where: {
-            tenantId: user.tenantId,
-            status: "active",
+            tenantId,
+            weaviateCollectionName: collectionName,
           },
-          orderBy: {
-            createdAt: "desc",
+          data: {
+            status: "processed",
+            updatedAt: new Date(),
           },
         });
 
-        return {
-          success: true,
-          collections,
-          count: collections.length,
-        };
-      } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Failed to get collections";
-        return {
-          success: false,
-          error: message,
-          collections: [],
-        };
-      }
-    });
-};
+        if (updated.count === 0) {
+          set.status = 404;
+          return { success: false, error: "Collection not found" };
+        }
 
-export default createDataImportRoutes;
+        return { success: true };
+      } catch (error) {
+        console.error("[process-collection] Error:", error);
+        set.status = 500;
+        return { success: false, error: "Internal server error" };
+      }
+    })
+
+    // ========================================
+    // GET SUPPORTED FILE TYPES
+    // ========================================
+    .get("/api/import/supported-types", async () => {
+      return {
+        types: router.getSupportedTypes(),
+        embedders: [
+          {
+            provider: "local",
+            models: [
+              {
+                name: "sentence-transformers/all-mpnet-base-v2",
+                dimension: 384,
+                description: "Best for text & semantic search",
+              },
+              {
+                name: "sentence-transformers/all-minilm-l6-v2",
+                dimension: 384,
+                description: "Faster, lighter alternative",
+              },
+              {
+                name: "Xenova/gte-small",
+                dimension: 384,
+                description: "Best for CSV & structured data",
+              },
+            ],
+          },
+        ],
+      };
+    });
+}
+
+
 
