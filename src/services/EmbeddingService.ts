@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Embedding Service
  * Clean, simple local embedding using sentence-transformers
  */
@@ -10,20 +10,49 @@ export interface EmbeddingResult {
   vector: number[];
 }
 
+// Known dimension per model (fallback when Xenova doesn't expose it directly)
+const KNOWN_DIMS: Record<string, number> = {
+  "Xenova/all-MiniLM-L6-v2":                          384,
+  "Xenova/all-mpnet-base-v2":                          768,
+  "Xenova/gte-small":                                  384,
+  "Xenova/paraphrase-multilingual-MiniLM-L12-v2":      384,
+};
+
 export class EmbeddingService {
   private extractor: any = null;
   private isInitializing = false;
 
-  private readonly MODEL = "Xenova/all-MiniLM-L6-v2";
+  /** Default local embed model — matches LOCAL_EMBED_MODELS[0] in modelRegistry.ts */
+  static readonly DEFAULT_MODEL = "Xenova/all-MiniLM-L6-v2";
+
+  /** Per-model singleton cache so each model is loaded at most once per process. */
+  private static readonly modelCache = new Map<string, EmbeddingService>();
+
+  /**
+   * Returns a cached EmbeddingService instance for the given model name.
+   * Creates a new instance (and loads the model lazily) if not already cached.
+   * Safe to call on every request — model loading is lazy + de-duplicated.
+   */
+  static forModel(modelName: string): EmbeddingService {
+    const key = modelName || EmbeddingService.DEFAULT_MODEL;
+    if (!EmbeddingService.modelCache.has(key)) {
+      EmbeddingService.modelCache.set(key, new EmbeddingService(modelName));
+    }
+    return EmbeddingService.modelCache.get(key)!;
+  }
+
+  private readonly MODEL: string;
   private readonly BATCH_SIZE = 32;
 
+  constructor(modelName?: string) {
+    this.MODEL = modelName || EmbeddingService.DEFAULT_MODEL;
+  }
+
   async embed(texts: string[]): Promise<number[][]> {
-    // Initialize model on first use
     if (!this.extractor && !this.isInitializing) {
       await this.initialize();
     }
 
-    // Wait for initialization if in progress
     let attempts = 0;
     while (this.isInitializing && attempts < 100) {
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -31,10 +60,9 @@ export class EmbeddingService {
     }
 
     if (!this.extractor) {
-      throw new Error("Failed to initialize embedding model");
+      throw new Error(`Failed to initialize embedding model: ${this.MODEL}`);
     }
 
-    // Process in batches
     const results: number[][] = [];
 
     for (let i = 0; i < texts.length; i += this.BATCH_SIZE) {
@@ -46,11 +74,10 @@ export class EmbeddingService {
               pooling: "mean",
               normalize: true,
             });
-            return Array.from(result.data);
+            return Array.from(result.data) as number[];
           } catch (error) {
             console.error(`Error embedding text: ${error}`);
-            // Return zero vector as fallback
-            return new Array(384).fill(0);
+            return new Array(this.getDimension()).fill(0);
           }
         })
       );
@@ -81,7 +108,7 @@ export class EmbeddingService {
   }
 
   getDimension(): number {
-    return 384; // MiniLM-L6-v2 dimension
+    return KNOWN_DIMS[this.MODEL] ?? 384;
   }
 
   getModelName(): string {
@@ -89,6 +116,7 @@ export class EmbeddingService {
   }
 }
 
-// Export singleton instance
+// Default singleton — keeps backward compatibility for all existing callers
+// that import { embeddingService } without needing tenant settings.
 export const embeddingService = new EmbeddingService();
 

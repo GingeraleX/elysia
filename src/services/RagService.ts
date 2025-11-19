@@ -1,4 +1,4 @@
-﻿/**
+/**
  * RAG Service
  * Handles file processing and chunking
  */

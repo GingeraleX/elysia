@@ -1,4 +1,4 @@
-﻿/**
+/**
  * CSV Chunker
  * Row-based chunking for CSV data
  */

@@ -1,4 +1,4 @@
-﻿# Embedding System - Clean Implementation
+# Embedding System - Clean Implementation
 
 ## Overview
 

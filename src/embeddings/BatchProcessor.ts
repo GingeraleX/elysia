@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Batch Processor
  * Handles embedding batching with retry logic
  */

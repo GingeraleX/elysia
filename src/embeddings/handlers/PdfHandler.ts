@@ -1,4 +1,4 @@
-﻿/**
+/**
  * PDF Handler
  * Handles PDF files
  */

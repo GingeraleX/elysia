@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Multi-Tenancy Configuration Service
  * 
  * Handles tenant-scoped settings for Weaviate, LLM models, and access control.
@@ -12,7 +12,7 @@
 
 import { PrismaClient } from "@prisma/client";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient() as any;
 
 /**
  * Default configuration for guests (non-authenticated users)

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Multi-Tenancy Access Control Middleware
  * 
  * Enforces:
@@ -9,10 +9,10 @@
  */
 
 import { Elysia, Context } from "elysia";
-import { PrismaClient } from "@prisma/client";
-import { injectTenantConfig } from "./config";
+import { jwtVerify } from "jose";
+import prisma from "../services/prisma";
+import { injectTenantConfig } from "../services/config";
 
-const prisma = new PrismaClient();
 
 /**
  * JWT payload structure
@@ -46,15 +46,20 @@ function extractToken(authHeader?: string): string | null {
 }
 
 /**
- * Verify token and extract claims (simple verification - use jwt library in production)
+ * Verify JWT using HMAC-SHA256 (same secret as index.ts jwt plugin).
+ * Returns decoded payload or null if invalid/expired.
  */
 async function verifyToken(token: string): Promise<JWTPayload | null> {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) return null;
   try {
-    // In production, use @elysiajs/jwt to verify properly
-    // For now, this is a placeholder
-    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64").toString());
-    return payload;
+    const { payload } = await jwtVerify(
+      token,
+      new TextEncoder().encode(secret)
+    );
+    return payload as unknown as JWTPayload;
   } catch {
+    // Invalid signature, expired, malformed — treat as guest
     return null;
   }
 }

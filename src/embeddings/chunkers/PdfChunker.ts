@@ -1,4 +1,4 @@
-﻿/**
+/**
  * PDF Chunker
  * Section-aware PDF chunking
  */

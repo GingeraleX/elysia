@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Weaviate Service
  * Handles all Weaviate operations (REST API - no GraphQL!)
  */

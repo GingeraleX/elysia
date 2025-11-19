@@ -1,0 +1,169 @@
+/**
+ * Weaviate Schema Definitions
+ * All multi-tenant data stored here, not in PostgreSQL
+ *
+ * IMPORTANT: Every text property used in a withWhere filter MUST have
+ * tokenization: "field" — otherwise Weaviate tokenizes on word/hyphen
+ * boundaries and exact-match queries return 0 results for IDs like
+ * "tenant-1234-abc" or UUID strings.
+ */
+
+export const WEAVIATE_CLASSES = {
+  // Multi-tenant organization
+  TENANT: {
+    name: "Tenant",
+    description: "Tenant/Organization",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",          dataType: ["text"], tokenization: "field", description: "Tenant UUID" },
+      { name: "name",          dataType: ["text"], tokenization: "word",  description: "Organization name" },
+      { name: "owner_user_id", dataType: ["text"], tokenization: "field", description: "Owner user ID from PostgreSQL" },
+      { name: "created_at",    dataType: ["date"] },
+    ],
+  },
+
+  // Role-based access control
+  ROLE: {
+    name: "Role",
+    description: "RBAC Role",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",        dataType: ["text"], tokenization: "field" },
+      { name: "tenant_id",   dataType: ["text"], tokenization: "field" },
+      { name: "name",        dataType: ["text"], tokenization: "word",  description: "admin|editor|viewer" },
+      { name: "permissions", dataType: ["text[]"] },
+      { name: "created_at",  dataType: ["date"] },
+    ],
+  },
+
+  // User-Tenant-Role mapping
+  USER_TENANT_ROLE: {
+    name: "UserTenantRole",
+    description: "Maps users to tenants with roles",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",        dataType: ["text"], tokenization: "field" },
+      { name: "user_id",     dataType: ["text"], tokenization: "field", description: "User ID from PostgreSQL" },
+      { name: "tenant_id",   dataType: ["text"], tokenization: "field" },
+      { name: "role_id",     dataType: ["text"], tokenization: "field" },
+      { name: "assigned_at", dataType: ["date"] },
+    ],
+  },
+
+  // Data collections (previously in DataCollection model)
+  COLLECTION: {
+    name: "Collection",
+    description: "Data collection metadata",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",                     dataType: ["text"], tokenization: "field" },
+      { name: "tenant_id",                dataType: ["text"], tokenization: "field" },
+      { name: "name",                     dataType: ["text"], tokenization: "word",  description: "Collection display name" },
+      { name: "weaviate_collection_name", dataType: ["text"], tokenization: "field", description: "Actual Weaviate collection name" },
+      { name: "owner_user_id",            dataType: ["text"], tokenization: "field" },
+      { name: "record_count",             dataType: ["int"] },
+      { name: "embedder_provider",        dataType: ["text"], tokenization: "word" },
+      { name: "embedder_model",           dataType: ["text"], tokenization: "word" },
+      { name: "vector_field",             dataType: ["text"], tokenization: "field" },
+      { name: "weaviate_dimension",       dataType: ["int"] },
+      { name: "status",                   dataType: ["text"], tokenization: "field", description: "active|analyzed|archived|deleted" },
+      { name: "metadata_json",            dataType: ["text"], tokenization: "word",  description: "JSON: rich import metadata (source_files, category_breakdown, top_keywords, etc.)" },
+      { name: "created_at",              dataType: ["date"] },
+      { name: "updated_at",              dataType: ["date"] },
+    ],
+  },
+
+  // Analysis results
+  ANALYSIS: {
+    name: "Analysis",
+    description: "Collection analysis results",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",           dataType: ["text"], tokenization: "field" },
+      { name: "collection_id",  dataType: ["text"], tokenization: "field" },
+      { name: "tenant_id",      dataType: ["text"], tokenization: "field" },
+      { name: "field_metadata",       dataType: ["text"], tokenization: "word",  description: "JSON: field definitions and types" },
+      { name: "field_display_types",  dataType: ["text"], tokenization: "word",  description: "JSON: { fieldName: displayType } auto-detected mapping" },
+      { name: "summary",              dataType: ["text"], tokenization: "word",  description: "LLM-generated summary" },
+      { name: "sample_records",       dataType: ["text"], tokenization: "word",  description: "JSON: sample data for preview" },
+      { name: "field_count",          dataType: ["int"] },
+      { name: "analyzed_at",          dataType: ["date"] },
+    ],
+  },
+
+  // File uploads in limbo (temp state)
+  UPLOAD_SESSION: {
+    name: "UploadSession",
+    description: "Temporary file upload state",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",            dataType: ["text"], tokenization: "field", description: "upload_id" },
+      { name: "tenant_id",       dataType: ["text"], tokenization: "field" },
+      { name: "user_id",         dataType: ["text"], tokenization: "field" },
+      { name: "file_name",       dataType: ["text"], tokenization: "word" },
+      { name: "file_path",       dataType: ["text"], tokenization: "word",  description: "/tmp/uploads/..." },
+      { name: "file_size",       dataType: ["int"] },
+      { name: "collection_name", dataType: ["text"], tokenization: "field" },
+      { name: "status",          dataType: ["text"], tokenization: "field", description: "pending|analyzed|imported|discarded" },
+      { name: "analysis_result", dataType: ["text"], tokenization: "word",  description: "JSON analysis data" },
+      { name: "created_at",      dataType: ["date"] },
+      { name: "expires_at",      dataType: ["date"], description: "Auto-cleanup after N days" },
+    ],
+  },
+
+  // User feedback on query results
+  FEEDBACK: {
+    name: "Feedback",
+    description: "User feedback on query results",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",            dataType: ["text"], tokenization: "field" },
+      { name: "user_id",         dataType: ["text"], tokenization: "field" },
+      { name: "conversation_id", dataType: ["text"], tokenization: "field" },
+      { name: "query_id",        dataType: ["text"], tokenization: "field" },
+      { name: "feedback",        dataType: ["int"],  description: "1=positive, -1=negative" },
+      { name: "created_at",      dataType: ["date"] },
+    ],
+  },
+
+  // Saved conversations/trees
+  CONVERSATION: {
+    name: "Conversation",
+    description: "Saved conversation trees",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",             dataType: ["text"], tokenization: "field", description: "Conversation ID" },
+      { name: "user_id",          dataType: ["text"], tokenization: "field", description: "Owner user ID" },
+      { name: "tenant_id",        dataType: ["text"], tokenization: "field", description: "Tenant ID" },
+      { name: "title",            dataType: ["text"], tokenization: "word",  description: "Conversation title" },
+      { name: "tree_data",        dataType: ["text"], tokenization: "word",  description: "JSON: serialized tree/rebuild data" },
+      { name: "last_update_time", dataType: ["date"], description: "Last update timestamp" },
+      { name: "created_at",       dataType: ["date"], description: "Creation timestamp" },
+    ],
+  },
+
+  // Tenant configuration - stores full BackendConfig + FrontendConfig
+  TENANT_CONFIG: {
+    name: "TenantConfig",
+    description: "Tenant settings and configuration",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",                  dataType: ["text"],    tokenization: "field" },
+      { name: "tenant_id",             dataType: ["text"],    tokenization: "field" },
+      { name: "user_id",               dataType: ["text"],    tokenization: "field" },
+      { name: "config_name",           dataType: ["text"],    tokenization: "word" },
+      { name: "is_default",            dataType: ["boolean"] },
+      { name: "style",                 dataType: ["text"],    tokenization: "word" },
+      { name: "agent_description",     dataType: ["text"],    tokenization: "word" },
+      { name: "end_goal",              dataType: ["text"],    tokenization: "word" },
+      { name: "branch_initialisation", dataType: ["text"],    tokenization: "word" },
+      { name: "settings_json",         dataType: ["text"],    tokenization: "word",  description: "JSON: full Settings object (API_KEYS, BASE_MODEL, etc.)" },
+      { name: "frontend_config_json",  dataType: ["text"],    tokenization: "word",  description: "JSON: FrontendConfig object" },
+      { name: "created_at",            dataType: ["date"] },
+      { name: "updated_at",            dataType: ["date"] },
+    ],
+  },
+};
+
+export type WeaviateClass = keyof typeof WEAVIATE_CLASSES;
+

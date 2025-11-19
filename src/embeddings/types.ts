@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Embedding System Types
  * Core interfaces for modular embedding pipeline
  */

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * HuggingFace Provider
  * Local embedding via @xenova/transformers
  */
@@ -38,7 +38,7 @@ export class HuggingFaceProvider implements ModelProvider {
             pooling: "mean",
             normalize: true,
           });
-          return Array.from(result.data);
+          return Array.from(result.data) as number[];
         })
       );
       return results;

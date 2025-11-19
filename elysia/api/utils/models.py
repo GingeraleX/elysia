@@ -18,6 +18,18 @@ models = {
             "speed": "fast",
             "accuracy": "low",
         },
+        "flash-model": {
+            "name": "openai/flash-model",
+            "api_keys": ["openai_api_key"],
+            "speed": "fast",
+            "accuracy": "medium",
+        },
+        "complex-model": {
+            "name": "openai/complex-model",
+            "api_keys": ["openai_api_key"],
+            "speed": "slow",
+            "accuracy": "high",
+        },
     },
     "anthropic": {
         "claude-sonnet-4-20250514": {
@@ -80,14 +92,12 @@ models = {
         },
     },
     "openrouter/google": {
-        # --- Latest Gemini 3 Series ---
         "gemini-3-flash-preview": {
             "name": "google/gemini-3-flash-preview",
             "api_keys": ["openrouter_api_key"],
             "speed": "fast",
             "accuracy": "high",
         },
-        # --- Gemini 2.5 Series ---
         "gemini-2.5-pro": {
             "name": "google/gemini-2.5-pro",
             "api_keys": ["openrouter_api_key"],
@@ -100,7 +110,6 @@ models = {
             "speed": "fast",
             "accuracy": "medium",
         },
-        # --- Experimental & Free ---
         "gemini-2.0-flash-thinking-free": {
             "name": "google/gemini-2.0-flash-thinking-exp:free",
             "api_keys": ["openrouter_api_key"],
@@ -146,7 +155,6 @@ models = {
             "accuracy": "high",
         },
     },
-    # --- Other Free Providers (Grouped by OpenRouter) ---
     "openrouter/free-tier": {
         "deepseek-r1-free": {
             "name": "deepseek/deepseek-r1:free",

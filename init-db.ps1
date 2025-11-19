@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env pwsh
+#!/usr/bin/env pwsh
 
 # Fresh Database Setup Script
 # Drops old DB and creates new one from scratch

@@ -85,7 +85,7 @@ export async function createWeaviateCollection(
         },
         {
           name: "content",
-          description: "Main content field",
+          description: "Main content field — embedded for vector search",
           dataType: ["text"],
         },
         {
@@ -95,7 +95,7 @@ export async function createWeaviateCollection(
         },
         {
           name: "source_type",
-          description: "Source type (text, csv, pdf)",
+          description: "Source type (text, csv, pdf, image)",
           dataType: ["text"],
         },
         {
@@ -107,6 +107,167 @@ export async function createWeaviateCollection(
           name: "chunk_index",
           description: "Chunk index for multi-part documents",
           dataType: ["int"],
+        },
+        // ── Rich fields extracted by IngestionEngine ──────────────────────
+        {
+          name: "category",
+          description: "Business category (Staff Profile, Financial Report, etc.)",
+          dataType: ["text"],
+        },
+        {
+          name: "keywords",
+          description: "Keywords for hybrid / BM25 search",
+          dataType: ["text[]"],
+        },
+        {
+          name: "primary_date",
+          description: "Primary date of the record (YYYY-MM-DD)",
+          dataType: ["text"],
+        },
+        {
+          name: "primary_value",
+          description: "Primary numeric value (price, amount, score…)",
+          dataType: ["number"],
+        },
+        {
+          name: "status",
+          description: "Record status (Open/Closed/Active…)",
+          dataType: ["text"],
+        },
+        {
+          name: "priority",
+          description: "Priority level (High/Medium/Low)",
+          dataType: ["text"],
+        },
+        {
+          name: "image_url",
+          description: "Image URL for product/person display cards",
+          dataType: ["text"],
+        },
+        {
+          name: "chart_labels",
+          description: "X-axis labels for chart rendering",
+          dataType: ["text[]"],
+        },
+        {
+          name: "chart_values",
+          description: "Y-axis numeric values for chart rendering",
+          dataType: ["number[]"],
+        },
+        {
+          name: "raw_details",
+          description: "Full structured payload as JSON string (absolute truth for LLM)",
+          dataType: ["text"],
+        },
+        // ── Ticket / issue fields ─────────────────────────────────────────
+        {
+          name: "ticket_url",
+          description: "URL to the original ticket/issue",
+          dataType: ["text"],
+        },
+        {
+          name: "ticket_author",
+          description: "Author/reporter of the ticket",
+          dataType: ["text"],
+        },
+        {
+          name: "ticket_updated_at",
+          description: "Last updated date of the ticket",
+          dataType: ["text"],
+        },
+        {
+          name: "ticket_comments",
+          description: "Number of comments on the ticket",
+          dataType: ["int"],
+        },
+        // ── Product / ecommerce fields ────────────────────────────────────
+        {
+          name: "product_name",
+          description: "Product name",
+          dataType: ["text"],
+        },
+        {
+          name: "product_brand",
+          description: "Product brand",
+          dataType: ["text"],
+        },
+        {
+          name: "product_category",
+          description: "Product category",
+          dataType: ["text"],
+        },
+        {
+          name: "product_subcategory",
+          description: "Product subcategory",
+          dataType: ["text"],
+        },
+        {
+          name: "product_price",
+          description: "Product price",
+          dataType: ["number"],
+        },
+        {
+          name: "product_rating",
+          description: "Product rating (0-5)",
+          dataType: ["number"],
+        },
+        {
+          name: "product_colors",
+          description: "Available colors",
+          dataType: ["text[]"],
+        },
+        {
+          name: "product_tags",
+          description: "Product tags",
+          dataType: ["text[]"],
+        },
+        {
+          name: "product_description",
+          description: "Product description",
+          dataType: ["text"],
+        },
+        // ── Conversation / thread fields ──────────────────────────────────
+        {
+          name: "conversation_id",
+          description: "Conversation/thread identifier",
+          dataType: ["text"],
+        },
+        {
+          name: "conversation_messages",
+          description: "JSON array of messages: [{author, content, timestamp, relevant}]",
+          dataType: ["text"],
+        },
+        // ── Single message fields ─────────────────────────────────────────
+        {
+          name: "message_author",
+          description: "Author of the message",
+          dataType: ["text"],
+        },
+        {
+          name: "message_timestamp",
+          description: "Timestamp of the message (ISO 8601)",
+          dataType: ["text"],
+        },
+        // ── Document / knowledge base fields ─────────────────────────────
+        {
+          name: "doc_title",
+          description: "Document title",
+          dataType: ["text"],
+        },
+        {
+          name: "doc_author",
+          description: "Document author",
+          dataType: ["text"],
+        },
+        {
+          name: "doc_date",
+          description: "Document publication date",
+          dataType: ["text"],
+        },
+        {
+          name: "doc_collection_name",
+          description: "Source collection/dataset name",
+          dataType: ["text"],
         },
       ],
     };
@@ -182,16 +343,74 @@ export async function addRecordsToCollection(
         const recordId = String(record.id || record.record_id || `${i + idx}`);
         const content = String(record.content || JSON.stringify(record));
 
-        // Build object with properties
-        // Weaviate will automatically vectorize the "content" field
+        // Normalise raw_details — store as JSON string for LLM context injection
+        let rawDetailsStr = "";
+        if (record.raw_details) {
+          rawDetailsStr =
+            typeof record.raw_details === "string"
+              ? record.raw_details
+              : JSON.stringify(record.raw_details);
+        }
+
+        // Normalise chart arrays — must be arrays, not undefined
+        const chartLabels: string[] = Array.isArray(record.chart_labels)
+          ? record.chart_labels.map(String)
+          : [];
+        const chartValues: number[] = Array.isArray(record.chart_values)
+          ? record.chart_values.map(Number)
+          : [];
+
+        const keywords: string[] = Array.isArray(record.keywords)
+          ? record.keywords.map(String)
+          : [];
+
         return {
           properties: {
             record_id: recordId,
-            content: content,
+            content,
             [config.weaviateTenancyField || "tenant_id"]: tenantId,
             source_type: record.source_type || "unknown",
-            file_name: record.file_name || "",
+            file_name: record.file_name || record.source_filename || "",
             chunk_index: record.chunk_index || idx,
+            // ── Core rich fields ───────────────────────────────────────────
+            category: String(record.category || ""),
+            keywords,
+            primary_date: String(record.primary_date || ""),
+            primary_value: typeof record.primary_value === "number" ? record.primary_value : 0,
+            status: String(record.status || ""),
+            priority: String(record.priority || ""),
+            image_url: String(record.image_url || ""),
+            chart_labels: chartLabels,
+            chart_values: chartValues,
+            raw_details: rawDetailsStr,
+            // ── Ticket fields ──────────────────────────────────────────────
+            ticket_url: String(record.ticket_url || ""),
+            ticket_author: String(record.ticket_author || ""),
+            ticket_updated_at: String(record.ticket_updated_at || ""),
+            ticket_comments: typeof record.ticket_comments === "number" ? record.ticket_comments : 0,
+            // ── Product fields ─────────────────────────────────────────────
+            product_name: String(record.product_name || ""),
+            product_brand: String(record.product_brand || ""),
+            product_category: String(record.product_category || ""),
+            product_subcategory: String(record.product_subcategory || ""),
+            product_price: typeof record.product_price === "number" ? record.product_price : 0,
+            product_rating: typeof record.product_rating === "number" ? record.product_rating : 0,
+            product_colors: Array.isArray(record.product_colors) ? record.product_colors.map(String) : [],
+            product_tags: Array.isArray(record.product_tags) ? record.product_tags.map(String) : [],
+            product_description: String(record.product_description || ""),
+            // ── Conversation fields ────────────────────────────────────────
+            conversation_id: String(record.conversation_id || ""),
+            conversation_messages: Array.isArray(record.conversation_messages)
+              ? JSON.stringify(record.conversation_messages)
+              : "",
+            // ── Single message fields ──────────────────────────────────────
+            message_author: String(record.message_author || ""),
+            message_timestamp: String(record.message_timestamp || ""),
+            // ── Document fields ────────────────────────────────────────────
+            doc_title: String(record.doc_title || record.title || ""),
+            doc_author: String(record.doc_author || record.author || ""),
+            doc_date: String(record.doc_date || record.primary_date || ""),
+            doc_collection_name: String(record.doc_collection_name || record.file_name || record.source_filename || ""),
           },
         };
       });

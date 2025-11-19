@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Model Registry
  * Best models per document type
  */

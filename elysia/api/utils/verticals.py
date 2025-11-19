@@ -1,51 +1,79 @@
+"""
+Verticals Module — Corporate Identity Detection & Dynamic System Prompts
+
+Detects which company/entity the retrieved data belongs to,
+then generates a dynamic system instruction tailored to that identity.
+This allows the AI assistant to present itself as "belonging" to the
+specific company rather than being a generic chatbot.
+"""
+
 import json
 import datetime
 from collections import Counter
+from typing import Any
 
-# --- 1. IDENTITY EXTRACTION ENGINE ---
-def detect_corporate_identity(environment_data) -> str:
+
+def detect_corporate_identity(environment_data: Any) -> str:
     """
-    Scans the retrieved documents to figure out WHICH company we are talking about.
-    It looks at 'source_filename' and content to find the most common entity.
+    Scans retrieved documents to determine which company the data belongs to.
+    Looks at 'source_filename' and content to find the most common entity.
+
+    Args:
+        environment_data: The environment object from the tree containing tool results.
+
+    Returns:
+        A string identity label, e.g. "Sistema Intelligente di Studio Martelli"
     """
     candidates = []
-    
+
     # Flatten environment
     all_objects = []
     if hasattr(environment_data, "environment"):
-         for tool, results in environment_data.environment.items():
-             for key, items in results.items():
-                 if isinstance(items, list): all_objects.extend(items)
+        for tool, results in environment_data.environment.items():
+            for key, items in results.items():
+                if isinstance(items, list):
+                    all_objects.extend(items)
 
     if not all_objects:
         return "Generic Business Analyst"
 
     for obj in all_objects:
-        props = obj.properties if hasattr(obj, 'properties') else obj
-        if hasattr(props, '__dict__'): props = props.__dict__
-        
-        # 1. Try to get explicit company name from raw_details if available
-        raw = props.get('raw_details', '{}')
+        props = obj.properties if hasattr(obj, "properties") else obj
+        if hasattr(props, "__dict__"):
+            props = props.__dict__
+
+        # 1. Try to get explicit company name from raw_details
+        raw = props.get("raw_details", "{}")
         try:
             details = json.loads(raw) if isinstance(raw, str) else raw
-            if 'company_name' in details:
-                candidates.append(details['company_name'])
-        except: pass
+            if "company_name" in details:
+                candidates.append(details["company_name"])
+        except Exception:
+            pass
 
-        # 2. Try to guess from filename (e.g., "Aurora Studio - Financials.pdf")
-        filename = props.get('source_filename', '')
+        # 2. Try to guess from filename (e.g., "Studio Martelli - Financials.pdf")
+        filename = props.get("source_filename", "")
         if " - " in filename:
             candidates.append(filename.split(" - ")[0])
-    
+
     # Return the most frequent company name found, or default
     if candidates:
         most_common = Counter(candidates).most_common(1)[0][0]
         return f"Sistema Intelligente di {most_common}"
-    
+
     return "Analista Aziendale Dedicato"
 
-# --- 2. DYNAMIC SYSTEM PROMPT ---
+
 def get_vertical_system_instruction(identity: str) -> str:
+    """
+    Generate a dynamic system instruction based on the detected corporate identity.
+
+    Args:
+        identity: The identity string from detect_corporate_identity().
+
+    Returns:
+        A formatted system instruction for the LLM.
+    """
     return f"""
 SEI L'INTELLIGENZA ARTIFICIALE INTERNA DI: "{identity.upper()}".
 NON SEI "ELLY". NON SEI UN MODELLO GENERICO.
@@ -74,44 +102,55 @@ Sei un analista esperto che lavora ESCLUSIVAMENTE per {identity}.
 - Se un dato manca, dì: "Non ho accesso a questa informazione specifica nell'archivio di {identity}."
 """
 
-# --- 3. CONTEXT FORMATTER ---
-def format_environment_context(environment_data) -> str:
+
+def format_environment_context(environment_data: Any) -> str:
     """
     Formats the context and injects the extracted identity header.
+    This is the verticals-aware version that prepends identity information.
+
+    Args:
+        environment_data: The environment object from the tree containing tool results.
+
+    Returns:
+        A formatted context string with identity header.
     """
     identity = detect_corporate_identity(environment_data)
     formatted_output = [f"--- CONTESTO AZIENDALE: {identity} ---\n"]
-    
+
     # Flatten environment
     all_objects = []
     if hasattr(environment_data, "environment"):
-         for tool, results in environment_data.environment.items():
-             for key, items in results.items():
-                 if isinstance(items, list): all_objects.extend(items)
-    
+        for tool, results in environment_data.environment.items():
+            for key, items in results.items():
+                if isinstance(items, list):
+                    all_objects.extend(items)
+
     if not all_objects:
         return "Nessun documento trovato."
 
     for i, obj in enumerate(all_objects):
-        props = obj.properties if hasattr(obj, 'properties') else obj
-        if hasattr(props, '__dict__'): props = props.__dict__
+        props = obj.properties if hasattr(obj, "properties") else obj
+        if hasattr(props, "__dict__"):
+            props = props.__dict__
 
-        category = props.get('category', 'General')
-        raw_json = props.get('raw_details', '{}')
-        
+        category = props.get("category", "General")
+        raw_json = props.get("raw_details", "{}")
+
         try:
-            details = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
-        except:
-            details = {}
+            raw = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
+        except Exception:
+            raw = {}
 
-        block = f"## RECORD {i+1} [{category}]\n"
-        block += f"Content: {props.get('content', '')}\n"
-        
-        if details:
-            block += ">>> VERIFIED DATA (Dati Tecnici Assoluti):\n"
-            for k, v in details.items():
-                block += f"  - {k}: {v}\n"
-        
+        block = f"\n[#{i + 1} | {category}]\n"
+        block += f"  Contenuto: {props.get('content', 'N/A')}\n"
+
+        if raw:
+            block += "  Dati Verificati:\n"
+            for k, v in raw.items():
+                block += f"    - {k}: {v}\n"
+
         formatted_output.append(block)
 
-    return "\n".join(formatted_output)
+    today = datetime.datetime.now().strftime("%d/%m/%Y")
+    return f"Data: {today}\n" + "\n".join(formatted_output)
+
