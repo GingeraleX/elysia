@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Text Handler
  * Handles plain text files (.txt)
  */

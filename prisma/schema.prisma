@@ -7,192 +7,38 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum Role {
-  OWNER                // Platform super-admin (manages all tenants)
-  ADMIN                // Tenant admin (manages their tenant)
-  MEMBER               // Tenant member (limited access)
-}
-
-enum SubscriptionStatus {
-  ACTIVE
-  CANCELED
-  PAST_DUE
-  INCOMPLETE
-}
-
-model Tenant {
-  id                  String           @id @default(uuid())
-  name                String
-  weaviateTenantId    String           @unique
-  whitelabeling       Json?
-  users               User[]
-  subscriptions       Subscription[]
-  configs             TenantConfig[]
-  createdAt           DateTime         @default(now())
-  updatedAt           DateTime         @updatedAt
-}
+// ============================================
+// AUTHENTICATION ONLY (PostgreSQL)
+// ============================================
 
 model User {
-  id            String   @id @default(uuid())
-  email         String   @unique
+  id            String    @id @default(uuid())
+  email         String    @unique
   passwordHash  String
   name          String?
-  role          Role     @default(MEMBER)
-  tenantId      String
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-}
-
-model TenantConfig {
-  id                       String    @id @default(uuid())
-  tenantId                 String    // Allow multiple configs per tenant (removed @unique)
-  tenant                   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId      String?
+  role          String    @default("USER")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
   
-  // Create index for efficient querying by tenantId
+  sessions      Session[]
+  
+  @@index([email])
   @@index([tenantId])
-  
-  // ============================================
-  // CONFIG METADATA
-  // ============================================
-  name                     String    @default("Default Configuration")
-  default                  Boolean   @default(false)  // Mark this as the default config for the tenant
-  settings                 String?   // JSON string: {WEAVIATE_IS_LOCAL, WCD_URL, BASE_PROVIDER, BASE_MODEL, COMPLEX_PROVIDER, COMPLEX_MODEL, API_KEYS, ...}
-  
-  // ============================================
-  // WEAVIATE STORAGE CONFIGURATION
-  // ============================================
-  weaviateStorageUrl       String    @default("http://localhost:8080")  // URL for storing configs & conversations
-  weaviateStorageApiKey    String?   // API key for storage cluster
-  saveConfigs              Boolean   @default(true)   // Whether to save configs to Weaviate
-  saveConversations        Boolean   @default(true)   // Whether to save conversations to Weaviate
-  configCollectionId       String?   // Weaviate collection ID for configs
-  conversationCollectionId String?   // Weaviate collection ID for conversations
-  
-  // ============================================
-  // WEAVIATE CONFIGURATION
-  // ============================================
-  weaviateUrl              String    @default("http://localhost:8080")
-  weaviateApiKey           String?   // API key for main Weaviate cluster
-  weaviateCollectionName   String    @default("documents")
-  weaviateTenancyField     String    @default("tenant_id")    // Property used to filter by tenant in Weaviate
-  weaviateTreeTimeout      Int       @default(0)    // Tree timeout in milliseconds
-  weaviateClientTimeout    Int       @default(0)    // Client timeout in milliseconds
-  weaviateGrpcPort         Int       @default(50051)  // gRPC port for Weaviate
-  weaviateGrpcHost         String    @default("localhost")  // gRPC host for Weaviate
-  
-  // ============================================
-  // LLM/MODEL CONFIGURATION
-  // ============================================
-  modelProvider            String    @default("openai")       // openai, anthropic, google, etc.
-  modelName                String    @default("gpt-4-turbo")
-  modelApiKey              String?
-  
-  // ============================================
-  // FEATURE FLAGS & LIMITS
-  // ============================================
-  enableVectorSearch       Boolean   @default(true)
-  enableAiFeatures         Boolean   @default(true)
-  maxTokensPerRequest      Int       @default(2000)
-  maxDocumentsPerQuery     Int       @default(100)
-  
-  // ============================================
-  // PERMISSIONS (Admin-controlled)
-  // ============================================
-  canAccessExternalApis    Boolean   @default(false)
-  canInviteUsers           Boolean   @default(true)
-  
-  // ============================================
-  // TIMESTAMPS
-  // ============================================
-  updatedAt                DateTime  @updatedAt
-  createdAt                DateTime  @default(now())
 }
 
-model Subscription {
-  id                   String               @id @default(uuid())
-  tenantId             String               @unique
-  tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  stripeCustomerId     String               @unique
-  stripeSubscriptionId String               @unique
-  status               SubscriptionStatus   @default(INCOMPLETE)
-  planType             String?
-  createdAt            DateTime             @default(now())
-  updatedAt            DateTime             @updatedAt
-}
-
-model UserSettings {
-  id                String    @id @default(uuid())
-  userId            String    @unique
-  language          String    @default("en")
-  theme             String    @default("dark")
-  notifications     Boolean   @default(true)
-  emailNotifications Boolean  @default(true)
-  twoFactorEnabled  Boolean   @default(false)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-}
-
-model AdminSettings {
-  id                String    @id @default(uuid())
-  tenantId          String    @unique
-  maxUsers          Int       @default(100)
-  maxStorage        Int       @default(1000000) // in MB
-  dataRetention     Int       @default(90)      // days
-  allowExternalApis Boolean   @default(false)
-  auditLogging      Boolean   @default(true)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-}
-
-model OwnerSettings {
-  id                       String    @id @default(uuid())
-  updateEndpoint           String?
-  structuralConfig         Json?
-  saasConfig               Json?
-  maintenanceMode          Boolean   @default(false)
-  globalMaxTokensPerMonth  Int       @default(1000000)
-  createdAt                DateTime  @default(now())
-  updatedAt                DateTime  @updatedAt
-}
-
-model DataCollection {
-  id                    String    @id @default(uuid())
-  tenantId              String
-  weaviateCollectionName String              // The actual Weaviate collection name
-  displayName           String              // User-friendly name for the UI
-  description           String?
-  recordCount           Int       @default(0)
-  embedderProvider      String              // openai, local, anthropic
-  embedderModel         String
-  vectorField           String              // The field that was vectorized
-  weaviateDimension     Int?                // Vector dimensions
-  status                String    @default("active") // active, archived, deleted
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
+model Session {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token         String    @unique
+  expiresAt     DateTime
+  createdAt     DateTime  @default(now())
   
-  @@unique([weaviateCollectionName, tenantId])
-  @@index([tenantId])
-  @@index([weaviateCollectionName])
+  @@index([userId])
+  @@index([token])
+  @@index([expiresAt])
 }
 
-model DataImport {
-  id                    String    @id @default(uuid())
-  tenantId              String
-  collectionId          String?   // Reference to DataCollection
-  fileName              String
-  fileSize              Int
-  recordCount           Int
-  embedderProvider      String
-  embedderModel         String
-  status                String    @default("pending") // pending, processing, completed, failed
-  progress              Int       @default(0) // 0-100
-  errorMessage          String?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
-  
-  @@index([tenantId])
-  @@index([status])
-}
 
 

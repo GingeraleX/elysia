@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Text Chunker
  * Paragraph-aware text chunking
  */

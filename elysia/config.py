@@ -1,4 +1,6 @@
 import os
+import openai
+from pathlib import Path
 import logging
 import litellm
 from litellm import (
@@ -19,6 +21,80 @@ from dspy import LM
 from copy import deepcopy
 
 load_dotenv(override=True)
+
+# --- Dynamic Mode Configuration ---
+# If the lock file exists -> ONLINE mode. If missing -> LOCAL (SAFE) mode.
+# The lock file path can be overridden via ELYSIA_MODE_LOCK_FILE env var.
+MODE_LOCK_FILE = Path(
+    os.getenv("ELYSIA_MODE_LOCK_FILE", Path(__file__).resolve().parent.parent / "online_mode.lock")
+)
+
+# Local model stack configuration (for privacy mode / local GPU inference)
+LOCAL_CONFIG = {
+    "BASE_MODEL": os.getenv("LOCAL_BASE_MODEL", "gpt-3.5-turbo"),
+    "COMPLEX_MODEL": os.getenv("LOCAL_COMPLEX_MODEL", "gpt-4"),
+    "BASE_PROVIDER": "openai",
+    "COMPLEX_PROVIDER": "openai",
+    "MODEL_API_BASE": os.getenv("LOCAL_MODEL_API_BASE", "http://127.0.0.1:8090/v1"),
+    "API_KEY": os.getenv("LOCAL_API_KEY", "sk-local-key"),
+}
+
+# Online configuration (cloud providers: Gemini / OpenAI / etc.)
+ONLINE_CONFIG = {
+    "BASE_MODEL": os.getenv("ONLINE_BASE_MODEL", "gemini-2.0-flash-001"),
+    "COMPLEX_MODEL": os.getenv("ONLINE_COMPLEX_MODEL", "gemini-2.5-flash"),
+    "BASE_PROVIDER": os.getenv("ONLINE_BASE_PROVIDER", "gemini"),
+    "COMPLEX_PROVIDER": os.getenv("ONLINE_COMPLEX_PROVIDER", "gemini"),
+    "MODEL_API_BASE": None,
+}
+
+
+def is_online_mode() -> bool:
+    """Check whether the system is in online mode (lock file exists)."""
+    return MODE_LOCK_FILE.exists()
+
+
+def apply_global_patches(is_online: bool):
+    """
+    Dynamically patches OpenAI and LiteLLM globals based on mode.
+    Called during startup and when mode is toggled at runtime.
+    """
+    enable_local = os.getenv("ENABLE_LOCAL_MODELS", "false").lower() == "true"
+
+    if not is_online and enable_local:
+        # LOCAL mode — route all LLM calls through local proxy
+        url = LOCAL_CONFIG["MODEL_API_BASE"]
+        os.environ["OPENAI_API_BASE"] = url
+        os.environ["LITELLM_API_BASE"] = url
+        os.environ["MODEL_API_BASE"] = url
+
+        openai.base_url = url
+        openai.api_key = LOCAL_CONFIG["API_KEY"]
+
+        try:
+            litellm.api_base = url
+            litellm.api_key = LOCAL_CONFIG["API_KEY"]
+            litellm.ssl_verify = False
+        except Exception:
+            pass
+    else:
+        # ONLINE mode — reset to cloud defaults
+        os.environ.pop("OPENAI_API_BASE", None)
+        os.environ.pop("LITELLM_API_BASE", None)
+        os.environ.pop("MODEL_API_BASE", None)
+
+        openai.base_url = None
+
+        try:
+            litellm.api_base = None
+            litellm.ssl_verify = True
+        except Exception:
+            pass
+
+
+# Apply patches at module load time
+apply_global_patches(is_online_mode())
+# --- End Dynamic Mode Configuration ---
 
 try:
     nlp = spacy.load("en_core_web_sm")

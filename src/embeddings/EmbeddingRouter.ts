@@ -1,4 +1,4 @@
-﻿﻿/**
+/**
  * Embedding Router
  * Routes files to appropriate handlers based on MIME type
  */

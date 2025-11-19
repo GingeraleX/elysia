@@ -1,4 +1,4 @@
-﻿﻿/**
+/**
  * JSON Embedding Handler
  * Processes JSON files containing array of records or objects
  */

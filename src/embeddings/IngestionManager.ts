@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Ingestion Manager
  * Main orchestrator for multi-file embedding pipeline
  */

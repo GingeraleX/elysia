@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Audit Logger
  * Logs all ingestion events for compliance
  */

@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env pwsh
+#!/usr/bin/env pwsh
 # Add the 'default' column to TenantConfig table
 # This needs to be run manually with SSH tunnel active
 

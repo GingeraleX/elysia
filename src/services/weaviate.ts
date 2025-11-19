@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Weaviate Multi-Tenancy Service
  * 
  * Handles all Weaviate queries with automatic tenant filtering.

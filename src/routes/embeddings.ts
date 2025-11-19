@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Embeddings Route
  * Clean, simple file upload → embed → store pipeline
  * NO GraphQL - pure REST API
@@ -10,7 +10,7 @@ import { EmbeddingService } from "../services/EmbeddingService";
 import { WeaviateService } from "../services/WeaviateService";
 import { RagService, Chunk } from "../services/RagService";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient() as any;
 const embeddingService = new EmbeddingService();
 const ragService = new RagService();
 

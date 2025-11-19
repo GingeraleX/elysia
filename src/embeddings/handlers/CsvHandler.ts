@@ -1,4 +1,4 @@
-﻿/**
+/**
  * CSV Handler
  * Handles CSV files
  */
@@ -26,7 +26,7 @@ export class CsvHandler implements EmbeddingHandler {
         columns: true,
         skip_empty_lines: true,
       });
-      return this.chunker.chunk(records);
+      return this.chunker.chunk(records as Record<string, any>[]);
     } catch (error) {
       console.error("❌ CSV parsing error:", error);
       throw new Error(
