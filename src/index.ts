@@ -35,6 +35,7 @@ import type { FrontendConfig } from "./config/defaults";
 import prisma from "./services/prisma";
 import { toWeaviateClassName } from "./services/collectionNameUtils";
 import { plog, plogSection, fmtBytes, b64Bytes } from "./services/PipelineLogger";
+import { detectLocale, getMessages } from "./locales";
 
 // Validate JWT_SECRET at startup — fail fast, never use a default
 const jwtSecret = process.env.JWT_SECRET;
@@ -222,7 +223,11 @@ const app = new Elysia()
   // ============================================
 
   // Register endpoint
-  .post("/auth/register", async ({ body, prisma, weaviateService, set }) => {
+  .post("/auth/register", async ({ body, prisma, weaviateService, set, headers }) => {
+    // Detect locale from Accept-Language header (outside try block for error handling)
+    const locale = detectLocale(headers["accept-language"]);
+    const msg = getMessages(locale);
+    
     try {
       const { email, password, company_name } = body as any;
 
@@ -231,7 +236,7 @@ const app = new Elysia()
         set.status = 400;
         return {
           success: false,
-          message: "Email and password are required",
+          message: msg.auth.emailPasswordRequired,
         };
       }
 
@@ -239,7 +244,7 @@ const app = new Elysia()
         set.status = 400;
         return {
           success: false,
-          message: "Password must be at least 6 characters",
+          message: msg.auth.passwordTooShort,
         };
       }
 
@@ -247,7 +252,7 @@ const app = new Elysia()
         set.status = 400;
         return {
           success: false,
-          message: "Password must contain both letters and numbers",
+          message: msg.auth.passwordMustContainLettersAndNumbers,
         };
       }
 
@@ -260,7 +265,7 @@ const app = new Elysia()
         set.status = 400;
         return {
           success: false,
-          message: "User already exists with this email",
+          message: msg.auth.userAlreadyExists,
         };
       }
 
@@ -311,7 +316,7 @@ const app = new Elysia()
 
       return {
         success: true,
-        message: "User registered successfully",
+        message: msg.auth.registrationSuccessful,
         tenant_id: tenantId,
         user_id: user.id,
         user: {
@@ -326,7 +331,7 @@ const app = new Elysia()
       set.status = 500;
       return {
         success: false,
-        message: "Registration failed. Please try again.",
+        message: msg.auth.registrationFailed,
       };
     }
   }, {
@@ -338,7 +343,11 @@ const app = new Elysia()
   })
 
   // Login endpoint
-  .post("/auth/login", async ({ body, jwt, prisma, weaviateService, set }) => {
+  .post("/auth/login", async ({ body, jwt, prisma, weaviateService, set, headers }) => {
+    // Detect locale from Accept-Language header
+    const locale = detectLocale(headers["accept-language"]);
+    const msg = getMessages(locale);
+    
     try {
       const { email, password } = body as any;
 
@@ -347,7 +356,7 @@ const app = new Elysia()
         set.status = 400;
         return {
           success: false,
-          message: "Email and password are required",
+          message: msg.auth.emailPasswordRequired,
         };
       }
 
@@ -360,7 +369,7 @@ const app = new Elysia()
         set.status = 401;
         return {
           success: false,
-          message: "Invalid email or password",
+          message: msg.auth.invalidEmailOrPassword,
         };
       }
 
@@ -370,7 +379,7 @@ const app = new Elysia()
         set.status = 401;
         return {
           success: false,
-          message: "Invalid email or password",
+          message: msg.auth.invalidEmailOrPassword,
         };
       }
 
@@ -420,7 +429,7 @@ const app = new Elysia()
       set.status = 500;
       return {
         success: false,
-        message: "Login failed. Please try again.",
+        message: msg.auth.loginFailed,
       };
     }
   }, {
@@ -740,9 +749,13 @@ const app = new Elysia()
   // COLLECTIONS ENDPOINTS
   // ============================================
 
-  .get("/collections/:user_id/list", async ({ params, weaviateService }) => {
+  .get("/collections/:user_id/list", async ({ params, weaviateService, headers }) => {
     try {
       const { user_id } = params;
+
+      // Detect locale from Accept-Language header
+      const locale = detectLocale(headers["accept-language"]);
+      const msg = getMessages(locale);
 
       console.log(`\n📋 FETCHING COLLECTIONS FOR USER: ${user_id}`);
 
@@ -754,7 +767,7 @@ const app = new Elysia()
         return { 
           success: true,
           collections: [],
-          message: "User has no tenants",
+          message: msg.auth.userHasNoTenants,
         };
       }
 
@@ -1817,8 +1830,7 @@ const app = new Elysia()
             ],
             stream: true,
             max_tokens: chatMaxTokens,
-            temperature: 0.5,
-            // Disable thinking mode for local Qwen3/DeepSeek models (llama-server ≥ b4500).
+            temperature: 0.5, // Disable thinking mode for local Qwen3/DeepSeek models (llama-server ≥ b4500).
             // Prevents the model from filling max_tokens with <think>...</think> chains
             // and returning empty content. Silently ignored by non-thinking models.
             ...(isLocalProvider ? {
@@ -2096,9 +2108,14 @@ const app = new Elysia()
       try {
         data = typeof message === "string" ? JSON.parse(message) : message;
       } catch {
+        // For websockets, use English by default (locale can be sent in message payload)
         send({ type: "error", message: "Invalid JSON" });
         return;
       }
+
+      // Extract locale from message if provided, default to 'en'
+      const wsLocale = detectLocale(data?.locale);
+      const wsMsg = getMessages(wsLocale);
 
       // ── Legacy file OCR path: type === "start" with files array ──────────
       // Keep backward compatibility with the old file ingestion caller.
@@ -2198,12 +2215,12 @@ const app = new Elysia()
         // get stored with tenant_id = user_id (wrong), making it invisible on the Data page.
         if (!resolvedTenantId) {
           plog("PIPELINE_ABORT", { reason: "tenant_not_resolved", user_id: ingest_user_id }, "error");
-          send({ type: "error", message: "Could not resolve your tenant. Please ensure your account is fully initialized and try again." });
+          send({ type: "error", message: wsMsg.tenant.couldNotResolve });
           return;
         }
 
         if (mode === "cloud" && !googleApiKey) {
-          send({ type: "error", message: "Cloud mode requires a Gemini API key. Please add your gemini_api_key in Settings → API Keys, or switch to Local mode." });
+          send({ type: "error", message: wsMsg.apiKeys.geminiRequired });
           return;
         }
         const startTs = Date.now();
@@ -2230,7 +2247,7 @@ const app = new Elysia()
             if (!ocrRunning) {
               send({
                 type: "extraction_warning",
-                message: "⚠ Vision model (OCR slot) is not running. Image/PDF extraction quality will be reduced. Switch to Ingest or Brain mode in Settings for best results.",
+                message: wsMsg.ocr.visionModelNotRunning,
               });
             }
           }
@@ -2791,7 +2808,7 @@ const app = new Elysia()
 
       const { collection_name, user_id: analysis_user_id } = data as { collection_name?: string; user_id?: string };
       if (!collection_name) {
-        send({ type: "error", message: "collection_name is required" });
+        send({ type: "error", message: wsMsg.collections.collectionNameRequired });
         return;
       }
 
