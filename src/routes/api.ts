@@ -246,7 +246,11 @@ export async function applyModelConfig(opts: {
       if (targetMmproj) extraEnvKeys["BIG_BRAIN_MMPROJ"] = targetMmproj;
     }
 
-    // ── Priority 1: Router control API (Docker — backend can't SSH to host) ──
+    // ── Priority 1: Router control API — same-machine or Docker deploy ──────
+    // When AGENTS_ROUTER_CONTROL_URL is set, the backend calls temp_router.py's
+    // /control/restart-stack which runs start_agents.sh directly on the same host.
+    // This is the recommended path when frontend + backend + local-ai all run on
+    // the inference machine (no SSH needed, Start button works immediately).
     if (agentsRouterCtrl) {
       try {
         const ctrlRes = await fetch(`${agentsRouterCtrl}/control/swap-slot`, {
@@ -582,7 +586,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
           spawned: false,
           scripts_configured: true,
           router_control_configured: true,
-          error: "Router control API unreachable — is start_agents.sh running on the host? Run: sudo systemctl start ai-stack",
+          error: "Router control API unreachable — is temp_router.py running? Start it with: cd /workspace/enviria/local-ai && python3 temp_router.py",
         };
       }
     }
