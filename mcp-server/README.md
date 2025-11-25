@@ -1,4 +1,4 @@
-# Complete MCP Suite for Elysia - 3 Servers
+# Complete MCP Suite for Enviria - 3 Servers
 
 This directory contains **three MCP (Model Context Protocol) servers** that supercharge Cursor AI with comprehensive context about your application:
 
@@ -77,7 +77,7 @@ Add to Cursor settings (`File > Preferences > Settings > Cursor > MCP Servers`):
   "cursor.mcp.servers": {
     "weaviate-db": {
       "command": "python",
-      "args": ["D:\\Elysia\\backend\\mcp-server\\weaviate-inspector.py"],
+      "args": ["D:\\Enviria\\backend\\mcp-server\\weaviate-inspector.py"],
       "env": {
         "WEAVIATE_URL": "http://localhost:8080",
         "MCP_PORT": "3001"

@@ -129,7 +129,7 @@ let systemConfig = {
 
   // PostgreSQL Database Configuration (existing)
   database: {
-    url: process.env.DATABASE_URL || "postgresql://localhost:5432/elysia",
+    url: process.env.DATABASE_URL || "postgresql://localhost:5432/enviria",
     ssl: process.env.DATABASE_SSL === "true",
     poolMin: 2,
     poolMax: 20,

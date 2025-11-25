@@ -5,7 +5,7 @@
 $env:PGPASSWORD = "$env:ENVIRIA_DB_PASSWORD"
 
 # For Windows, we'll use Prisma directly
-cd "C:\Users\GingeraleX\Desktop\Elysia\backend"
+cd "C:\Users\GingeraleX\Desktop\Enviria\backend"
 
 Write-Host "Adding 'default' column to TenantConfig..." -ForegroundColor Cyan
 

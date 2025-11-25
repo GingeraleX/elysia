@@ -223,7 +223,7 @@ export const createSettingsRoutes = (app: Elysia) => {
         success: true,
         settings: {
           id: "owner-settings-global",
-          systemName: "Elysia",
+          systemName: "Enviria",
           systemVersion: "1.0.0",
           environment: "production",
           apiEndpoint: "http://localhost:3000",

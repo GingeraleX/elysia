@@ -64,7 +64,7 @@ Both MCP (Model Context Protocol) servers are now **fully implemented and ready 
 ### 1. Install Dependencies
 
 ```bash
-cd D:\Elysia\backend\mcp-server
+cd D:\Enviria\backend\mcp-server
 pip install -r requirements.txt
 ```
 
@@ -120,7 +120,7 @@ Add to Cursor settings:
   "cursor.mcp.servers": {
     "weaviate-inspector": {
       "command": "python",
-      "args": ["D:\\Elysia\\backend\\mcp-server\\weaviate-inspector.py"],
+      "args": ["D:\\Enviria\\backend\\mcp-server\\weaviate-inspector.py"],
       "env": {
         "WEAVIATE_URL": "http://localhost:8080",
         "MCP_PORT": "3001"
@@ -499,7 +499,7 @@ OpenAI API error: Authentication failed
 
 ### 1. Start the Server
 ```bash
-cd D:\Elysia\backend\mcp-server
+cd D:\Enviria\backend\mcp-server
 pip install -r requirements.txt
 python weaviate-inspector.py
 ```

@@ -48,7 +48,7 @@ try {
     
     # Test database connection
     $env:PGPASSWORD = "$env:ENVIRIA_DB_PASSWORD"
-    $testConnection = psql -h localhost -p 5433 -U elysia_user -d elysia_db -c "SELECT 1" 2>&1
+    $testConnection = psql -h localhost -p 5433 -U enviria_user -d enviria_db -c "SELECT 1" 2>&1
     
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Cannot connect to database at localhost:5433"

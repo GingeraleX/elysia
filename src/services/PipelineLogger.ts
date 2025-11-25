@@ -3,7 +3,7 @@
  *
  * All output goes to console.log / console.warn / console.error so it appears in:
  *   - `bun run dev` terminal output (direct)
- *   - Docker logs: `docker logs elysia-backend`
+ *   - Docker logs: `docker logs enviria-backend`
  *   - Any stdout/stderr log forwarder
  *
  * Output format:

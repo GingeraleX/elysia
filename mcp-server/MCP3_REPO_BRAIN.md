@@ -70,27 +70,27 @@ Already included in `requirements.txt`:
 Create/update `.env` file:
 ```env
 # Repository Brain Configuration
-REPO_ROOT=D:/Elysia
+REPO_ROOT=D:/Enviria
 REPO_MCP_PORT=3002
 ```
 
 ### 3. Start the Server
 
 ```bash
-cd D:\Elysia\backend\mcp-server
+cd D:\Enviria\backend\mcp-server
 python repo-brain.py
 ```
 
 **First run will automatically index your repository:**
 ```
-🔍 Indexing repository: D:\Elysia
+🔍 Indexing repository: D:\Enviria
   Indexed 100 files...
   Indexed 200 files...
   Indexed 300 files...
 ✅ Indexing complete! Indexed 350 files
 
 🧠 Repository Brain MCP Server
-📂 Repository: D:\Elysia
+📂 Repository: D:\Enviria
 🚀 Starting on http://localhost:3002
 ```
 
@@ -102,7 +102,7 @@ Add to Cursor settings:
   "cursor.mcp.servers": {
     "weaviate-inspector": {
       "command": "python",
-      "args": ["D:\\Elysia\\backend\\mcp-server\\weaviate-inspector.py"],
+      "args": ["D:\\Enviria\\backend\\mcp-server\\weaviate-inspector.py"],
       "env": {
         "WEAVIATE_URL": "http://localhost:8080",
         "MCP_PORT": "3001"
@@ -110,9 +110,9 @@ Add to Cursor settings:
     },
     "repo-brain": {
       "command": "python",
-      "args": ["D:\\Elysia\\backend\\mcp-server\\repo-brain.py"],
+      "args": ["D:\\Enviria\\backend\\mcp-server\\repo-brain.py"],
       "env": {
-        "REPO_ROOT": "D:\\Elysia",
+        "REPO_ROOT": "D:\\Enviria",
         "REPO_MCP_PORT": "3002"
       }
     }
@@ -354,7 +354,7 @@ Full-text code search across repository.
     {
       "file": "backend/src/services/WeaviateService.ts",
       "snippet": "async function <mark>saveCollection</mark> to <mark>Weaviate</mark>...",
-      "full_path": "D:/Elysia/backend/src/services/WeaviateService.ts"
+      "full_path": "D:/Enviria/backend/src/services/WeaviateService.ts"
     }
   ]
 }

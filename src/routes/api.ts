@@ -26,6 +26,18 @@ let stackMode: StackMode = "conversation";
 
 export { processingMode, stackMode };
 
+/**
+ * Bearer for the configured inference endpoint.
+ *
+ * The default endpoint is the llm.arcanode.io gateway, which rejects anonymous
+ * requests — without this header every probe below reports "not reachable".
+ * temp_router ignores auth, so an empty object is equally fine for the GPU stack.
+ */
+function inferenceAuthHeaders(): Record<string, string> {
+  const key = process.env.LOCAL_API_KEY || process.env.MODEL_API_KEY;
+  return key ? { Authorization: `Bearer ${key}` } : {};
+}
+
 // ── Slot state: tracks which GGUF is currently loaded on each port. ──────────
 // Source of truth for "what's running now" — avoids unnecessary swaps when the
 // user saves Settings with no model change.
@@ -698,7 +710,10 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     let routerReady = false;
     let routerError: string | null = null;
     try {
-      const r = await fetch(`${localBase}/models`, { signal: AbortSignal.timeout(2000) });
+      const r = await fetch(`${localBase}/models`, {
+        headers: inferenceAuthHeaders(),
+        signal: AbortSignal.timeout(2000),
+      });
       if (r.ok) {
         routerReady = true;
         const data = await r.json();
@@ -828,7 +843,10 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     let routerReachable = false;
     let routerError: string | null = null;
     try {
-      const r = await fetch(`${localBase}/models`, { signal: AbortSignal.timeout(2000) });
+      const r = await fetch(`${localBase}/models`, {
+        headers: inferenceAuthHeaders(),
+        signal: AbortSignal.timeout(2000),
+      });
       routerReachable = r.ok;
       if (!r.ok) routerError = `HTTP ${r.status}`;
     } catch (e: unknown) {
