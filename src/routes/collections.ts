@@ -28,7 +28,7 @@ const auditLogger = new AuditLogger(async (record) => {
 const ingestionManager = new IngestionManager(router, auditLogger);
 
 // Ensure temp directory exists
-const tempDir = "/tmp/elysia-uploads";
+const tempDir = "/tmp/enviria-uploads";
 if (!fs.existsSync(tempDir)) {
   fs.mkdirSync(tempDir, { recursive: true });
 }
@@ -208,7 +208,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
             processed: col.status === "analyzed",
             error: false,
             prompts: [],
-            // extra fields for Elysia UI
+            // extra fields for Enviria UI
             id: col.uuid,
             display_name: col.name,
             status: col.status,

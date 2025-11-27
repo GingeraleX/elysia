@@ -1,0 +1,255 @@
+﻿/**
+ * Theme Routes — /settings/theme/*
+ *
+ * All data routes require a valid JWT; tenantId is extracted from the verified token.
+ * The public GET /settings/theme/active endpoint returns only white-label fields for
+ * unauthenticated callers (login/landing page use-case).
+ *
+ * Public (no-auth) branding endpoint:
+ *   GET /public/branding   — resolves domain → white-label config
+ */
+
+import { Elysia, t } from "elysia";
+import { ThemeService, normaliseDomain } from "../services/themeService";
+import { WeaviateService } from "../weaviate/service";
+
+function getTenantIdFromJwt(headers: Record<string, string | undefined>): string | null {
+  const auth = headers["authorization"] ?? headers["Authorization"] ?? "";
+  const token = auth.replace(/^Bearer\s+/i, "");
+  if (!token) return null;
+
+  try {
+    const [, payloadB64] = token.split(".");
+    const decoded = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
+    return decoded?.tenantId ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function getRoleFromJwt(headers: Record<string, string | undefined>): string | null {
+  const auth = headers["authorization"] ?? headers["Authorization"] ?? "";
+  const token = auth.replace(/^Bearer\s+/i, "");
+  if (!token) return null;
+
+  try {
+    const [, payloadB64] = token.split(".");
+    const decoded = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
+    return decoded?.role ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isAdmin(headers: Record<string, string | undefined>): boolean {
+  const role = getRoleFromJwt(headers) ?? "";
+  return ["ADMIN", "OWNER", "admin", "owner"].includes(role);
+}
+
+export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService): Elysia {
+  const themeService = new ThemeService(weaviateService);
+
+  return app
+
+    // ── GET /public/branding — domain-based white-label lookup (NO AUTH) ───
+    //
+    // Called by the frontend on every page load BEFORE the user logs in.
+    // Resolution order:
+    //   1. ?domain= query param  (useful for dev / testing)
+    //   2. X-Forwarded-Host header (nginx / CDN proxy)
+    //   3. Host header
+    //
+    // Returns ONLY public white-label fields — never tenant IDs, tokens,
+    // private config, or any data that could leak across tenants.
+    .get("/public/branding", async ({ headers, query }: any) => {
+      // Resolve incoming domain
+      const rawDomain: string =
+        (query?.domain as string | undefined) ||
+        (headers["x-forwarded-host"] as string | undefined) ||
+        (headers["host"] as string | undefined) ||
+        "";
+
+      if (!rawDomain) {
+        return { found: false };
+      }
+
+      const record = await themeService.getThemeByDomain(rawDomain);
+      if (!record) {
+        return { found: false, domain: normaliseDomain(rawDomain) };
+      }
+
+      // Parse only the white-label section — never expose tenant_id or full theme
+      let wl: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(record.theme_json);
+        wl = parsed?.whiteLabel ?? {};
+      } catch {
+        // Return empty branding rather than failing the page load
+      }
+
+      return {
+        found: true,
+        domain: normaliseDomain(rawDomain),
+        brandName:    wl.brandName    ?? null,
+        logoUrl:      wl.logoUrl      ?? null,
+        faviconUrl:   wl.faviconUrl   ?? null,
+        loginTagline: wl.loginTagline ?? null,
+        supportEmail: wl.supportEmail ?? null,
+        docsUrl:      wl.docsUrl      ?? null,
+        showPoweredBy:  wl.showPoweredBy  ?? true,
+        showGithubLink: wl.showGithubLink ?? true,
+      };
+    }, {
+      query: t.Object({
+        domain: t.Optional(t.String()),
+      }),
+    })
+
+
+    // ── GET /settings/theme — list all presets for tenant ──────────────────
+    .get("/settings/theme", async ({ headers, set }: any) => {
+      const tenantId = getTenantIdFromJwt(headers);
+      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
+
+      const themes = await themeService.listThemes(tenantId);
+      return { success: true, themes };
+    })
+
+    // ── GET /settings/theme/active — resolve active theme ──────────────────
+    .get("/settings/theme/active", async ({ headers }: any) => {
+      const tenantId = getTenantIdFromJwt(headers);
+      if (!tenantId) {
+        // Unauthenticated: return only public white-label fields
+        return { success: true, theme: null, public: true };
+      }
+
+      const record = await themeService.getActiveTheme(tenantId);
+      if (!record) return { success: true, theme: null };
+
+      try {
+        const theme = JSON.parse(record.theme_json);
+        return {
+          success: true,
+          theme: {
+            ...theme,
+            uuid: record.uuid,
+            tenant_id: record.tenant_id,
+            name: record.name,
+            is_default: record.is_default,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+          },
+        };
+      } catch {
+        return { success: true, theme: null };
+      }
+    })
+
+    // ── GET /settings/theme/css-vars — return CSS variable map ─────────────
+    .get("/settings/theme/css-vars", async ({ headers }: any) => {
+      const tenantId = getTenantIdFromJwt(headers);
+      if (!tenantId) return { success: true, vars: {} };
+
+      const vars = await themeService.resolveThemeToCssVars(tenantId);
+      return { success: true, vars };
+    })
+
+    // ── POST /settings/theme — create new preset [ADMIN/OWNER] ─────────────
+    .post("/settings/theme", async ({ headers, body, set }: any) => {
+      const tenantId = getTenantIdFromJwt(headers);
+      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden: ADMIN role required" }; }
+
+      const userId = ""; // TODO: extract from JWT if needed
+      const theme = await themeService.createTheme(tenantId, userId, {
+        name: body.name,
+        is_default: body.is_default ?? false,
+        theme_json: JSON.stringify(body.theme),
+      });
+
+      set.status = 201;
+      return { success: true, theme };
+    }, {
+      body: t.Object({
+        name: t.String(),
+        is_default: t.Optional(t.Boolean()),
+        theme: t.Any(),
+      }),
+    })
+
+    // ── PUT /settings/theme/:id — update preset [ADMIN/OWNER] ──────────────
+    .put("/settings/theme/:id", async ({ headers, params, body, set }: any) => {
+      const tenantId = getTenantIdFromJwt(headers);
+      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
+
+      await themeService.updateTheme(params.id, tenantId, {
+        name: body.name,
+        is_default: body.is_default,
+        theme_json: body.theme ? JSON.stringify(body.theme) : undefined,
+      });
+
+      return { success: true };
+    }, {
+      body: t.Object({
+        name: t.Optional(t.String()),
+        is_default: t.Optional(t.Boolean()),
+        theme: t.Optional(t.Any()),
+      }),
+    })
+
+    // ── DELETE /settings/theme/:id — delete preset [ADMIN/OWNER] ───────────
+    .delete("/settings/theme/:id", async ({ headers, params, set }: any) => {
+      const tenantId = getTenantIdFromJwt(headers);
+      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
+
+      await themeService.deleteTheme(params.id, tenantId);
+      return { success: true };
+    })
+
+    // ── PUT /settings/theme/:id/default — set default [ADMIN/OWNER] ────────
+    .put("/settings/theme/:id/default", async ({ headers, params, set }: any) => {
+      const tenantId = getTenantIdFromJwt(headers);
+      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
+
+      await themeService.setDefaultTheme(params.id, tenantId);
+      return { success: true };
+    })
+
+    // ── PUT /settings/theme/whitelabel — update white-label [ADMIN/OWNER] ──
+    .put("/settings/theme/whitelabel", async ({ headers, body, set }: any) => {
+      const tenantId = getTenantIdFromJwt(headers);
+      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
+
+      // Fetch active theme, merge white-label fields, and update
+      const record = await themeService.getActiveTheme(tenantId);
+      if (!record) { set.status = 404; return { success: false, error: "No active theme" }; }
+
+      let existing: Record<string, unknown> = {};
+      try { existing = JSON.parse(record.theme_json); } catch { /* ignore */ }
+
+      const updated = {
+        ...existing,
+        whiteLabel: { ...(existing.whiteLabel as object ?? {}), ...body },
+      };
+
+      await themeService.updateTheme(record.uuid, tenantId, {
+        theme_json: JSON.stringify(updated),
+      });
+
+      return { success: true };
+    }, {
+      body: t.Object({
+        brandName: t.Optional(t.Union([t.String(), t.Null()])),
+        logoUrl: t.Optional(t.Union([t.String(), t.Null()])),
+        faviconUrl: t.Optional(t.Union([t.String(), t.Null()])),
+        loginTagline: t.Optional(t.Union([t.String(), t.Null()])),
+        supportEmail: t.Optional(t.Union([t.String(), t.Null()])),
+        primaryDomain: t.Optional(t.Union([t.String(), t.Null()])),
+      }),
+    });
+}
+

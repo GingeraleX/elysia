@@ -6,7 +6,8 @@
 node_modules/
 /.pnp
 .pnp.js
-bun.lock
+# bun.lock is intentionally NOT ignored: CI runs `bun install --frozen-lockfile`
+# and reproducible installs need the lockfile in the repo.
 
 # Environment Variables (CRITICAL - NEVER COMMIT!)
 .env
@@ -31,10 +32,8 @@ yarn-error.log*
 lerna-debug.log*
 pnpm-debug.log*
 
-# Prisma
+# Prisma — the generated client is disposable, the migration history is not.
 .prisma/
-prisma/migrations/
-!prisma/migrations/.gitkeep
 
 # Testing
 /coverage
@@ -69,8 +68,22 @@ tmp/
 temp/
 *.tmp
 
+# Python (elysia/ helper package)
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Editor / stray backups
+*.bak
+*.bak-*
+*.orig
+*.rej
+
 # Archive files
 *.zip
+*.tar
 *.tar.gz
 *.tgz
 **/*.trace

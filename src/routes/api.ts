@@ -26,6 +26,18 @@ let stackMode: StackMode = "conversation";
 
 export { processingMode, stackMode };
 
+/**
+ * Bearer for the configured inference endpoint.
+ *
+ * The default endpoint is the llm.arcanode.io gateway, which rejects anonymous
+ * requests — without this header every probe below reports "not reachable".
+ * temp_router ignores auth, so an empty object is equally fine for the GPU stack.
+ */
+function inferenceAuthHeaders(): Record<string, string> {
+  const key = process.env.LOCAL_API_KEY || process.env.MODEL_API_KEY;
+  return key ? { Authorization: `Bearer ${key}` } : {};
+}
+
 // ── Slot state: tracks which GGUF is currently loaded on each port. ──────────
 // Source of truth for "what's running now" — avoids unnecessary swaps when the
 // user saves Settings with no model change.
@@ -246,7 +258,11 @@ export async function applyModelConfig(opts: {
       if (targetMmproj) extraEnvKeys["BIG_BRAIN_MMPROJ"] = targetMmproj;
     }
 
-    // ── Priority 1: Router control API (Docker — backend can't SSH to host) ──
+    // ── Priority 1: Router control API — same-machine or Docker deploy ──────
+    // When AGENTS_ROUTER_CONTROL_URL is set, the backend calls temp_router.py's
+    // /control/restart-stack which runs start_agents.sh directly on the same host.
+    // This is the recommended path when frontend + backend + local-ai all run on
+    // the inference machine (no SSH needed, Start button works immediately).
     if (agentsRouterCtrl) {
       try {
         const ctrlRes = await fetch(`${agentsRouterCtrl}/control/swap-slot`, {
@@ -582,7 +598,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
           spawned: false,
           scripts_configured: true,
           router_control_configured: true,
-          error: "Router control API unreachable — is start_agents.sh running on the host? Run: sudo systemctl start ai-stack",
+          error: "Router control API unreachable — is temp_router.py running? Start it with: cd /workspace/enviria/local-ai && python3 temp_router.py",
         };
       }
     }
@@ -694,7 +710,10 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     let routerReady = false;
     let routerError: string | null = null;
     try {
-      const r = await fetch(`${localBase}/models`, { signal: AbortSignal.timeout(2000) });
+      const r = await fetch(`${localBase}/models`, {
+        headers: inferenceAuthHeaders(),
+        signal: AbortSignal.timeout(2000),
+      });
       if (r.ok) {
         routerReady = true;
         const data = await r.json();
@@ -824,7 +843,10 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     let routerReachable = false;
     let routerError: string | null = null;
     try {
-      const r = await fetch(`${localBase}/models`, { signal: AbortSignal.timeout(2000) });
+      const r = await fetch(`${localBase}/models`, {
+        headers: inferenceAuthHeaders(),
+        signal: AbortSignal.timeout(2000),
+      });
       routerReachable = r.ok;
       if (!r.ok) routerError = `HTTP ${r.status}`;
     } catch (e: unknown) {

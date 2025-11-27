@@ -369,9 +369,18 @@ export function resolveModelEndpoint(
     if (fromEnv) { apiKey = fromEnv; break; }
   }
 
-  // Local providers default to the dummy key the temp_router expects
+  // Local providers usually point at temp_router, which ignores auth — hence the
+  // dummy default. The default target is now a hosted OpenAI-compatible gateway
+  // (llm.arcanode.io), which does check the bearer, so a real key wins when set:
+  //   settings.LOCAL_API_KEY → MODEL_API_KEY (threaded in by callers) →
+  //   LOCAL_API_KEY / MODEL_API_KEY env → dummy.
   if (!apiKey && mode === "local") {
-    apiKey = (settings?.LOCAL_API_KEY as string) || LOCAL_CONFIG.API_KEY;
+    apiKey =
+      (settings?.LOCAL_API_KEY as string) ||
+      (settings?.MODEL_API_KEY as string) ||
+      process.env.LOCAL_API_KEY ||
+      process.env.MODEL_API_KEY ||
+      LOCAL_CONFIG.API_KEY;
   }
 
   return { url, apiKey, model, provider };

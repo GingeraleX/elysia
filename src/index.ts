@@ -4,6 +4,7 @@ import { cors } from "@elysiajs/cors";
 import * as bcrypt from "bcrypt";
 import { WeaviateService } from "./weaviate/service";
 import { createSettingsRoutes } from "./routes/settings";
+import { createThemeRoutes } from "./routes/theme";
 import { createSystemConfigRoutes } from "./routes/system-config";
 import createCollectionRoutes from "./routes/collections";
 import createDataImportRoutes from "./routes/data-import";
@@ -2856,6 +2857,7 @@ const app = new Elysia()
 // Add external route modules (they modify the app in place)
 try {
   createSettingsRoutes(app as any);
+  createThemeRoutes(app as any, weaviateService);
   createSystemConfigRoutes(app as any);
   createCollectionRoutes(app as any, weaviateService);
   createDataImportRoutes(app as any, weaviateService);

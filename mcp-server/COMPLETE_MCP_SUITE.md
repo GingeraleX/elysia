@@ -120,7 +120,7 @@ Create an API route to upload documents, then generate comprehensive tests
 ### 1. Install Dependencies
 
 ```bash
-cd D:\Elysia\backend\mcp-server
+cd D:\Enviria\backend\mcp-server
 pip install -r requirements.txt
 ```
 
@@ -134,7 +134,7 @@ MCP_PORT=3001
 OPENAI_API_KEY=your_key_optional
 
 # MCP #3
-REPO_ROOT=D:/Elysia
+REPO_ROOT=D:/Enviria
 REPO_MCP_PORT=3002
 
 # MCP #4 (no config needed - auto-activates)
@@ -161,7 +161,7 @@ python repo-brain.py
   "cursor.mcp.servers": {
     "weaviate-inspector": {
       "command": "python",
-      "args": ["D:\\Elysia\\backend\\mcp-server\\weaviate-inspector.py"],
+      "args": ["D:\\Enviria\\backend\\mcp-server\\weaviate-inspector.py"],
       "env": {
         "WEAVIATE_URL": "http://localhost:8080",
         "MCP_PORT": "3001"
@@ -169,9 +169,9 @@ python repo-brain.py
     },
     "repo-brain": {
       "command": "python",
-      "args": ["D:\\Elysia\\backend\\mcp-server\\repo-brain.py"],
+      "args": ["D:\\Enviria\\backend\\mcp-server\\repo-brain.py"],
       "env": {
-        "REPO_ROOT": "D:\\Elysia",
+        "REPO_ROOT": "D:\\Enviria",
         "REPO_MCP_PORT": "3002"
       }
     }
@@ -429,7 +429,7 @@ Time: 1 hour (vs. 1 week manual)
 ## 📁 Complete File Structure
 
 ```
-D:\Elysia\
+D:\Enviria\
 ├── .cursor/
 │   ├── rules/
 │   │   ├── 00-project-overview.mdc          ✅ 19.9 KB
@@ -542,7 +542,7 @@ You now have a **complete development ecosystem** that provides:
 
 ### Terminal 1
 ```bash
-cd D:\Elysia\backend\mcp-server
+cd D:\Enviria\backend\mcp-server
 python weaviate-inspector.py
 ```
 

@@ -142,6 +142,27 @@ export const WEAVIATE_CLASSES = {
     ],
   },
 
+  // Tenant visual theme and white-label configuration
+  TENANT_THEME: {
+    name: "TenantTheme",
+    description: "Visual theme and white-label configuration per tenant",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",           dataType: ["text"],    tokenization: "field" },
+      { name: "tenant_id",      dataType: ["text"],    tokenization: "field" },
+      { name: "name",           dataType: ["text"],    tokenization: "word"  },
+      { name: "is_default",     dataType: ["boolean"] },
+      { name: "theme_json",     dataType: ["text"],    tokenization: "word",
+        description: "JSON: full TenantTheme object minus uuid/tenant_id/timestamps" },
+      // Top-level indexed copy of whiteLabel.primaryDomain — enables
+      // domain → tenant lookup WITHOUT deserialising every theme_json.
+      { name: "primary_domain", dataType: ["text"],    tokenization: "field",
+        description: "Denormalised copy of whiteLabel.primaryDomain for fast domain lookups" },
+      { name: "created_at",     dataType: ["date"] },
+      { name: "updated_at",     dataType: ["date"] },
+    ],
+  },
+
   // Tenant configuration - stores full BackendConfig + FrontendConfig
   TENANT_CONFIG: {
     name: "TenantConfig",

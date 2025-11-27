@@ -1,4 +1,4 @@
-# 🧠 Elysia Embedding & Ingestion System
+# 🧠 Enviria Embedding & Ingestion System
 
 Production-ready multi-file document ingestion with local embedding models.
 

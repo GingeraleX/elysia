@@ -152,7 +152,7 @@ backend/mcp-server/
 ### 1. Install Dependencies
 
 ```bash
-cd D:\Elysia\backend\mcp-server
+cd D:\Enviria\backend\mcp-server
 pip install -r requirements.txt
 ```
 
@@ -167,7 +167,7 @@ WEAVIATE_API_KEY=your_key_if_needed
 OPENAI_API_KEY=your_openai_key_for_embeddings
 
 # MCP #3: Repository Brain
-REPO_ROOT=D:/Elysia
+REPO_ROOT=D:/Enviria
 REPO_MCP_PORT=3002
 ```
 
@@ -204,14 +204,14 @@ python repo-brain.py
 
 **Terminal 2:**
 ```
-🔍 Indexing repository: D:\Elysia
+🔍 Indexing repository: D:\Enviria
   Indexed 100 files...
   Indexed 200 files...
   Indexed 350 files...
 ✅ Indexing complete! Indexed 350 files
 
 🧠 Repository Brain MCP Server
-📂 Repository: D:\Elysia
+📂 Repository: D:\Enviria
 🚀 Starting on http://localhost:3002
 
 Usage in Cursor:
@@ -229,7 +229,7 @@ Add **both servers** to Cursor settings:
   "cursor.mcp.servers": {
     "weaviate-inspector": {
       "command": "python",
-      "args": ["D:\\Elysia\\backend\\mcp-server\\weaviate-inspector.py"],
+      "args": ["D:\\Enviria\\backend\\mcp-server\\weaviate-inspector.py"],
       "env": {
         "WEAVIATE_URL": "http://localhost:8080",
         "MCP_PORT": "3001"
@@ -237,9 +237,9 @@ Add **both servers** to Cursor settings:
     },
     "repo-brain": {
       "command": "python",
-      "args": ["D:\\Elysia\\backend\\mcp-server\\repo-brain.py"],
+      "args": ["D:\\Enviria\\backend\\mcp-server\\repo-brain.py"],
       "env": {
-        "REPO_ROOT": "D:\\Elysia",
+        "REPO_ROOT": "D:\\Enviria",
         "REPO_MCP_PORT": "3002"
       }
     }
