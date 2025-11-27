@@ -46,8 +46,12 @@ try {
 
     Write-Step "Checking SSH tunnel connection..."
     
-    # Test database connection
-    $env:PGPASSWORD = "$env:ENVIRIA_DB_PASSWORD"
+    # Test database connection. The password is not stored in the repository.
+    if (-not $env:ENVIRIA_DB_PASSWORD) {
+        Write-Error "ENVIRIA_DB_PASSWORD is not set - export the database password first."
+        exit 1
+    }
+    $env:PGPASSWORD = $env:ENVIRIA_DB_PASSWORD
     $testConnection = psql -h localhost -p 5433 -U enviria_user -d enviria_db -c "SELECT 1" 2>&1
     
     if ($LASTEXITCODE -ne 0) {
