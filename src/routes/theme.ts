@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Theme Routes — /settings/theme/*
  *
  * All data routes require a valid JWT; tenantId is extracted from the verified token.

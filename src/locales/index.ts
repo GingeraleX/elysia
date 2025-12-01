@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Backend locale helpers.
  *
  * Structure:

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * FilePreprocessor — server-side file decoding for all supported formats.
  *
  * Runs BEFORE the IngestionEngine extraction loop in the WS handler.

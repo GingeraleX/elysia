@@ -1,4 +1,4 @@
-﻿/**
+/**
  * ThemeService — CRUD for tenant themes stored in Weaviate TENANT_THEME class.
  * All queries include mandatory tenancy filter — no cross-tenant reads.
  */

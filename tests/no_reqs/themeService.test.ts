@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Unit tests for ThemeService
  * No external services required — all Weaviate calls are mocked.
  */

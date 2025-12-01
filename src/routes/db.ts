@@ -1,4 +1,4 @@
-﻿/**
+/**
  * DB Routes — Conversation / Tree persistence
  * Mirrors: remote/elysia/elysia/api/routes/db.py
  *

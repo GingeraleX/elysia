@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Shared locale types for backend i18n.
  * Add new supported locales to the Locale union and ensure
  * a matching file exists in this folder (e.g. `fr.ts`).
