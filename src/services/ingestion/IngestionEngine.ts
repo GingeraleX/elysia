@@ -14,8 +14,74 @@
  *   Local: Qwen 3 via temp_router   (markdown text pre-extracted by DeepSeek-OCR-2)
  */
 
-import { ProcessingMode, LOCAL_ROUTER_BASE_URL, LOCAL_VISION_URL, LOCAL_ROUTER_PORTS, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens } from "../modelRegistry";
+import { ProcessingMode, LOCAL_ROUTER_BASE_URL, LOCAL_VISION_URL, LOCAL_ROUTER_PORTS, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens, arcanodeBase, arcanodeApiKey, isArcanodeProvider, sanitizeArcanodeModel, sanitizeArcanodeCloudModel, ARCANODE_CLOUD_PROVIDER } from "../modelRegistry";
 import { plog, fmtBytes, b64Bytes } from "../PipelineLogger";
+
+// ─── Which inference target does this tenant actually use? ────────────────────
+// "local" processing mode covers two very different backends:
+//
+//   provider "local"         → temp_router :8090 + llama.cpp slots :8081-:8083
+//   provider "arcanode-*"    → one OpenAI-compatible gateway endpoint, no slots
+//
+// Everything below branches on this, because the slot model (ports, aliases,
+// health probes, dummy auth) is meaningless against the gateway and was the
+// reason every document batch in a gateway-configured tenant died with
+// "The AI models are not running" while the router was nowhere in sight.
+
+/** The provider extraction will use for this tenant. */
+function extractionProvider(settings?: Record<string, unknown>): string {
+  return (
+    (settings?.LOCAL_COMPLEX_PROVIDER as string) ||
+    (settings?.LOCAL_BASE_PROVIDER as string) ||
+    process.env.LOCAL_COMPLEX_PROVIDER ||
+    process.env.LOCAL_BASE_PROVIDER ||
+    "local"
+  ).trim();
+}
+
+/** True when extraction must go to the Arcanode gateway, not the GPU router. */
+function usesGatewayExtraction(settings?: Record<string, unknown>): boolean {
+  return isArcanodeProvider(extractionProvider(settings));
+}
+
+/**
+ * Model id for the gateway. Prefers the dedicated extraction model, then the
+ * complex model; each provider sanitises differently — cloud collapses GPU
+ * aliases to "auto", offline refuses "auto" because it would leave c01.
+ */
+function gatewayModel(settings?: Record<string, unknown>, fallback = ""): string {
+  const configured =
+    (settings?.LOCAL_OCR_MODEL as string) ||
+    (settings?.LOCAL_COMPLEX_MODEL as string) ||
+    fallback;
+  return extractionProvider(settings) === ARCANODE_CLOUD_PROVIDER
+    ? sanitizeArcanodeCloudModel(configured)
+    : sanitizeArcanodeModel(configured);
+}
+
+/**
+ * Headers for an inference call. temp_router ignores auth entirely, but a bare
+ * llama.cpp server can be started with --api-key, and the gateway always checks
+ * the bearer — so a key is sent whenever one is configured, and never invented.
+ * Mirrors resolveModelEndpoint(), which already honours this for the chat path.
+ */
+function inferenceHeaders(settings?: Record<string, unknown>): Record<string, string> {
+  const h: Record<string, string> = { "Content-Type": "application/json" };
+  let key = "";
+  if (usesGatewayExtraction(settings)) {
+    key = arcanodeApiKey(settings);
+    if (!key) {
+      console.warn("[IngestionEngine] provider is an Arcanode gateway but no API key is configured — request will be rejected");
+    }
+  } else {
+    key =
+      (settings?.LOCAL_API_KEY as string) ||
+      process.env.LOCAL_API_KEY ||
+      "";
+  }
+  if (key && !key.startsWith("sk-local-no-key")) h.Authorization = `Bearer ${key}`;
+  return h;
+}
 
 // ─── Settings-aware URL helpers ───────────────────────────────────────────────
 // NEVER use LOCAL_ROUTER_BASE_URL / LOCAL_VISION_URL directly inside
@@ -25,6 +91,9 @@ import { plog, fmtBytes, b64Bytes } from "../PipelineLogger";
 
 /** Returns the v1 base (no trailing slash, no /chat/completions). */
 function localRouterBase(settings?: Record<string, unknown>): string {
+  // Gateway tenants have no router: the same helper is used for both, so every
+  // caller below keeps working with one endpoint instead of four ports.
+  if (usesGatewayExtraction(settings)) return arcanodeBase(settings);
   const raw = (
     (settings?.LOCAL_MODEL_API_BASE as string) ||
     process.env.LOCAL_MODEL_API_BASE ||
@@ -54,6 +123,10 @@ function getRouterUrl(settings?: Record<string, unknown>): string {
  * Falls back to 8083 for unrecognized aliases (safe default: OCR slot).
  */
 function getVisionUrl(settings?: Record<string, unknown>, visionModel?: string): string {
+  // No slots behind a gateway: vision is the same /chat/completions endpoint as
+  // text, and picking a port from LOCAL_ROUTER_PORTS would invent :8083 on the
+  // gateway host.
+  if (usesGatewayExtraction(settings)) return getRouterUrl(settings);
   const base = localRouterBase(settings); // e.g. "http://host.docker.internal:8090/v1"
 
   // LOCAL_ROUTER_PORTS is the canonical alias→port registry.
@@ -95,6 +168,9 @@ export async function checkSlotHealth(
   settings?: Record<string, unknown>,
   timeoutMs = 2000
 ): Promise<boolean> {
+  // Gateway tenants have no slots to probe. Reporting healthy keeps the caller's
+  // fallback ladder intact without a doomed HTTP call per file.
+  if (usesGatewayExtraction(settings)) return true;
   // Primary: ask the router (port 8090) about slot health via /health.
   // The router runs on the same host as llama-server and probes localhost:{port}.
   // In Docker deploys, llama-server may be bound to 127.0.0.1 (not 0.0.0.0),
@@ -131,6 +207,28 @@ export async function checkSlotHealth(
   } catch {
     return false;
   }
+}
+
+/**
+ * Output token budget for one inference call.
+ *
+ * getMaxOutputTokens() sizes the answer for a llama.cpp slot — Flash tops out
+ * around 2048 because that is all the slot's context can carry. A gateway
+ * request fronts a full-size hosted model instead, and truncating it mid-JSON
+ * is worse than asking for less: an incomplete array parses to zero records and
+ * the file is silently lost. So the gateway gets the requested budget, clamped
+ * to 8192 because that is the output ceiling the hosted upstreams accept —
+ * over-requesting fails the call outright rather than truncating it.
+ */
+function outputBudget(
+  settings: Record<string, unknown> | undefined,
+  model: string,
+  requested: number,
+  inputLen: number
+): number {
+  const slotBudget = getMaxOutputTokens(model, "ingestion", requested, inputLen);
+  if (!usesGatewayExtraction(settings)) return slotBudget;
+  return Math.max(slotBudget, Math.min(requested, 8192));
 }
 
 // ─────────────────────────────────────────────────
@@ -251,7 +349,7 @@ export async function detectLocalContext(
   try {
     const res = await fetch(visionUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: inferenceHeaders(settings),
       body: JSON.stringify({
         model: visionModel,
         messages: [
@@ -908,9 +1006,26 @@ export async function extractLocal(
 
   // Vision path (direct → OCR slot 8083): use configured OCR VL model.
   // Default = gemini-1.5-pro-vision (Qwen3-VL-8B-Thinking alias on :8083).
-  const visionModel = isBigBrain
+  let visionModel = isBigBrain
     ? BIG_BRAIN_MODEL
     : ((settings?.LOCAL_OCR_MODEL as string) || "gemini-1.5-pro-vision");
+
+  // ── Arcanode gateway override ────────────────────────────────────────────
+  // Everything above speaks GPU aliases and slot ports. When the tenant's
+  // offline target is the gateway there is one endpoint and the id must be a
+  // real catalog entry ("auto" for cloud, the pinned gguf for c01).
+  if (usesGatewayExtraction(settings)) {
+    const gw = gatewayModel(settings);
+    plog("EXTRACT_GATEWAY_ROUTE", {
+      file: filename,
+      provider: extractionProvider(settings),
+      model: gw,
+      url: getRouterUrl(settings),
+      note: "single gateway endpoint replaces Flash/Brain/OCR slots",
+    });
+    textModel = gw;
+    visionModel = gw;
+  }
 
   // ── Brain mode routing summary ─────────────────────────────────────────
   if (isBigBrain) {
@@ -1053,7 +1168,7 @@ export async function extractLocal(
           plog("EXTRACT_CHUNK", { file: filename, chunk: ci + 1, total: chunks.length, model: textModel });
           const chunkRes = await fetch(routerUrl, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: inferenceHeaders(settings),
             body: JSON.stringify(chunkPayload),
             signal: AbortSignal.timeout(60_000),
           });
@@ -1089,7 +1204,7 @@ export async function extractLocal(
         { role: "user", content: `/no_think\nFile: ${filename}\n\nDocument Content:\n${textContent}` },
       ],
       temperature: 0.1,
-      max_tokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint),
+      max_tokens: outputBudget(settings, textModel, 16384, inputByteHint),
       // For ALL local models: disable thinking at the request level.
       // Qwen3 + Gemma 4 both honour chat_template_kwargs.enable_thinking=false;
       // other models silently ignore unknown parameters.
@@ -1099,11 +1214,11 @@ export async function extractLocal(
     };
 
     try {
-      plog("EXTRACT_START", { file: filename, path: "text", model: textModel, url: routerUrl, maxTokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint) });
+      plog("EXTRACT_START", { file: filename, path: "text", model: textModel, url: routerUrl, maxTokens: outputBudget(settings, textModel, 16384, inputByteHint) });
       const extractTextTs = Date.now();
       const res = await fetch(routerUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: inferenceHeaders(settings),
         body: JSON.stringify(requestPayload),
         signal: AbortSignal.timeout(180_000),
       });
@@ -1131,7 +1246,7 @@ export async function extractLocal(
         // or the model spent all tokens on thinking and never produced JSON output.
         // stripThinkingBlocks handles unclosed <think> tags (strips to end-of-string),
         // but if ALL tokens were thinking the remaining content will be empty → 0 records.
-        console.warn(`[IngestionEngine][Local] finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`);
+        console.warn(`[IngestionEngine][Local] finish_reason=length for ${filename} (max_tokens=${outputBudget(settings, textModel, 16384, inputByteHint)}) — response may be truncated`);
       }
       const content = rawContent.trim() ? rawContent : reasoning;
       // Debug: log a prefix of the raw response when no JSON was found so we can diagnose
@@ -1182,7 +1297,7 @@ export async function extractLocal(
           try {
             const brainRes = await fetch(routerUrl, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: inferenceHeaders(settings),
               body: JSON.stringify(brainPayload),
               signal: AbortSignal.timeout(180_000),
             });
@@ -1282,7 +1397,7 @@ export async function extractLocal(
         try {
           const fallbackRes = await fetch(routerUrl, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: inferenceHeaders(settings),
             body: JSON.stringify(fallbackPayload),
             signal: AbortSignal.timeout(60_000),
           });
@@ -1314,7 +1429,7 @@ export async function extractLocal(
         },
       ],
       temperature: 0.1,
-      max_tokens: getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint),
+      max_tokens: outputBudget(settings, visionModel, 16384, inputByteHint),
       // Disable thinking for ALL local vision models:
       //   Gemma 4         → prevents <|channel>thought...<channel|> blocks
       //   Qwen3-VL-Thinking (default OCR, vl-*b-think variants, vl-30b) → prevents <think>...</think>
@@ -1322,12 +1437,14 @@ export async function extractLocal(
       // This mirrors the text path which unconditionally sends chat_template_kwargs.
       // Without this, thinking models exhaust max_tokens on <think> and leave 0 JSON output.
       chat_template_kwargs: { enable_thinking: false },
-    };    try {
-      plog("EXTRACT_START", { file: filename, path: "vision", model: visionModel, url: visionUrl, inputBytes: fmtBytes(inputByteHint), maxTokens: getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint) });
+    };
+
+    try {
+      plog("EXTRACT_START", { file: filename, path: "vision", model: visionModel, url: visionUrl, inputBytes: fmtBytes(inputByteHint), maxTokens: outputBudget(settings, visionModel, 16384, inputByteHint) });
       const extractVisionTs = Date.now();
       const res = await fetch(visionUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: inferenceHeaders(settings),
         body: JSON.stringify(visionPayload),
         signal: AbortSignal.timeout(180_000), // vision models need more time
       });
@@ -1347,7 +1464,7 @@ export async function extractLocal(
       const finishReasonV: string = data?.choices?.[0]?.finish_reason ?? "";
       const tokenUsageV = data?.usage ?? {};
       if (finishReasonV === "length") {
-        console.warn(`[IngestionEngine][Local] Vision finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`);
+        console.warn(`[IngestionEngine][Local] Vision finish_reason=length for ${filename} (max_tokens=${outputBudget(settings, visionModel, 16384, inputByteHint)}) — response may be truncated`);
       }
       const strippedV = stripThinkingBlocks(content);
       const records = parseExtractionJson(strippedV);
@@ -1427,7 +1544,7 @@ export async function extractLocal(
   try {
     const res = await fetch(routerUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: inferenceHeaders(settings),
       body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(180_000),
     });
@@ -1560,7 +1677,7 @@ async function extractLocalPdfTextFallback(
   try {
     const res = await fetch(routerUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: inferenceHeaders(settings),
       body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(180_000),
     });
