@@ -3,7 +3,7 @@
  * Mirrors: elysia/api/routes/utils.py
  */
 import { Elysia, t } from "elysia";
-import { resolveModelEndpoint, LOCAL_ROUTER_BASE_URL } from "../services/modelRegistry";
+import { resolveModelEndpoint, LOCAL_ROUTER_BASE_URL, isArcanodeProvider } from "../services/modelRegistry";
 import { WeaviateService } from "../weaviate/service";
 import { stripThinkingBlocks } from "../services/ingestion/IngestionEngine";
 
@@ -105,7 +105,11 @@ async function callLLM(
 
   console.info(`[callLLM] url=${ep.url} model=${ep.model} provider=${ep.provider} mode=${effectiveSettings.PROCESSING_MODE}`);
 
-  const isLocalProvider = ep.provider === "local" || ep.provider === "ollama";
+  // Arcanode's offline target is llama.cpp on our own box, so it belongs with the
+  // other self-hosted providers here: the anti-repetition penalties matter for Qwen.
+  // Verified against the gateway — it forwards enable_thinking/chat_template_kwargs/
+  // repetition_penalty and ignores anything it does not understand.
+  const isLocalProvider = ep.provider === "local" || ep.provider === "ollama" || isArcanodeProvider(ep.provider);
   const res = await fetch(ep.url, {
     method: "POST",
     headers: {

@@ -182,7 +182,11 @@ export class ThemeService {
     _userId: string,
     payload: { name: string; is_default: boolean; theme_json: string }
   ): Promise<TenantThemeRecord> {
-    const uuid = `theme-${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    // This value is both the object id handed to Weaviate and the `uuid`
+    // property the frontend later PUTs/DELETEs against, so it has to be a real
+    // UUID: Weaviate rejects any other object id with a 422 and the save would
+    // fail without ever reaching the store.
+    const uuid = crypto.randomUUID();
     const now = new Date().toISOString();
     const primary_domain = this.extractPrimaryDomain(payload.theme_json);
 

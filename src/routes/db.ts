@@ -22,15 +22,15 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
         const headers = { "Cache-Control": "no-cache" };
 
         try {
-          // Resolve tenant — fall back to empty list if no tenant found
-          const tenants = await weaviateService.getUserTenants(user_id).catch(() => []);
-          if (!tenants || tenants.length === 0) {
+          // Resolve tenant — guests fall back to the showcase tenant so their
+          // conversation list works too. Empty list when nothing resolves.
+          const tenantId = await weaviateService.resolveTenantForUser(user_id);
+          if (!tenantId) {
             return new Response(JSON.stringify({ trees: {}, error: "" }), {
               status: 200,
               headers: { ...headers, "Content-Type": "application/json" },
             });
           }
-          const tenantId = tenants[0].tenant_id;
 
           const trees = await weaviateService.getSavedTrees(user_id, tenantId);
           return new Response(JSON.stringify({ trees, error: "" }), {
@@ -74,8 +74,14 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
         const { title = "Untitled", rebuild = [] } = (body as any) ?? {};
 
         try {
-          const tenants = await weaviateService.getUserTenants(user_id).catch(() => []);
-          const tenantId = tenants?.[0]?.tenant_id ?? "default";
+          // Guests persist under the showcase tenant, keyed by their device
+          // fingerprint, so history stays isolated per visitor instead of
+          // landing in a "default" tenant no reader ever queries.
+          const tenantId = await weaviateService.resolveTenantForUser(user_id);
+          if (!tenantId) {
+            set.status = 400;
+            return { error: "User has no associated tenants" };
+          }
 
           await weaviateService.saveTree(conversation_id, user_id, tenantId, title, rebuild);
           return { error: "" };

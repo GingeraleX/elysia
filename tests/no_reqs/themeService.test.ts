@@ -6,13 +6,18 @@
 import { describe, it, expect, mock, beforeEach } from "bun:test";
 
 // ── Mock Weaviate client ────────────────────────────────────────────────────
-const mockDo = mock(() => Promise.resolve({
-  data: {
-    Get: {
-      TenantTheme: [],
-    },
-  },
-}));
+// The generic keeps every mockImplementationOnce() able to return a populated
+// TenantTheme row, not just the empty first response.
+const mockDo = mock<() => Promise<{ data: { Get: { TenantTheme: any[] } } }>>(
+  () =>
+    Promise.resolve({
+      data: {
+        Get: {
+          TenantTheme: [],
+        },
+      },
+    })
+);
 
 const mockCreator = {
   withClassName: mock(() => mockCreator),
@@ -37,7 +42,8 @@ const mockDeleter = {
 const mockGetQuery = {
   withClassName: mock(() => mockGetQuery),
   withFields: mock(() => mockGetQuery),
-  withWhere: mock(() => mockGetQuery),
+  // Takes a filter argument so the recorded calls carry it for assertions
+  withWhere: mock((_filter?: unknown) => mockGetQuery),
   withLimit: mock(() => mockGetQuery),
   do: mockDo,
 };
@@ -60,7 +66,7 @@ const mockWeaviateService = {
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 describe("ThemeService", () => {
-  let ThemeService: typeof import("../../backend/src/services/themeService").ThemeService;
+  let ThemeService: typeof import("../../src/services/themeService").ThemeService;
 
   beforeEach(async () => {
     // Reset mocks

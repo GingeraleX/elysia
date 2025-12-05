@@ -20,11 +20,12 @@ import type { EnvRecord } from "./services/brain/BrainService";
 import { decideIntent } from "./services/AgentService";
 import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, stripThinkingBlocks, type ExtractedRecord } from "./services/ingestion/IngestionEngine";
 import { preprocessFile } from "./services/ingestion/FilePreprocessor";
+import { dedupeRecords } from "./services/ingestion/SemanticChunker";
 import { analyseCollection } from "./services/CollectionAnalysisService";
 import { EmbeddingService, embeddingService } from "./services/EmbeddingService";
 import { setIngestionActive } from "./services/slotState";
 import type { ProcessingMode } from "./services/modelRegistry";
-import { LOCAL_ROUTER_BASE_URL, resolveLocalModel, resolveCloudModel, resolveEmbedModel, resolveModelEndpoint, getMaxOutputTokens, LOCAL_EMBED_MODELS, CLOUD_EMBED_MODELS } from "./services/modelRegistry";
+import { LOCAL_ROUTER_BASE_URL, resolveLocalModel, resolveCloudModel, resolveEmbedModel, resolveModelEndpoint, getMaxOutputTokens, LOCAL_EMBED_MODELS, CLOUD_EMBED_MODELS, isArcanodeProvider } from "./services/modelRegistry";
 import type { ModelEndpoint } from "./services/modelRegistry";
 import {
   defaultBackendConfig,
@@ -35,6 +36,11 @@ import type { FrontendConfig } from "./config/defaults";
 
 import prisma from "./services/prisma";
 import { toWeaviateClassName } from "./services/collectionNameUtils";
+import {
+  buildRecordProperties,
+  ensureCollectionSchema,
+} from "./weaviate/collectionSchema";
+import weaviate from "weaviate-ts-client";
 import { plog, plogSection, fmtBytes, b64Bytes } from "./services/PipelineLogger";
 import { detectLocale, getMessages } from "./locales";
 
@@ -207,6 +213,37 @@ function toDocumentPayload(
     chunk_spans: [],
     _REF_ID: str(item._uuid ?? item._REF_ID),
   };
+}
+
+// ─── Collection list mapper ───────────────────────────────────────────────
+// Shared by /collections/:user_id/list and /guest/collections so both the
+// signed-in tenant view and the guest showcase render identical payloads.
+function formatCollectionList(collections: any[]): Record<string, unknown>[] {
+  return collections.map((col: any) => {
+    let embedModel = col.embedder_model || "";
+    const embedProvider = col.embedder_provider || "";
+    // Fallback: extract from metadata_json if the direct field is empty
+    if (!embedModel && col.metadata_json) {
+      try {
+        const meta = JSON.parse(col.metadata_json);
+        if (meta.embedder_model) embedModel = meta.embedder_model;
+      } catch { /* ignore parse errors */ }
+    }
+    return {
+      id: col.uuid,
+      name: col.name,
+      display_name: col.name,
+      weaviate_collection_name: col.weaviate_collection_name,
+      total: col.record_count ?? 0,
+      record_count: col.record_count,
+      status: col.status,
+      processed: col.status === "analyzed",
+      embedder_provider: embedProvider,
+      embedder_model: embedModel,
+      metadata_json: col.metadata_json || null,
+      created_at: col.created_at,
+    };
+  });
 }
 
 // Create app
@@ -604,6 +641,14 @@ const app = new Elysia()
       }
 
       if (!tenantId) {
+        // Guest (device fingerprint): no UserTenantRole and no Postgres user. The
+        // tree itself is tenant-independent, so let guests create conversations
+        // against the showcase tenant instead of refusing outright.
+        tenantId = await weaviateService.getShowcaseTenantId();
+        if (tenantId) console.log(`[init/tree] Guest session — using showcase tenant: ${tenantId}`);
+      }
+
+      if (!tenantId) {
         console.warn(`⚠️  User has no tenants: ${user_id}`);
         set.status = 401;
         return {
@@ -781,41 +826,45 @@ const app = new Elysia()
       
       console.log(`✅ Found ${collections.length} collections`);
 
-      // Map to response format — enrich embedder_model from metadata_json fallback
-      const formattedCollections = collections.map((col: any) => {
-        let embedModel = col.embedder_model || "";
-        let embedProvider = col.embedder_provider || "";
-        // Fallback: extract from metadata_json if the direct field is empty
-        if (!embedModel && col.metadata_json) {
-          try {
-            const meta = JSON.parse(col.metadata_json);
-            if (meta.embedder_model) embedModel = meta.embedder_model;
-          } catch { /* ignore parse errors */ }
-        }
-        return {
-          id: col.uuid,
-          name: col.name,
-          display_name: col.name,
-          weaviate_collection_name: col.weaviate_collection_name,
-          total: col.record_count ?? 0,
-          record_count: col.record_count,
-          status: col.status,
-          processed: col.status === "analyzed",
-          embedder_provider: embedProvider,
-          embedder_model: embedModel,
-          metadata_json: col.metadata_json || null,
-          created_at: col.created_at,
-        };
-      });
-
       return {
         success: true,
-        collections: formattedCollections,
+        collections: formatCollectionList(collections),
         tenant_id: primaryTenantId,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Error fetching collections";
       console.error("❌ Error fetching collections:", message);
+      return { success: false, error: message, collections: [] };
+    }
+  })
+
+  // Guest showcase — the Data page has no tenant of its own, so guest mode
+  // reads the collections of the demo/showcase tenant instead of an empty list.
+  // Resolved via GUEST_TENANT_ID, or the tenant with the most collections.
+  .get("/guest/collections", async ({ weaviateService, headers }) => {
+    try {
+      const locale = detectLocale(headers["accept-language"]);
+      const msg = getMessages(locale);
+
+      const showcaseTenantId = await weaviateService.getShowcaseTenantId();
+      if (!showcaseTenantId) {
+        console.warn("⚠️  Guest collections requested but no showcase tenant exists");
+        return { success: true, collections: [], message: msg.auth.userHasNoTenants };
+      }
+
+      console.log(`\n📋 FETCHING GUEST COLLECTIONS FROM TENANT: ${showcaseTenantId}`);
+      const collections = await weaviateService.getTenantCollections(showcaseTenantId);
+      console.log(`✅ Found ${collections.length} guest collections`);
+
+      return {
+        success: true,
+        collections: formatCollectionList(collections),
+        tenant_id: showcaseTenantId,
+        guest: true,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Error fetching guest collections";
+      console.error("❌ Error fetching guest collections:", message);
       return { success: false, error: message, collections: [] };
     }
   })
@@ -1019,8 +1068,16 @@ const app = new Elysia()
       // ── Auto-apply local model config ─────────────────────────────────────
       // When the user saves Settings while in local mode, immediately hot-swap
       // any slots whose model changed — only changed slots are restarted.
-      if (processingMode === "local") {
-        const s = backendData?.settings ?? {};
+      // Skipped when the offline target is the Arcanode gateway: the model lives
+      // on a remote llama.cpp, so there is no slot to restart and sending its
+      // pinned id to swap_slot.sh would only produce noise.
+      const savedSettings = (backendData?.settings ?? {}) as Record<string, unknown>;
+      const offloadsToArcanode =
+        isArcanodeProvider(savedSettings.LOCAL_BASE_PROVIDER as string | undefined) ||
+        isArcanodeProvider(savedSettings.LOCAL_COMPLEX_PROVIDER as string | undefined);
+
+      if (processingMode === "local" && !offloadsToArcanode) {
+        const s = savedSettings;
         // Sync slotState first so applyModelConfig can correctly detect unchanged slots
         syncSlotState(s as Record<string, unknown>);
         const flash = (s.LOCAL_BASE_MODEL    as string | undefined) || undefined;
@@ -1035,6 +1092,8 @@ const app = new Elysia()
             })
             .catch((e) => console.warn("⚠️  applyModelConfig after config save failed:", e));
         }
+      } else if (processingMode === "local" && offloadsToArcanode) {
+        console.log("🌐  Offline target is the Arcanode gateway — GPU slot swap skipped on config save");
       }
 
       // Return the saved config
@@ -1175,15 +1234,13 @@ const app = new Elysia()
       const { user_id } = params;
       console.log(`\n🌳 FETCHING SAVED TREES FOR USER: ${user_id}`);
 
-      // Get user's tenant
-      const userTenants = await weaviateService.getUserTenants(user_id);
+      // Get user's tenant — guests fall back to the showcase tenant
+      const tenantId = await weaviateService.resolveTenantForUser(user_id);
 
-      if (!userTenants || userTenants.length === 0) {
-        // No tenants = no conversations, return empty (not an error)
+      if (!tenantId) {
+        // No tenants at all = no conversations, return empty (not an error)
         return { trees: {}, error: "" };
       }
-
-      const tenantId = userTenants[0].tenant_id;
       const trees = await weaviateService.getSavedTrees(user_id, tenantId);
 
       console.log(`✅ Found ${Object.keys(trees).length} saved trees`);
@@ -1221,15 +1278,15 @@ const app = new Elysia()
       const data = body as any;
       console.log(`\n💾 SAVING TREE: ${conversation_id} FOR USER: ${user_id}`);
 
-      // Get user's tenant
-      const userTenants = await weaviateService.getUserTenants(user_id);
+      // Get user's tenant — guests persist under the showcase tenant, keyed by
+      // their device fingerprint, so their history never leaks between visitors.
+      const tenantId = await weaviateService.resolveTenantForUser(user_id);
 
-      if (!userTenants || userTenants.length === 0) {
+      if (!tenantId) {
         set.status = 400;
         return { error: "User has no associated tenants" };
       }
 
-      const tenantId = userTenants[0].tenant_id;
       await weaviateService.saveTree(
         conversation_id,
         user_id,
@@ -1790,10 +1847,11 @@ const app = new Elysia()
 
       try {
         // Dynamic max_tokens based on the model's actual context window.
-        // Cap local-model chat responses at 2048 tokens — 4096 lets repetition
+        // Cap self-hosted chat responses at 2048 tokens — 4096 lets repetition
         // collapse loops run for minutes burning tokens on repeated paragraphs.
         // Cloud providers (OpenAI, OpenRouter, Anthropic) keep the full 4096 budget.
-        const isLocalProvider = complexEp.provider === "local" || complexEp.provider === "ollama";
+        // Arcanode-local counts as self-hosted: llama.cpp on c01 behind the gateway.
+        const isLocalProvider = complexEp.provider === "local" || complexEp.provider === "ollama" || isArcanodeProvider(complexEp.provider);
         const chatBudget = isLocalProvider ? 2048 : 4096;
         const chatMaxTokens = getMaxOutputTokens(complexEp.model, "chat", chatBudget);
         const contextRecordCount = envRecords.length;
@@ -2055,9 +2113,11 @@ const app = new Elysia()
 
       // ── Persist conversation turn ──────────────────────────────────────────
       try {
-        const tenants = await weaviateService.getUserTenants(user_id);
-        if (tenants.length > 0) {
-          const tenantId = tenants[0].tenant_id;
+        // Guests resolve to the showcase tenant so their transcript is persisted
+        // like anyone else's — scoped by user_id (their device fingerprint), so
+        // it stays private to the device that asked.
+        const tenantId = await weaviateService.resolveTenantForUser(user_id);
+        if (tenantId) {
           const currentTree = await weaviateService.loadTree(user_id, conversation_id);
           const updatedTree = [
             ...(Array.isArray(currentTree) ? currentTree : []),
@@ -2342,7 +2402,7 @@ const app = new Elysia()
         const expandedFiles: Array<{ filename: string; content_b64: string; mime_type: string }> = [];
         for (const rawFile of files) {
           try {
-            const expanded = await preprocessFile(rawFile, mode as "cloud" | "local");
+            const expanded = await preprocessFile(rawFile, mode as "cloud" | "local", tenantSettings);
             expandedFiles.push(...expanded);
           } catch (ppErr) {
             console.warn(`[WS process_collection] Preprocessor failed for ${rawFile.filename}:`, (ppErr as Error).message);
@@ -2487,6 +2547,23 @@ const app = new Elysia()
           }
         }
 
+        // ── Dedupe across files and pages ──────────────────────────────────
+        // The same fact arrives twice legitimately: one page read both as text
+        // and as an image, a dossier page repeating last month's totals, a chunk
+        // overlap at a section seam. Storing both halves retrieval precision and
+        // doubles the embedding cost, so they are folded here — after every file,
+        // before a single vector is computed.
+        if (allRecords.length > 1) {
+          const extracted = allRecords.length;
+          const { kept, dropped } = dedupeRecords(allRecords as ExtractedRecord[]);
+          if (dropped > 0) {
+            allRecords.length = 0;
+            allRecords.push(...kept);
+            plog("DEDUPE_BATCH", { collection: collection_name, extracted, kept: kept.length, dropped });
+            send({ type: "progress", percent: 91, label: `Deduplicated ${dropped} overlapping record(s)` });
+          }
+        }
+
         // ── Embed & store in Weaviate ──────────────────────────────────────
         send({ type: "progress", percent: 92, label: "Embedding records…" });
 
@@ -2528,35 +2605,24 @@ const app = new Elysia()
           const typedRecords = allRecords as ExtractedRecord[];
           const texts = typedRecords.map((r) => r.content || " ");
 
-          // 1. Ensure Weaviate class exists
+          // 1. Ensure the class exists with the canonical schema. This is the same
+          //    list routes/data-import.ts uses — this path used to declare its own
+          //    thirteen properties while the import path declared six, so which
+          //    columns a report showed depended on who wrote the collection.
+          let schemaProperties: Set<string> | null = null;
           try {
-            const schemaRes = await fetch(`${weaviateUrl}/v1/schema/${collection_name}`);
-            if (!schemaRes.ok) {
-              await fetch(`${weaviateUrl}/v1/schema`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  class: collection_name,
-                  description: `Ingested collection: ${collection_name}`,
-                  vectorizer: "none",
-                  vectorIndexType: "hnsw",
-                  properties: [
-                    { name: "content",         dataType: ["text"] },
-                    { name: "category",        dataType: ["text"] },
-                    { name: "keywords",        dataType: ["text[]"] },
-                    { name: "primary_date",    dataType: ["text"] },
-                    { name: "primary_value",   dataType: ["number"] },
-                    { name: "status",          dataType: ["text"] },
-                    { name: "priority",        dataType: ["text"] },
-                    { name: "image_url",       dataType: ["text"] },
-                    { name: "chart_labels",    dataType: ["text[]"] },
-                    { name: "chart_values",    dataType: ["number[]"] },
-                    { name: "raw_details",     dataType: ["text"] },
-                    { name: "source_filename", dataType: ["text"] },
-                    { name: "tenant_id",       dataType: ["text"] },
-                  ],
-                }),
-              });
+            const schemaClient = weaviate.client({
+              scheme: weaviateUrl.startsWith("https") ? "https" : "http",
+              host: weaviateUrl.replace(/^https?:\/\//, ""),
+            });
+            const state = await ensureCollectionSchema(
+              schemaClient,
+              collection_name,
+              `Ingested collection: ${collection_name}`
+            );
+            schemaProperties = new Set(state.properties);
+            if (!state.created && state.added.length > 0) {
+              plog("SCHEMA_EXTENDED", { class: collection_name, added: state.added });
             }
           } catch (schemaErr) {
             console.warn("[WS process_collection] Schema check/create failed:", (schemaErr as Error).message);
@@ -2599,26 +2665,30 @@ const app = new Elysia()
             embedderModel = "zero-vector-fallback";
           }
 
-          // 3. Build Weaviate batch objects
-          const batchObjects = typedRecords.map((r, i) => ({
-            class: collection_name,
-            properties: {
-              content:         r.content,
-              category:        r.category,
-              keywords:        r.keywords,
-              primary_date:    r.primary_date ?? "",
-              primary_value:   typeof r.primary_value === "number" ? r.primary_value : 0,
-              status:          r.status,
-              priority:        r.priority,
-              image_url:       r.image_url,
-              chart_labels:    r.chart_labels,
-              chart_values:    r.chart_values,
-              raw_details:     JSON.stringify(r.raw_details ?? {}),
-              source_filename: r.source_filename ?? "",
-              tenant_id:       resolvedTenantId,
-            },
-            vector: vectors[i] ?? new Array(vectors[0]?.length || 384).fill(0),
-          }));
+          // 3. Build Weaviate batch objects. The property bag comes from the shared
+          //    mapper, so an extracted row and an imported row are stored identically
+          //    (and primary_value is parsed from "€ 41.500" instead of being zeroed).
+          const batchObjects = typedRecords.map((r, i) => {
+            const properties: Record<string, unknown> = buildRecordProperties({
+              record: r as unknown as Record<string, unknown>,
+              content: r.content,
+              tenantId: resolvedTenantId!,
+              chunkIndex: i,
+              sourceType: "extracted",
+              fileName: r.source_filename,
+            });
+            // One undeclared property makes Weaviate reject the whole object.
+            if (schemaProperties) {
+              for (const key of Object.keys(properties)) {
+                if (!schemaProperties.has(key)) delete properties[key];
+              }
+            }
+            return {
+              class: collection_name,
+              properties,
+              vector: vectors[i] ?? new Array(vectors[0]?.length || 384).fill(0),
+            };
+          });
 
           // 4. Batch insert
           send({ type: "progress", percent: 96, label: "Storing in Weaviate…" });
@@ -2668,60 +2738,24 @@ const app = new Elysia()
             ingested_at: new Date().toISOString(),
           };
           try {
-            // ── Duplicate prevention: check if a Collection entry already exists ──
-            // When the user adds files to an existing collection, we update it instead
-            // of creating a second Collection object in Weaviate.
-            let collectionId: string;
-            const existingColRes = await weaviateService["client"].graphql
-              .get()
-              .withClassName("Collection")
-              .withWhere({
-                operator: "And",
-                operands: [
-                  { path: ["weaviate_collection_name"], operator: "Equal", valueString: collection_name },
-                  { path: ["tenant_id"], operator: "Equal", valueString: resolvedTenantId! },
-                ],
-              })
-              // NOTE: source_files is NOT a top-level Weaviate property — it lives inside metadata_json.
-              // Querying it as a field causes "Cannot query field source_files on type Collection".
-              .withFields("_additional { id } uuid record_count metadata_json")
-              .withLimit(1)
-              .do();
-            const existingCol = existingColRes?.data?.Get?.Collection?.[0];
-
-            if (existingCol?._additional?.id) {
-              // Already exists — merge record count and source_files, don't create duplicate
-              collectionId = existingCol.uuid ?? existingCol._additional.id;
-              // Parse metadata_json first — source_files lives inside it, not as a top-level field
-              let prevMeta: Record<string, unknown> = {};
-              try { prevMeta = JSON.parse(existingCol.metadata_json ?? "{}"); } catch { /* */ }
-              const prevSourceFiles: string[] = Array.isArray(prevMeta.source_files) ? prevMeta.source_files as string[] : [];
-              const mergedSourceFiles = [...new Set([...prevSourceFiles, ...sourceFiles])];
-              const mergedMeta = { ...prevMeta, source_files: mergedSourceFiles, record_count: (prevMeta.record_count as number ?? 0) + storedCount, updated_at: new Date().toISOString() };
-              await weaviateService["client"].data
-                .merger()
-                .withClassName("Collection")
-                .withId(existingCol._additional.id)
-                .withProperties({ record_count: (prevMeta.record_count as number ?? 0) + storedCount, metadata_json: JSON.stringify(mergedMeta), updated_at: new Date().toISOString() })
-                .do();
-              console.log(`[WS process_collection] Existing collection updated (no duplicate created): ${collection_name} (id: ${collectionId})`);
-            } else {
-              // New collection — create the registry entry
-              collectionId = `collection-${Date.now()}-${collection_name}`;
-              await weaviateService.createCollectionMetadata({
-                id: collectionId,
-                tenant_id: resolvedTenantId!,
-                name: collection_name,
-                weaviate_collection_name: collection_name,
-                owner_user_id: ingest_user_id ?? resolvedTenantId!,
-                embedder_provider: embedderProvider,
-                embedder_model: embedderModel,
-                vector_field: "vector",
-                metadata_json: JSON.stringify(richMetadata),
-              });
-              console.log(`[WS process_collection] New collection created: ${collection_name} (id: ${collectionId})`);
-            }
-            await weaviateService.updateCollectionRecordCount(collectionId, storedCount);
+            // ── Registry: one Collection object per data class ──
+            // upsertCollectionMetadata reuses the existing row when the user adds
+            // files to an existing collection, and rewrites record_count from the
+            // live aggregate of the class (per-batch counts would double-count).
+            const collectionId = `collection-${Date.now()}-${collection_name}`;
+            await weaviateService.upsertCollectionMetadata({
+              id: collectionId,
+              tenant_id: resolvedTenantId!,
+              name: collection_name,
+              weaviate_collection_name: collection_name,
+              owner_user_id: ingest_user_id ?? resolvedTenantId!,
+              embedder_provider: embedderProvider,
+              embedder_model: embedderModel,
+              vector_field: "vector",
+              metadata_json: JSON.stringify(richMetadata),
+              record_count: storedCount,
+            });
+            console.log(`[WS process_collection] Collection metadata upserted: ${collection_name} (id: ${collectionId})`);
 
             // Store a basic Analysis placeholder immediately so the collection is visible
             const schemaRes = await fetch(`${weaviateUrl}/v1/schema/${collection_name}`);

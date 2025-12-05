@@ -280,9 +280,20 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         console.log(`\n📄 VIEW COLLECTION: ${collection_name} (user=${user_id}, page=${page_number})`);
 
         // Get user's Weaviate connection settings from their config
+        //
+        // Membership gate: a guest has no tenant (device fingerprint), so the
+        // tenant lookup is empty. Guests may still browse the showcase tenant's
+        // collections — anything outside that registry stays off limits.
         const userTenants = await weaviateService.getUserTenants(user_id);
         if (!userTenants || userTenants.length === 0) {
-          return { properties: [], items: [], error: "User has no tenants" };
+          const showcaseTenantId = await weaviateService.getShowcaseTenantId();
+          const showcaseEntry = showcaseTenantId
+            ? await weaviateService.findCollectionMetadata(collection_name, showcaseTenantId)
+            : null;
+          if (!showcaseEntry) {
+            return { properties: [], items: [], error: "User has no tenants" };
+          }
+          console.log(`[collections/view] Guest read on showcase collection: ${collection_name}`);
         }
 
         // Fetch paginated data from the named Weaviate collection
@@ -294,6 +305,9 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           sort_on,
           ascending,
           filter_config,
+          // The report is where the business fields belong: legacy collections keep
+          // them inside the JSON record, so they are unpacked into real columns.
+          include_payload_columns: true,
         });
 
         return { properties: result.properties, items: result.items, error: "" };
@@ -497,7 +511,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           if (defaultCfg?.uuid) {
             const full = await weaviateService.getTenantConfig(defaultCfg.uuid);
             if (full?.backend?.settings) {
-              tenantSettings = full.backend.settings as Record<string, unknown>;
+              tenantSettings = full.backend.settings as unknown as Record<string, unknown>;
             }
           }
         } catch { /* non-fatal — fall back to defaults */ }
@@ -658,7 +672,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
             // LLM analysis failed — fall back to heuristic analysis
             console.warn("[analyze] LLM analysis failed, falling back to heuristic:", String(analysisError));
             try {
-              const result = await weaviateService.getPaginatedCollectionData({ collection_name, page_size: 50, page_number: 1 });
+              const result = await weaviateService.getPaginatedCollectionData({ collection_name, page_size: 50, page_number: 1, include_payload_columns: true });
               parsedData = result.items ?? [];
             } catch { parsedData = []; }
             if (parsedData.length > 0) fields = Object.keys(parsedData[0]).filter(k => !k.startsWith("_"));
@@ -741,7 +755,9 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         }
 
         const collectionId = `collection-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-        await weaviateService.createCollectionMetadata({
+        // Upsert: the wizard can be re-run for the same class, and a second
+        // registry row would show up as a duplicate collection.
+        const registryId = await weaviateService.upsertCollectionMetadata({
           id: collectionId, tenant_id, name: collection_name,
           weaviate_collection_name: collection_name,
           owner_user_id: user_id,
@@ -753,7 +769,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         // Clean up
         fs.rmSync(uploadPath, { recursive: true });
 
-        return { success: true, collection_id: collectionId, collection_name, records_imported: dataRecords.length, records_failed: 0 };
+        return { success: true, collection_id: registryId, collection_name, records_imported: dataRecords.length, records_failed: 0 };
       } catch (error) {
         set.status = 500;
         return { success: false, error: String(error) };

@@ -21,6 +21,13 @@ export interface Settings {
   LOCAL_COMPLEX_PROVIDER: string | null;
   LOCAL_COMPLEX_MODEL: string | null;
   LOCAL_MODEL_API_BASE: string | null;
+  /**
+   * Base URL of the Arcanode gateway (freellmapi), used when the offline tab
+   * selects an `arcanode-*` provider. Kept separate from LOCAL_MODEL_API_BASE
+   * so the llama.cpp/GPU router address and the gateway can both be configured
+   * and switched between without editing .env.
+   */
+  LOCAL_ARCANODE_API_BASE?: string | null;
   // Ingestion / Embedding model config
   CLOUD_EMBED_PROVIDER: string | null;
   CLOUD_EMBED_MODEL: string | null;
@@ -98,6 +105,7 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
     LOCAL_COMPLEX_PROVIDER: process.env.LOCAL_COMPLEX_PROVIDER || "local",
     LOCAL_COMPLEX_MODEL: process.env.LOCAL_COMPLEX_MODEL || "gemini-2.5-pro",   // Qwen3.5-9B
     LOCAL_MODEL_API_BASE: process.env.LOCAL_MODEL_API_BASE || "http://127.0.0.1:8090/v1",
+    LOCAL_ARCANODE_API_BASE: process.env.ARCANODE_BASE_URL || "https://llm.arcanode.io/v1",
     // Ingestion / Embedding defaults
     CLOUD_EMBED_PROVIDER: process.env.CLOUD_EMBED_PROVIDER || "gemini",
     CLOUD_EMBED_MODEL: process.env.CLOUD_EMBED_MODEL || "gemini-embedding-001",

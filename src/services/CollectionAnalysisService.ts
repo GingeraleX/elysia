@@ -15,7 +15,7 @@
  */
 
 import { WeaviateService } from "../weaviate/service";
-import { resolveModelEndpoint, LOCAL_BRAIN_URL, LOCAL_VISION_URL, LOCAL_FLASH_URL } from "./modelRegistry";
+import { resolveModelEndpoint, LOCAL_BRAIN_URL, LOCAL_VISION_URL, LOCAL_FLASH_URL, isArcanodeProvider } from "./modelRegistry";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -194,7 +194,12 @@ async function callLLM(
   // In local mode, probe available ports in smartest-first order (brain → OCR → flash).
   // This handles ingestion stack mode (brain not loaded) without needing the caller to
   // know which slot is active — we detect it live. Cloud mode is unaffected.
+  //
+  // IMPORTANT: the slot probe applies ONLY to the on-machine GPU stack. Arcanode
+  // is also self-hosted (llama.cpp on c01) but reached through the gateway, so
+  // rewriting its URL to :8081/:8083 would be wrong — it stays out of isLocalProvider.
   const isLocalProvider = endpoint.provider === "local" || endpoint.provider === "ollama";
+  const isSelfHosted = isLocalProvider || isArcanodeProvider(endpoint.provider);
   if (isLocalProvider) {
     endpoint = await resolveAvailableLocalEndpoint(endpoint);
   }
@@ -222,7 +227,7 @@ async function callLLM(
       // Disable thinking mode for local Qwen3/DeepSeek models (llama-server ≥ b4500)
       // This prevents the model from spending all tokens on <think>...</think> chains
       // and leaving content empty. Silently ignored by non-thinking models and cloud APIs.
-      ...(isLocalProvider ? {
+      ...(isSelfHosted ? {
         enable_thinking: false,
         chat_template_kwargs: { enable_thinking: false },
         repetition_penalty: 1.15,
@@ -401,6 +406,10 @@ export async function analyseCollection({
       collection_name: collectionName,
       page_size: MAX_SAMPLE,
       page_number: 1,
+      // Analysis exists to describe the real fields, and on a legacy collection they
+      // only exist inside the JSON record — without this every statistic is computed
+      // over the six bookkeeping columns and one opaque `content` blob.
+      include_payload_columns: true,
     });
     items = (result.items ?? []) as Record<string, unknown>[];
     console.info(`[CollectionAnalysis] fetched ${items.length} items in ${Date.now()-t0}ms`);

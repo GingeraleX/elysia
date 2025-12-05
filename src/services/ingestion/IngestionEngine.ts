@@ -16,6 +16,7 @@
 
 import { ProcessingMode, LOCAL_ROUTER_BASE_URL, LOCAL_VISION_URL, LOCAL_ROUTER_PORTS, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens, arcanodeBase, arcanodeApiKey, isArcanodeProvider, sanitizeArcanodeModel, sanitizeArcanodeCloudModel, ARCANODE_CLOUD_PROVIDER } from "../modelRegistry";
 import { plog, fmtBytes, b64Bytes } from "../PipelineLogger";
+import { semanticChunks, dedupeRecords, mapLimit, type TextChunk } from "./SemanticChunker";
 
 // ─── Which inference target does this tenant actually use? ────────────────────
 // "local" processing mode covers two very different backends:
@@ -40,7 +41,7 @@ function extractionProvider(settings?: Record<string, unknown>): string {
 }
 
 /** True when extraction must go to the Arcanode gateway, not the GPU router. */
-function usesGatewayExtraction(settings?: Record<string, unknown>): boolean {
+export function usesGatewayExtraction(settings?: Record<string, unknown>): boolean {
   return isArcanodeProvider(extractionProvider(settings));
 }
 
@@ -216,10 +217,13 @@ export async function checkSlotHealth(
  * around 2048 because that is all the slot's context can carry. A gateway
  * request fronts a full-size hosted model instead, and truncating it mid-JSON
  * is worse than asking for less: an incomplete array parses to zero records and
- * the file is silently lost. So the gateway gets the requested budget, clamped
- * to 8192 because that is the output ceiling the hosted upstreams accept —
- * over-requesting fails the call outright rather than truncating it.
+ * the file is silently lost. The gateway is therefore given the requested
+ * budget, clamped to GATEWAY_MAX_OUTPUT_TOKENS — measured against the live
+ * freellmapi gateway, which accepts 32768 for the pinned local model and
+ * rejects nothing below it.
  */
+const GATEWAY_MAX_OUTPUT_TOKENS = 32768;
+
 function outputBudget(
   settings: Record<string, unknown> | undefined,
   model: string,
@@ -228,7 +232,31 @@ function outputBudget(
 ): number {
   const slotBudget = getMaxOutputTokens(model, "ingestion", requested, inputLen);
   if (!usesGatewayExtraction(settings)) return slotBudget;
-  return Math.max(slotBudget, Math.min(requested, 8192));
+  return Math.max(slotBudget, Math.min(requested, GATEWAY_MAX_OUTPUT_TOKENS));
+}
+
+/** How many chunk extractions may be in flight for one document. */
+function chunkConcurrency(): number {
+  const raw = Number(process.env.INGEST_CHUNK_CONCURRENCY ?? "");
+  return Number.isFinite(raw) && raw > 0 ? Math.max(1, Math.min(8, Math.floor(raw))) : 3;
+}
+
+/**
+ * User message for one chunk. The scope line matters: without it a model treats
+ * a 6KB window as the whole file and writes a summary of it.
+ */
+function chunkPromptText(filename: string, chunk: TextChunk): string {
+  const lines = ["/no_think", `File: ${filename}`];
+  if (chunk.heading) lines.push(`Section: ${chunk.heading}`);
+  if (chunk.total > 1) {
+    lines.push(
+      `Part ${chunk.index + 1}/${chunk.total} of the document. Extract what this part contains — ` +
+      `the other parts are handled separately, so do NOT summarise the whole file and do NOT repeat ` +
+      `records that belong to another part.`
+    );
+  }
+  lines.push("", "Document Content:", chunk.text);
+  return lines.join("\n");
 }
 
 // ─────────────────────────────────────────────────
@@ -490,6 +518,16 @@ TYPE K — DOCUMENTS / KNOWLEDGE BASE CHUNKS
            date → doc_date, collection/source name → doc_collection_name.
   Each chunk keeps content = the actual text for semantic search.
 
+TYPE Z — ONE RECORD PER UNIT (applies to every type above)
+  • A 20-row table = 20 records. Never fold rows into one "riepilogo" record —
+    the rows are what gets asked about, the summary is not.
+  • A section listing plans, prices, features, people or invoices = one record per item.
+  • If the same sentence appears twice in this excerpt, emit it once.
+  • If a paragraph summarises data whose rows are also present, keep both: the
+    summary answers "how much in total", the rows answer "which one".
+  • This excerpt may be one part of a longer document (the section heading is
+    given above). Extract what is here; do not describe the rest of the file.
+
 ═══════════════════════════════════════════════════════
 SECTION 4 — CATEGORY MAPPING
 ═══════════════════════════════════════════════════════
@@ -649,32 +687,166 @@ export function stripThinkingBlocks(text: string): string {
 // ─────────────────────────────────────────────────
 // JSON PARSER  (mirrors parse_json() in ingest_ocr.py)
 // ─────────────────────────────────────────────────
+//
+// Models answer in every shape but an array: one object for a small file, a
+// wrapper ({"records": [...]}), JSON behind a sentence of prose, or — when the
+// output budget runs out — an array whose last object is cut in half. The old
+// implementation sliced "first [ to last ]" and lost all of those: any record
+// whose content mentions a bracket corrupted the slice, and a truncated array
+// threw away every record that had already been generated. Truncation is
+// normal on a dense table, so it must degrade to "fewer records", never "none".
+
+type JsonObject = Record<string, unknown>;
+
+function isPlainObject(v: unknown): v is JsonObject {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+function tryParse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Record wrapper keys seen in practice, newest first. */
+const RECORD_KEYS = ["records", "data", "items", "results", "rows", "documents", "extractions"];
+
+/**
+ * Pull records out of whatever shape the model chose.
+ *
+ * A lone object counts as one record only when it carries content — that test
+ * is what keeps `{"error": "..."}` and `{"records": []}` from becoming a
+ * phantom empty record in the collection.
+ */
+function recordsFromValue(value: unknown): ExtractedRecord[] {
+  if (Array.isArray(value)) return value.filter(isPlainObject).map(normalizeRecord);
+  if (!isPlainObject(value)) return [];
+  for (const key of RECORD_KEYS) {
+    const inner = value[key];
+    if (Array.isArray(inner) && inner.length > 0) return recordsFromValue(inner);
+  }
+  const content = value.content ?? value.text ?? value.summary;
+  if (typeof content === "string" && content.trim().length > 0) {
+    return [normalizeRecord({ ...value, content } as Partial<ExtractedRecord>)];
+  }
+  return [];
+}
+
+/**
+ * Every balanced {...} / [...] run in the text, in order of appearance.
+ * String-aware, so a bracket inside a value never opens a scope.
+ */
+function jsonCandidates(text: string, limit = 12): string[] {
+  const out: string[] = [];
+  const stack: string[] = [];
+  let start = -1, inStr = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; continue; }
+    if (c === "{" || c === "[") {
+      if (!stack.length) start = i;
+      stack.push(c === "{" ? "}" : "]");
+      continue;
+    }
+    if (c === "}" || c === "]") {
+      if (!stack.length || stack[stack.length - 1] !== c) continue;
+      stack.pop();
+      if (!stack.length && start >= 0) {
+        out.push(text.slice(start, i + 1));
+        start = -1;
+        if (out.length >= limit) break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Salvage complete records from output that was cut off mid-JSON.
+ * Each top-level object is parsed on its own; the half-written last one is
+ * dropped, every finished one survives.
+ */
+function salvageObjects(text: string, limit = 500): ExtractedRecord[] {
+  const out: ExtractedRecord[] = [];
+  let depth = 0, start = -1, inStr = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; continue; }
+    if (c === "{") {
+      if (depth === 0) start = i;
+      depth++;
+      continue;
+    }
+    if (c === "}") {
+      if (depth === 0) continue;
+      depth--;
+      if (depth === 0 && start >= 0) {
+        const parsed = tryParse(text.slice(start, i + 1));
+        if (parsed !== undefined) out.push(...recordsFromValue(parsed));
+        start = -1;
+        if (out.length >= limit) break;
+      }
+    }
+  }
+  return out;
+}
 
 export function parseExtractionJson(text: string): ExtractedRecord[] {
-  try {
-    let clean = text
-      .replace(/```json/g, "")
-      .replace(/```/g, "")
-      .trim();
+  const clean = text
+    .replace(/```json/gi, "")
+    .replace(/```/g, "")
+    .trim();
+  if (!clean) return [];
 
-    if (clean.includes("[")) {
-      const start = clean.indexOf("[");
-      const end = clean.lastIndexOf("]") + 1;
-      clean = clean.slice(start, end);
-      const parsed = JSON.parse(clean);
-      const arr: ExtractedRecord[] = Array.isArray(parsed) ? parsed : [parsed];
-      return arr.map(normalizeRecord);
-    }
-
-    if (clean.includes("{")) {
-      const start = clean.indexOf("{");
-      const end = clean.lastIndexOf("}") + 1;
-      clean = clean.slice(start, end);
-      return [normalizeRecord(JSON.parse(clean))];
-    }
-  } catch (e) {
-    console.warn("[IngestionEngine] JSON parse failed:", (e as Error).message);
+  // 1. The whole reply is the JSON — the common case, and the only one where a
+  //    bracket inside a value can never be mistaken for structure.
+  const whole = tryParse(clean);
+  if (whole !== undefined) {
+    const records = recordsFromValue(whole);
+    if (records.length) return records;
   }
+
+  // 2. JSON behind a sentence of prose: try each balanced run in turn,
+  //    preferring arrays because they carry the most records.
+  const candidates = jsonCandidates(clean);
+  for (const candidate of candidates) {
+    const parsed = tryParse(candidate);
+    if (Array.isArray(parsed)) {
+      const records = recordsFromValue(parsed);
+      if (records.length) return records;
+    }
+  }
+
+  // 3. Truncated output (finish_reason "length"): keep every object that made
+  //    it out whole. A table that hit the ceiling still lands most of its rows.
+  const salvaged = salvageObjects(clean);
+  if (salvaged.length) {
+    console.warn(`[IngestionEngine] parse: salvaged ${salvaged.length} record(s) from truncated JSON`);
+    return salvaged;
+  }
+
+  // 4. Single record behind prose.
+  for (const candidate of candidates) {
+    const parsed = tryParse(candidate);
+    if (parsed === undefined) continue;
+    const records = recordsFromValue(parsed);
+    if (records.length) return records;
+  }
+
   return [];
 }
 
@@ -1128,69 +1300,88 @@ export async function extractLocal(
       textContent = csvToText(textContent, filename);
     }
 
-    // ── Conversation-mode chunking for large text files ──────────────────────
-    // Small models (0.8B–2B) can't reliably produce structured JSON from long text.
-    // Split into ~3K char chunks (≈750 tokens), extract each, then merge results.
-    // This dramatically improves extraction success rate for text files in chat mode.
+    // ── Semantic chunking ────────────────────────────────────────────────────
+    // Fixed windows cut a price table in half and drop the heading that explains
+    // a list; one call per file answers a dense dossier with a single summary.
+    // SemanticChunker splits on structure and carries the heading trail into
+    // each part, so every part is extracted on its own terms, and dedupeRecords
+    // folds the seam overlaps back together instead of storing them twice.
     const isSmallModel = stackMode === "flash";
-    const CHUNK_THRESHOLD = 4000; // chars — above this, chunk the text
-    const CHUNK_SIZE = 3000;      // chars per chunk (with overlap)
-    const CHUNK_OVERLAP = 200;    // overlap to preserve context across boundaries
+    const CHUNK_THRESHOLD = isSmallModel ? 3000 : 6000;
+    const chunkBudget = isSmallModel
+      ? { maxChars: 3000, minChars: 800, maxChunks: 40, overlapChars: 0 }
+      : { maxChars: 6000, minChars: 1200, maxChunks: 40, overlapChars: 400 };
+    // A 6KB slice of price tables can legitimately expand into thousands of
+    // output tokens: one record per row. 8192 cut chunk output off mid-array
+    // (finish_reason "length", 0 records), so the gateway — which accepts up
+    // to 32768 — gets double the room, and the slot path keeps its ceiling.
+    const onGateway = usesGatewayExtraction(settings);
+    const chunkOutputTokens = isSmallModel ? 2048 : onGateway ? 16384 : 8192;
+    const chunkTimeoutMs = onGateway ? 300_000 : 180_000;
 
-    if (isSmallModel && textContent.length > CHUNK_THRESHOLD) {
-      plog("TXT_CHUNKING", {
-        file: filename, totalLen: textContent.length,
-        chunkSize: CHUNK_SIZE, estimatedChunks: Math.ceil(textContent.length / (CHUNK_SIZE - CHUNK_OVERLAP)),
+    if (textContent.length > CHUNK_THRESHOLD) {
+      const chunks = semanticChunks(textContent, chunkBudget);
+      // A GPU slot answers one request at a time anyway; the gateway tolerates a
+      // few in flight, which is what keeps a 40-page dossier from taking an hour.
+      const concurrency = usesGatewayExtraction(settings) ? chunkConcurrency() : 1;
+      plog("TXT_SEMANTIC_CHUNKS", {
+        file: filename,
+        totalLen: textContent.length,
+        chunks: chunks.length,
+        concurrency,
+        headings: chunks.slice(0, 6).map((c) => c.heading).filter(Boolean),
       });
-      const chunks: string[] = [];
-      for (let offset = 0; offset < textContent.length; offset += CHUNK_SIZE - CHUNK_OVERLAP) {
-        let end = Math.min(offset + CHUNK_SIZE, textContent.length);
-        // Walk back to nearest whitespace to avoid cutting mid-word
-        if (end < textContent.length) {
-          const boundary = textContent.lastIndexOf(" ", end);
-          if (boundary > offset + Math.floor(CHUNK_SIZE * 0.8)) end = boundary + 1;
-        }
-        chunks.push(textContent.slice(offset, end));
-      }
-      const allChunkRecords: ExtractedRecord[] = [];
-      for (let ci = 0; ci < chunks.length; ci++) {
+
+      const perChunk = await mapLimit(chunks, concurrency, async (chunk) => {
+        if (!chunk.text.trim()) return [] as ExtractedRecord[];
         const chunkPayload = {
           model: textModel,
           messages: [
-            { role: "system", content: buildSimpleExtractionPrompt(context) },
-            { role: "user", content: `/no_think\nFile: ${filename} (chunk ${ci + 1}/${chunks.length})\n\n${chunks[ci]}` },
+            { role: "system", content: isSmallModel ? buildSimpleExtractionPrompt(context) : buildExtractionPrompt(context) },
+            { role: "user", content: chunkPromptText(filename, chunk) },
           ],
           temperature: 0.1,
-          max_tokens: Math.min(2048, getMaxOutputTokens(textModel, "ingestion", 2048, chunks[ci].length)),
+          // Each chunk gets its own full output budget: the records of one
+          // section must not compete with the records of the next.
+          max_tokens: outputBudget(settings, textModel, chunkOutputTokens, chunk.text.length),
           chat_template_kwargs: { enable_thinking: false },
         };
         try {
-          plog("EXTRACT_CHUNK", { file: filename, chunk: ci + 1, total: chunks.length, model: textModel });
+          plog("EXTRACT_CHUNK", { file: filename, chunk: chunk.index + 1, total: chunks.length, heading: chunk.heading, model: textModel });
           const chunkRes = await fetch(routerUrl, {
             method: "POST",
             headers: inferenceHeaders(settings),
             body: JSON.stringify(chunkPayload),
-            signal: AbortSignal.timeout(60_000),
+            signal: AbortSignal.timeout(chunkTimeoutMs),
           });
-          if (chunkRes.ok) {
-            const chunkData = await chunkRes.json();
-            const raw: string = chunkData?.choices?.[0]?.message?.content ?? "";
-            const stripped = stripThinkingBlocks(raw);
-            const recs = parseExtractionJson(stripped);
-            // Drop micro-records (word fragments from chunk boundaries or template echoes)
-            const validRecs = recs.filter((r) => r.content.length > 60);
-            validRecs.forEach((r) => { r.source_filename = filename; });
-            allChunkRecords.push(...validRecs);
-            plog("EXTRACT_CHUNK_DONE", { file: filename, chunk: ci + 1, records: validRecs.length, dropped: recs.length - validRecs.length });
+          if (!chunkRes.ok) {
+            plog("EXTRACT_CHUNK_ERROR", { file: filename, chunk: chunk.index + 1, status: chunkRes.status }, "warn");
+            return [] as ExtractedRecord[];
           }
+          const chunkData = await chunkRes.json();
+          const raw: string = chunkData?.choices?.[0]?.message?.content ?? "";
+          const reasoning: string = chunkData?.choices?.[0]?.message?.reasoning_content ?? "";
+          const finish: string = chunkData?.choices?.[0]?.finish_reason ?? "";
+          const recs = parseExtractionJson(stripThinkingBlocks(raw.trim() ? raw : reasoning));
+          // Drop micro-records (word fragments from chunk boundaries or template echoes)
+          const validRecs = recs.filter((r) => r.content.length > 60);
+          validRecs.forEach((r) => { r.source_filename = filename; });
+          plog("EXTRACT_CHUNK_DONE", {
+            file: filename, chunk: chunk.index + 1, records: validRecs.length,
+            dropped: recs.length - validRecs.length, finish,
+            completion_tokens: chunkData?.usage?.completion_tokens,
+          });
+          return validRecs;
         } catch (chunkErr) {
-          plog("EXTRACT_CHUNK_ERROR", { file: filename, chunk: ci + 1, error: (chunkErr as Error).message }, "warn");
+          plog("EXTRACT_CHUNK_ERROR", { file: filename, chunk: chunk.index + 1, error: (chunkErr as Error).message }, "warn");
+          return [] as ExtractedRecord[];
         }
-      }
-      if (allChunkRecords.length > 0) {
-        plog("TXT_CHUNKING_RESULT", { file: filename, totalRecords: allChunkRecords.length, chunks: chunks.length });
-        return allChunkRecords;
-      }
+      });
+
+      const flat = perChunk.flat();
+      const { kept, dropped } = dedupeRecords(flat);
+      plog("TXT_SEMANTIC_RESULT", { file: filename, chunks: chunks.length, extracted: flat.length, kept: kept.length, dropped });
+      if (kept.length > 0) return kept;
       // If chunking produced 0 records, fall through to full-text extraction below
       plog("TXT_CHUNKING_FALLTHROUGH", { file: filename, reason: "0 records from all chunks — trying full text" }, "warn");
     }

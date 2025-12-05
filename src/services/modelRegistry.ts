@@ -25,6 +25,172 @@ export const apiKeyToProvider: Record<string, string[]> = {
 };
 
 // ─────────────────────────────────────────────────
+// ARCANODE — the hosted inference gateway (freellmapi on c01)
+// ─────────────────────────────────────────────────
+//
+// llm.arcanode.io is an OpenAI-compatible gateway that fronts two very
+// different kinds of upstream:
+//
+//   arcanode-local → the llama.cpp server on the c01 box. Pinning the exact
+//                    id makes freellmapi forward to THAT upstream — no routing,
+//                    no fallback. Verified: the response's `model` field comes
+//                    back as /workspace/models/Huihui-Qwen3.8-27B-…-mtp.gguf.
+//                    Sending "auto" would instead pick a cloud upstream, so
+//                    the offline path must never use it.
+//
+// The classic "local" provider (temp_router :8090 + GPU slots :8081-:8083) is
+// untouched — both providers coexist and each keeps its own URL/key resolution.
+
+/** Provider id for the offline (self-hosted) Arcanode target. */
+export const ARCANODE_LOCAL_PROVIDER = "arcanode-local";
+
+/** Model served by llama.cpp on c01 (Qwen3.8-27B IQ3 with MTP speculative decoding). */
+export const ARCANODE_LOCAL_MODEL = (process.env.ARCANODE_LOCAL_MODEL || "qwen3.8-27b-mtp").trim();
+
+/**
+ * Curated offline catalog. Only ids that are actually served by our own box.
+ * Extend without a code change via ARCANODE_LOCAL_MODELS="id-1,id-2" in .env
+ * (that is the hook for a second llama.cpp model when one is wired onto c01).
+ */
+export const ARCANODE_LOCAL_MODELS: string[] = [ARCANODE_LOCAL_MODEL];
+
+/** Display labels for the curated Arcanode ids; anything else shows its raw id. */
+export const ARCANODE_LOCAL_DISPLAY_NAMES: Record<string, string> = {
+  [ARCANODE_LOCAL_MODEL]:
+    "Qwen 3.8 27B  (c01 · llama.cpp · IQ3 + MTP · 160k ctx)",
+};
+
+// ─────────────────────────────────────────────
+// ARCANODE CLOUD — same gateway, upstream instead of c01
+// ─────────────────────────────────────────────
+//
+// `arcanode-local` pins a specific gguf so freellmapi forwards to our own box and
+// never routes elsewhere. `arcanode-cloud` is the opposite contract: it hands the
+// gateway the routing decision (`auto`), so freellmapi picks a hosted upstream —
+// currently Gemini, because the Google key lives in the gateway, not in this app.
+// One tenant can use both: chat offline on c01, ingestion on the strongest model
+// available, switching in Settings without touching .env.
+
+/** Provider id for the same gateway, routed to hosted upstreams. */
+export const ARCANODE_CLOUD_PROVIDER = "arcanode-cloud";
+
+/**
+ * Default model for the cloud provider. `auto` is deliberate: it lets the gateway
+ * choose, and the response's `model` field reports which upstream actually served
+ * the request. Override with ARCANODE_CLOUD_MODEL to pin a catalog id instead.
+ */
+export const ARCANODE_CLOUD_MODEL = (process.env.ARCANODE_CLOUD_MODEL || "auto").trim();
+
+/** Routing aliases the gateway accepts, widened by ARCANODE_CLOUD_MODELS. */
+export const ARCANODE_CLOUD_MODELS: string[] = ["auto", "auto-route", "default"];
+
+export const ARCANODE_CLOUD_DISPLAY_NAMES: Record<string, string> = {
+  auto:       "Auto-route  (gateway picks the upstream · best for extraction)",
+  "auto-route": "Auto-route  (explicit routing alias)",
+  default:    "Gateway default model",
+};
+
+export function arcanodeCloudCatalog(): string[] {
+  const extra = (process.env.ARCANODE_CLOUD_MODELS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...new Set([...ARCANODE_CLOUD_MODELS, ...extra])];
+}
+
+/**
+ * Guards a cloud-provider model id. The inverse of sanitizeArcanodeModel: here a
+ * GPU alias is the mistake (it would 404 on the gateway), while `auto` is the
+ * intended value, so leftovers from the offline tab collapse to `auto` rather
+ * than to a pinned local model.
+ */
+export function sanitizeArcanodeCloudModel(model?: string | null): string {
+  const id = (model || "").trim();
+  if (!id) return ARCANODE_CLOUD_MODEL;
+  if (id in LOCAL_ROUTER_PORTS || (providerToModels.local ?? []).includes(id)) {
+    console.warn(`[arcanode-cloud] "${id}" is a GPU-stack alias, not a gateway model — using ${ARCANODE_CLOUD_MODEL}`);
+    return ARCANODE_CLOUD_MODEL;
+  }
+  return id;
+}
+
+/** Defaults for the cloud provider; both slots route through the gateway. */
+export const ARCANODE_CLOUD_CONFIG = {
+  BASE_MODEL:       ARCANODE_CLOUD_MODEL,
+  COMPLEX_MODEL:    ARCANODE_CLOUD_MODEL,
+  BASE_PROVIDER:    ARCANODE_CLOUD_PROVIDER,
+  COMPLEX_PROVIDER: ARCANODE_CLOUD_PROVIDER,
+  MODEL_API_BASE:   "https://llm.arcanode.io/v1",
+};
+
+/** True for any Arcanode gateway provider (offline today, cloud later). */
+export function isArcanodeProvider(provider?: string | null): boolean {
+  return typeof provider === "string" && provider.startsWith("arcanode");
+}
+
+/**
+ * Live Arcanode catalog = curated ids + whatever ARCANODE_LOCAL_MODELS adds.
+ * Used by buildModelsResponse() so an env-added model appears in Settings
+ * without redeploying.
+ */
+export function arcanodeLocalCatalog(): string[] {
+  const extra = (process.env.ARCANODE_LOCAL_MODELS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...new Set([...ARCANODE_LOCAL_MODELS, ...extra])];
+}
+
+/**
+ * Base URL of the gateway (no trailing slash, no /chat/completions).
+ * Precedence: settings.LOCAL_ARCANODE_API_BASE → ARCANODE_BASE_URL env →
+ * published default.
+ */
+export function arcanodeBase(settings?: Record<string, unknown>): string {
+  const fromSettings = settings?.LOCAL_ARCANODE_API_BASE as string | undefined;
+  const base = (fromSettings?.trim() || process.env.ARCANODE_BASE_URL || "https://llm.arcanode.io/v1").trim();
+  return base.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+}
+
+/**
+ * Guards the Arcanode model id before it goes on the wire.
+ *
+ * The gateway rejects unknown ids (400 model_not_found) and "auto" makes it
+ * pick a cloud upstream — which is exactly what the offline tab must not do.
+ * So: an empty selection, a leftover GPU alias, or "auto" all resolve to the
+ * pinned c01 model; anything already in the Arcanode catalog passes through
+ * untouched.
+ */
+export function sanitizeArcanodeModel(model?: string | null): string {
+  const id = (model || "").trim();
+  if (!id) return ARCANODE_LOCAL_MODEL;
+  if (arcanodeLocalCatalog().includes(id)) return id;
+  if (id === "auto" || id in LOCAL_ROUTER_PORTS || (providerToModels.local ?? []).includes(id)) {
+    console.warn(`[arcanode] "${id}" is a GPU-stack alias, not a gateway model — using ${ARCANODE_LOCAL_MODEL}`);
+    return ARCANODE_LOCAL_MODEL;
+  }
+  return id;
+}
+
+/**
+ * Bearer token for gateway calls. The gateway checks auth, so unlike the GPU
+ * router there is no usable dummy — a missing key is a configuration error and
+ * is reported as an empty string so callers can fail loudly.
+ */
+export function arcanodeApiKey(settings?: Record<string, unknown>): string {
+  const apiKeys = (settings?.API_KEYS as Record<string, string>) || {};
+  return (
+    (settings?.ARCANODE_API_KEY as string) ||
+    apiKeys.arcanode_api_key ||
+    (settings?.LOCAL_API_KEY as string) ||
+    process.env.ARCANODE_API_KEY ||
+    process.env.LOCAL_API_KEY ||
+    process.env.MODEL_API_KEY ||
+    ""
+  );
+}
+
+// ─────────────────────────────────────────────────
 // FROM config.py: provider_to_models
 // ─────────────────────────────────────────────────
 export const providerToModels: Record<string, string[]> = {
@@ -103,6 +269,13 @@ export const providerToModels: Record<string, string[]> = {
   // Use "deepseek-r1-14b" instead of "gemini-1.5-pro" in the brain slot dropdown.
   // Use the stack mode slider for big brain mode.
   ],
+  // Arcanode gateway → llama.cpp on c01. These are real upstream model ids, not
+  // routing aliases: whatever is picked here is what the box is asked to serve.
+  // The list is widened at response time by arcanodeLocalCatalog().
+  [ARCANODE_LOCAL_PROVIDER]: [...ARCANODE_LOCAL_MODELS],
+  // Arcanode gateway → hosted upstreams. Routing aliases, widened by
+  // arcanodeCloudCatalog(); a pinned catalog id can be added from .env.
+  [ARCANODE_CLOUD_PROVIDER]: [...ARCANODE_CLOUD_MODELS],
 };
 
 // ─────────────────────────────────────────────────
@@ -122,6 +295,10 @@ export const providerToApiKeys: Record<string, string[]> = {
   snowflake: ["snowflake_jwt", "snowflake_account_id"],
   ollama: [],  // No key needed
   local: [],   // No key needed
+  // Key comes from the server environment (ARCANODE_API_KEY / LOCAL_API_KEY /
+  // MODEL_API_KEY), never from the tenant's API_KEYS map.
+  [ARCANODE_LOCAL_PROVIDER]: [],
+  [ARCANODE_CLOUD_PROVIDER]: [],
 };
 
 // ─────────────────────────────────────────────────
@@ -136,12 +313,47 @@ export const LOCAL_CONFIG = {
   API_KEY:          "sk-local-no-key",    // Dummy — router ignores auth
 };
 
+/**
+ * When the environment points "local" at the gateway (LOCAL_*_PROVIDER=arcanode-*),
+ * the fallback config must speak gateway too — otherwise a tenant that has never
+ * opened Settings gets GPU aliases sent to a URL that answers only catalog ids.
+ * With no env override this is the classic temp_router config, unchanged.
+ */
+export const LOCAL_DEFAULTS_TO_GATEWAY =
+  isArcanodeProvider((process.env.LOCAL_BASE_PROVIDER || "local").trim()) ||
+  isArcanodeProvider((process.env.LOCAL_COMPLEX_PROVIDER || "").trim());
+
+export const LOCAL_DEFAULT_CONFIG = LOCAL_DEFAULTS_TO_GATEWAY
+  ? {
+      BASE_MODEL:       (process.env.LOCAL_BASE_MODEL    || ARCANODE_LOCAL_MODEL).trim(),
+      COMPLEX_MODEL:    (process.env.LOCAL_COMPLEX_MODEL || ARCANODE_LOCAL_MODEL).trim(),
+      BASE_PROVIDER:    (process.env.LOCAL_BASE_PROVIDER    || ARCANODE_LOCAL_PROVIDER).trim(),
+      COMPLEX_PROVIDER: (process.env.LOCAL_COMPLEX_PROVIDER || process.env.LOCAL_BASE_PROVIDER || ARCANODE_LOCAL_PROVIDER).trim(),
+      MODEL_API_BASE:   (process.env.ARCANODE_BASE_URL || "https://llm.arcanode.io/v1").trim(),
+      API_KEY:          "sk-local-no-key",
+    }
+  : LOCAL_CONFIG;
+
 export const ONLINE_CONFIG = {
   BASE_MODEL:       "gemini-2.0-flash-001",
   COMPLEX_MODEL:    "gemini-2.5-pro",
   BASE_PROVIDER:    "gemini",
   COMPLEX_PROVIDER: "gemini",
   MODEL_API_BASE:   null as string | null,
+};
+
+/**
+ * Defaults for the Arcanode offline provider. BASE_PROVIDER / COMPLEX_PROVIDER
+ * stay "arcanode-local" so both slots point at the same pinned llama.cpp model;
+ * MODEL_API_BASE is the published gateway and is only a static fallback — live
+ * resolution goes through arcanodeBase() so .env and tenant settings can win.
+ */
+export const ARCANODE_LOCAL_CONFIG = {
+  BASE_MODEL:       ARCANODE_LOCAL_MODEL,
+  COMPLEX_MODEL:    ARCANODE_LOCAL_MODEL,
+  BASE_PROVIDER:    ARCANODE_LOCAL_PROVIDER,
+  COMPLEX_PROVIDER: ARCANODE_LOCAL_PROVIDER,
+  MODEL_API_BASE:   "https://llm.arcanode.io/v1",
 };
 
 // Local temp_router port map — Gemini model IDs ONLY.
@@ -275,6 +487,8 @@ export const PROVIDER_URLS: Record<string, string> = {
   azure:                "", // requires settings.MODEL_API_BASE (per-deployment URL)
   ollama:               "http://localhost:11434/v1/chat/completions",
   local:                LOCAL_ROUTER_BASE_URL,
+  // Static fallback only — resolveModelEndpoint() prefers arcanodeBase().
+  [ARCANODE_LOCAL_PROVIDER]: "https://llm.arcanode.io/v1/chat/completions",
 };
 
 /**
@@ -292,6 +506,7 @@ const PROVIDER_KEY_FIELD: Record<string, string[]> = {
   azure:                ["azure_api_key"],
   ollama:               [],  // no key required
   local:                [],  // no key required (temp_router ignores auth)
+  [ARCANODE_LOCAL_PROVIDER]: [],  // key comes from the environment — see arcanodeApiKey()
 };
 
 /**
@@ -338,7 +553,16 @@ export function resolveModelEndpoint(
   // ── Resolve URL ─────────────────────────────────────────────────────────
   let url: string;
 
-  if (mode === "local") {
+  if (mode === "local" && isArcanodeProvider(provider)) {
+    // Arcanode gateway: its own base URL, independent of the GPU router, so the
+    // llama.cpp stack and the gateway can be configured side by side.
+    url = `${arcanodeBase(settings)}/chat/completions`;
+    // The two providers sanitise in opposite directions: offline must never send
+    // "auto" (it would leave the box), cloud must never send a GPU alias.
+    model = provider === ARCANODE_CLOUD_PROVIDER
+      ? sanitizeArcanodeCloudModel(model)
+      : sanitizeArcanodeModel(model);
+  } else if (mode === "local") {
     // Prefer user-configured LOCAL_MODEL_API_BASE, then settings.MODEL_API_BASE,
     // then provider default (temp_router), then hard fallback
     const localBase =
@@ -361,12 +585,16 @@ export function resolveModelEndpoint(
   // Supports paranoid local setups that configure a key even for local providers.
   const keyFields = PROVIDER_KEY_FIELD[provider] ?? [];
   let apiKey = "";
-  for (const field of keyFields) {
-    const fromSettings = apiKeys[field];
-    if (fromSettings) { apiKey = fromSettings; break; }
-    // Env var fallback: "gemini_api_key" → GEMINI_API_KEY
-    const fromEnv = process.env[field.toUpperCase()];
-    if (fromEnv) { apiKey = fromEnv; break; }
+  if (mode === "local" && isArcanodeProvider(provider)) {
+    apiKey = arcanodeApiKey(settings);
+  } else {
+    for (const field of keyFields) {
+      const fromSettings = apiKeys[field];
+      if (fromSettings) { apiKey = fromSettings; break; }
+      // Env var fallback: "gemini_api_key" → GEMINI_API_KEY
+      const fromEnv = process.env[field.toUpperCase()];
+      if (fromEnv) { apiKey = fromEnv; break; }
+    }
   }
 
   // Local providers usually point at temp_router, which ignores auth — hence the
@@ -374,7 +602,7 @@ export function resolveModelEndpoint(
   // (llm.arcanode.io), which does check the bearer, so a real key wins when set:
   //   settings.LOCAL_API_KEY → MODEL_API_KEY (threaded in by callers) →
   //   LOCAL_API_KEY / MODEL_API_KEY env → dummy.
-  if (!apiKey && mode === "local") {
+  if (!apiKey && mode === "local" && !isArcanodeProvider(provider)) {
     apiKey =
       (settings?.LOCAL_API_KEY as string) ||
       (settings?.MODEL_API_KEY as string) ||
@@ -412,7 +640,7 @@ export function getAvailableProviders(apiKeys: string[]): string[] {
 
 /** Returns the config defaults for a given processing mode. */
 export function getDefaultConfigForMode(mode: ProcessingMode) {
-  return mode === "local" ? LOCAL_CONFIG : ONLINE_CONFIG;
+  return mode === "local" ? LOCAL_DEFAULT_CONFIG : ONLINE_CONFIG;
 }
 
 // ─────────────────────────────────────────────────
@@ -572,13 +800,21 @@ export function buildModelsResponse(): Record<string, Record<string, { name: str
   // Per-provider display name overrides — takes precedence over MODEL_DISPLAY_NAMES
   const providerDisplayOverrides: Record<string, Record<string, string>> = {
     local: LOCAL_MODEL_DISPLAY_NAMES,
+    [ARCANODE_LOCAL_PROVIDER]: ARCANODE_LOCAL_DISPLAY_NAMES,
+    [ARCANODE_CLOUD_PROVIDER]: ARCANODE_CLOUD_DISPLAY_NAMES,
   };
 
   for (const [provider, models] of Object.entries(providerToModels)) {
     result[provider] = {};
     const keys = providerToApiKeys[provider] ?? [];
     const overrides = providerDisplayOverrides[provider] ?? {};
-    for (const modelId of models) {
+    // Arcanode's catalog can be widened from the environment — the static list
+    // is only the floor, so a new c01 model shows up without a code change.
+    const modelIds =
+      provider === ARCANODE_LOCAL_PROVIDER ? arcanodeLocalCatalog()
+      : provider === ARCANODE_CLOUD_PROVIDER ? arcanodeCloudCatalog()
+      : models;
+    for (const modelId of modelIds) {
       result[provider][modelId] = {
         name: overrides[modelId] ?? MODEL_DISPLAY_NAMES[modelId] ?? modelId,
         api_keys: keys,
@@ -592,6 +828,10 @@ export function buildModelsResponse(): Record<string, Record<string, { name: str
 }
 
 function inferSpeed(provider: string, model: string): string {
+  if (isArcanodeProvider(provider)) {
+    // One 27B model on one GPU — throughput is whatever llama.cpp gives us.
+    return "medium";
+  }
   if (provider === "local" || provider === "ollama") {
     // Gemini flash aliases = fast local, pro aliases = slower (thinking enabled)
     if (model.includes("flash") || model === "deepseek-r1-1.5b") return "fast";
@@ -611,6 +851,9 @@ function inferSpeed(provider: string, model: string): string {
 }
 
 function inferAccuracy(provider: string, model: string): string {
+  if (isArcanodeProvider(provider)) {
+    return "high";
+  }
   if (provider === "local" || provider === "ollama") {
     if (model.includes("pro") || model === "deepseek-r1-14b") return "high";
     if (model.startsWith("deepseek-r1")) return "high";   // all R1 distills excel at reasoning
