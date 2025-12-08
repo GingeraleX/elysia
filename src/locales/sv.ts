@@ -11,6 +11,9 @@ const sv: Messages = {
     invalidEmailOrPassword: "Ogiltig e-postadress eller lösenord",
     loginFailed: "Inloggningen misslyckades. Försök igen.",
     userHasNoTenants: "Användaren har inga tenants",
+    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    accountPending: "This account is awaiting super-admin approval.",
+    accountRejected: "Det här kontot godkändes inte. Kontakta administratören om du tror att det är fel.",
   },
   validation: {
     missingRequiredFields: "Obligatoriska fält saknas",
@@ -26,6 +29,8 @@ const sv: Messages = {
   apiKeys: {
     geminiRequired:
       "Molnläget kräver en Gemini API-nyckel. Lägg till din gemini_api_key i Inställningar → API-nycklar eller byt till Lokalt läge.",
+    cloudKeysRequired:
+      "Molnläget kräver dessa API-nycklar: {keys}. Lägg till dem i Inställningar → API-nycklar eller byt till Lokalt läge.",
   },
   ocr: {
     visionModelNotRunning:
@@ -33,6 +38,52 @@ const sv: Messages = {
   },
   collections: {
     collectionNameRequired: "collection_name krävs",
+  },
+  // NOTE: chat section intentionally untranslated (frontend picker exposes
+  // en/it/de/fr/es/pt only) — falls back to English until translated.
+  chat: {
+    statusThinking: "Thinking…",
+    statusWritingResponse: "Writing response…",
+    statusAggregating: "Aggregating…",
+    statusVisualizing: "Visualizing…",
+    statusRetrieving: "Retrieving…",
+    statusQuerying: "Querying…",
+    statusSearchingWeb: "Searching the web…",
+    userIdQueryRequired: "user_id and query are required",
+    missingApiKey:
+      "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
+    searchFailed: "⚠ Search failed for collection \"{collection}\": {error}",
+    reasoningAggregated: "Aggregated {records} record(s).",
+    reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
+    reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
+    reasoningRetrieved: "Retrieved {records} record(s) from {collections} collection(s).",
+    reasoningWebSearched: "Found {results} web result(s) for “{query}”.",
+    reasoningWebNone: "No web results found for “{query}”.",
+    webSearchFailed: "⚠ Web search failed: {error}",
+    suggestionInsights: "What are the key insights from {collections}?",
+    suggestionSummarize: "Can you summarize the most important data points?",
+    suggestionTrends: "What trends can you identify in this dataset?",
+    suggestionHelp: "What can you help me with?",
+    suggestionOverview: "Can you show me an overview of the available data?",
+    suggestionAnalysis: "What kind of analysis can you perform?",
+    respondInLanguage: "Respond in {language}.",
+    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelTimedOut: "Modellen svarade inte i tid. Försök igen.",
+    streamCutShort: "Modellen slutade svara i tid, så svaret kan vara ofullständigt.",
+  },
+  users: {
+    ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
+    userNotFound: "User not found.",
+    invalidRole: "Invalid role. Allowed roles: USER, ADMIN, OWNER.",
+    ownerAllowlistOnly:
+      "The OWNER role can only be assigned to super-admin allowlisted accounts (OWNER_EMAILS).",
+    superAdminRoleFixed:
+      "This account is on the super-admin allowlist — its OWNER role cannot be changed.",
+    selfRoleChange: "You cannot change your own role.",
+    roleUpdated: "Role updated.",
+    statusUpdated: "Account status updated.",
+    invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
   },
 };
 

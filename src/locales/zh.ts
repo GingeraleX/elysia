@@ -11,6 +11,9 @@ const zh: Messages = {
     invalidEmailOrPassword: "电子邮件或密码无效",
     loginFailed: "登录失败，请重试。",
     userHasNoTenants: "该用户没有租户",
+    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    accountPending: "This account is awaiting super-admin approval.",
+    accountRejected: "该账户未获批准。如果您认为这是错误的，请联系管理员。",
   },
   validation: {
     missingRequiredFields: "缺少必填字段",
@@ -26,6 +29,8 @@ const zh: Messages = {
   apiKeys: {
     geminiRequired:
       "云模式需要 Gemini API 密钥。请在设置 → API 密钥中添加您的 gemini_api_key，或切换到本地模式。",
+    cloudKeysRequired:
+      "云模式需要以下 API 密钥：{keys}。请在设置 → API 密钥中添加，或切换到本地模式。",
   },
   ocr: {
     visionModelNotRunning:
@@ -33,6 +38,52 @@ const zh: Messages = {
   },
   collections: {
     collectionNameRequired: "collection_name 为必填项",
+  },
+  // NOTE: chat section intentionally untranslated (frontend picker exposes
+  // en/it/de/fr/es/pt only) — falls back to English until translated.
+  chat: {
+    statusThinking: "Thinking…",
+    statusWritingResponse: "Writing response…",
+    statusAggregating: "Aggregating…",
+    statusVisualizing: "Visualizing…",
+    statusRetrieving: "Retrieving…",
+    statusQuerying: "Querying…",
+    statusSearchingWeb: "Searching the web…",
+    userIdQueryRequired: "user_id and query are required",
+    missingApiKey:
+      "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
+    searchFailed: "⚠ Search failed for collection \"{collection}\": {error}",
+    reasoningAggregated: "Aggregated {records} record(s).",
+    reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
+    reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
+    reasoningRetrieved: "Retrieved {records} record(s) from {collections} collection(s).",
+    reasoningWebSearched: "Found {results} web result(s) for “{query}”.",
+    reasoningWebNone: "No web results found for “{query}”.",
+    webSearchFailed: "⚠ Web search failed: {error}",
+    suggestionInsights: "What are the key insights from {collections}?",
+    suggestionSummarize: "Can you summarize the most important data points?",
+    suggestionTrends: "What trends can you identify in this dataset?",
+    suggestionHelp: "What can you help me with?",
+    suggestionOverview: "Can you show me an overview of the available data?",
+    suggestionAnalysis: "What kind of analysis can you perform?",
+    respondInLanguage: "Respond in {language}.",
+    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelTimedOut: "模型未能及时响应，请重试。",
+    streamCutShort: "模型未能及时完成响应，此回答可能不完整。",
+  },
+  users: {
+    ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
+    userNotFound: "User not found.",
+    invalidRole: "Invalid role. Allowed roles: USER, ADMIN, OWNER.",
+    ownerAllowlistOnly:
+      "The OWNER role can only be assigned to super-admin allowlisted accounts (OWNER_EMAILS).",
+    superAdminRoleFixed:
+      "This account is on the super-admin allowlist — its OWNER role cannot be changed.",
+    selfRoleChange: "You cannot change your own role.",
+    roleUpdated: "Role updated.",
+    statusUpdated: "Account status updated.",
+    invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
   },
 };
 

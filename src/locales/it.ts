@@ -11,6 +11,9 @@ const it: Messages = {
     invalidEmailOrPassword: "Email o password non validi",
     loginFailed: "Accesso fallito. Riprova.",
     userHasNoTenants: "L'utente non ha tenant associati",
+    registrationPending: "Account creato. Un super-admin deve approvarlo prima che tu possa accedere.",
+    accountPending: "Questo account è in attesa di approvazione da parte di un super-admin.",
+    accountRejected: "Questo account non è stato approvato. Contatta l'amministratore se ritieni che sia un errore.",
   },
   validation: {
     missingRequiredFields: "Campi obbligatori mancanti",
@@ -26,6 +29,8 @@ const it: Messages = {
   apiKeys: {
     geminiRequired:
       "La modalità Cloud richiede una chiave API Gemini. Aggiungi gemini_api_key in Impostazioni → Chiavi API, o passa alla modalità Locale.",
+    cloudKeysRequired:
+      "La modalità Cloud richiede queste chiavi API: {keys}. Aggiungile in Impostazioni → Chiavi API, o passa alla modalità Locale.",
   },
   ocr: {
     visionModelNotRunning:
@@ -33,6 +38,50 @@ const it: Messages = {
   },
   collections: {
     collectionNameRequired: "collection_name è obbligatorio",
+  },
+  chat: {
+    statusThinking: "Sto pensando…",
+    statusWritingResponse: "Sto scrivendo la risposta…",
+    statusAggregating: "Aggregazione dati…",
+    statusVisualizing: "Visualizzazione…",
+    statusRetrieving: "Recupero dati…",
+    statusQuerying: "Interrogazione…",
+    statusSearchingWeb: "Ricerca sul web…",
+    userIdQueryRequired: "user_id e query sono obbligatori",
+    missingApiKey:
+      "Nessuna API key configurata per il provider **{provider}**.\n\nVai in **Impostazioni → Configurazione AI** per aggiungere la tua API key, poi riprova.",
+    searchFailed: "⚠ Ricerca fallita nella collezione \"{collection}\": {error}",
+    reasoningAggregated: "Aggregati {records} record.",
+    reasoningVisualized: "Visualizzati {records} record da {collections} collezioni.",
+    reasoningRetrievedAs: "Recuperati {records} record come {type}.",
+    reasoningRetrieved: "Recuperati {records} record da {collections} collezioni.",
+    reasoningWebSearched: "Ricerca sul web per “{query}”: {results} risultati.",
+    reasoningWebNone: "Ricerca sul web per “{query}”: nessun risultato.",
+    webSearchFailed: "⚠ Ricerca web non riuscita: {error}",
+    suggestionInsights: "Quali sono gli insight principali di {collections}?",
+    suggestionSummarize: "Puoi riassumere i dati più importanti?",
+    suggestionTrends: "Quali trend riesci a identificare in questo dataset?",
+    suggestionHelp: "Come puoi aiutarmi?",
+    suggestionOverview: "Puoi mostrarmi una panoramica dei dati disponibili?",
+    suggestionAnalysis: "Che tipo di analisi puoi eseguire?",
+    respondInLanguage: "Rispondi in {language}.",
+    guestLimitReached: "Hai esaurito i {limit} messaggi guest di oggi. Si azzera alle {resets} (UTC). Crea un account per continuare.",
+    guestIngestionBlocked: "L'importazione di documenti richiede un account approvato. Puoi comunque chattare come guest.",
+    modelTimedOut: "Il modello non ha risposto in tempo. Riprova.",
+    streamCutShort: "Il modello ha smesso di rispondere in tempo, quindi questa risposta potrebbe essere incompleta.",
+  },
+  users: {
+    ownerOnly: "Accesso negato — questo endpoint richiede il ruolo OWNER.",
+    userNotFound: "Utente non trovato.",
+    invalidRole: "Ruolo non valido. Ruoli consentiti: USER, ADMIN, OWNER.",
+    ownerAllowlistOnly:
+      "Il ruolo OWNER può essere assegnato solo agli account in allowlist super-admin (OWNER_EMAILS).",
+    superAdminRoleFixed:
+      "Questo account è in allowlist super-admin: il ruolo OWNER non può essere modificato.",
+    selfRoleChange: "Non puoi modificare il tuo stesso ruolo.",
+    roleUpdated: "Ruolo aggiornato.",
+    statusUpdated: "Stato dell'account aggiornato.",
+    invalidStatus: "Stato non valido. Usa APPROVED, PENDING o REJECTED.",
   },
 };
 
