@@ -21,13 +21,6 @@ export interface Settings {
   LOCAL_COMPLEX_PROVIDER: string | null;
   LOCAL_COMPLEX_MODEL: string | null;
   LOCAL_MODEL_API_BASE: string | null;
-  /**
-   * Base URL of the Arcanode gateway (freellmapi), used when the offline tab
-   * selects an `arcanode-*` provider. Kept separate from LOCAL_MODEL_API_BASE
-   * so the llama.cpp/GPU router address and the gateway can both be configured
-   * and switched between without editing .env.
-   */
-  LOCAL_ARCANODE_API_BASE?: string | null;
   // Ingestion / Embedding model config
   CLOUD_EMBED_PROVIDER: string | null;
   CLOUD_EMBED_MODEL: string | null;
@@ -96,16 +89,22 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
     BASE_PROVIDER: process.env.BASE_PROVIDER || null,
     COMPLEX_MODEL: process.env.COMPLEX_MODEL || null,
     COMPLEX_PROVIDER: process.env.COMPLEX_PROVIDER || null,
-    CLOUD_BASE_PROVIDER: process.env.CLOUD_BASE_PROVIDER || "gemini",
-    CLOUD_BASE_MODEL: process.env.CLOUD_BASE_MODEL || "gemini-2.0-flash-001",
-    CLOUD_COMPLEX_PROVIDER: process.env.CLOUD_COMPLEX_PROVIDER || "gemini",
-    CLOUD_COMPLEX_MODEL: process.env.CLOUD_COMPLEX_MODEL || "gemini-2.5-pro",
+    // Default cloud config = the Arcanode gateway. "auto" is its routing alias,
+    // so the default stays valid as upstreams change.
+    CLOUD_BASE_PROVIDER: process.env.CLOUD_BASE_PROVIDER || "arcanode",
+    CLOUD_BASE_MODEL: process.env.CLOUD_BASE_MODEL || "auto",
+    CLOUD_COMPLEX_PROVIDER: process.env.CLOUD_COMPLEX_PROVIDER || "arcanode",
+    CLOUD_COMPLEX_MODEL: process.env.CLOUD_COMPLEX_MODEL || "auto",
     LOCAL_BASE_PROVIDER: process.env.LOCAL_BASE_PROVIDER || "local",
-    LOCAL_BASE_MODEL: process.env.LOCAL_BASE_MODEL || "gemini-1.5-flash",
+    LOCAL_BASE_MODEL: process.env.LOCAL_BASE_MODEL || "qwen3.8-27b-mtp",
     LOCAL_COMPLEX_PROVIDER: process.env.LOCAL_COMPLEX_PROVIDER || "local",
-    LOCAL_COMPLEX_MODEL: process.env.LOCAL_COMPLEX_MODEL || "gemini-2.5-pro",   // Qwen3.5-9B
-    LOCAL_MODEL_API_BASE: process.env.LOCAL_MODEL_API_BASE || "http://127.0.0.1:8090/v1",
-    LOCAL_ARCANODE_API_BASE: process.env.ARCANODE_BASE_URL || "https://llm.arcanode.io/v1",
+    // One llama-server serves both tiers on c01, so base and complex point at the
+    // same alias. The gatekeeper never reads this field — it is a label.
+    LOCAL_COMPLEX_MODEL: process.env.LOCAL_COMPLEX_MODEL || "qwen3.8-27b-mtp",
+    // Port 8189 is gpu_gatekeeper.py: it forwards to llama :8190 and parks a
+    // request until the arbiter has given the card to the llm tenant. The old
+    // :8090 temp_router no longer exists anywhere.
+    LOCAL_MODEL_API_BASE: process.env.LOCAL_MODEL_API_BASE || "http://127.0.0.1:8189/v1",
     // Ingestion / Embedding defaults
     CLOUD_EMBED_PROVIDER: process.env.CLOUD_EMBED_PROVIDER || "gemini",
     CLOUD_EMBED_MODEL: process.env.CLOUD_EMBED_MODEL || "gemini-embedding-001",

@@ -14,74 +14,20 @@
  *   Local: Qwen 3 via temp_router   (markdown text pre-extracted by DeepSeek-OCR-2)
  */
 
-import { ProcessingMode, LOCAL_ROUTER_BASE_URL, LOCAL_VISION_URL, LOCAL_ROUTER_PORTS, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens, arcanodeBase, arcanodeApiKey, isArcanodeProvider, sanitizeArcanodeModel, sanitizeArcanodeCloudModel, ARCANODE_CLOUD_PROVIDER } from "../modelRegistry";
+import { ProcessingMode, LOCAL_ROUTER_BASE_URL, LOCAL_VISION_URL, LOCAL_ROUTER_PORTS, LOCAL_CONFIG, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens } from "../modelRegistry";
 import { plog, fmtBytes, b64Bytes } from "../PipelineLogger";
-import { semanticChunks, dedupeRecords, mapLimit, type TextChunk } from "./SemanticChunker";
-
-// ─── Which inference target does this tenant actually use? ────────────────────
-// "local" processing mode covers two very different backends:
-//
-//   provider "local"         → temp_router :8090 + llama.cpp slots :8081-:8083
-//   provider "arcanode-*"    → one OpenAI-compatible gateway endpoint, no slots
-//
-// Everything below branches on this, because the slot model (ports, aliases,
-// health probes, dummy auth) is meaningless against the gateway and was the
-// reason every document batch in a gateway-configured tenant died with
-// "The AI models are not running" while the router was nowhere in sight.
-
-/** The provider extraction will use for this tenant. */
-function extractionProvider(settings?: Record<string, unknown>): string {
-  return (
-    (settings?.LOCAL_COMPLEX_PROVIDER as string) ||
-    (settings?.LOCAL_BASE_PROVIDER as string) ||
-    process.env.LOCAL_COMPLEX_PROVIDER ||
-    process.env.LOCAL_BASE_PROVIDER ||
-    "local"
-  ).trim();
-}
-
-/** True when extraction must go to the Arcanode gateway, not the GPU router. */
-export function usesGatewayExtraction(settings?: Record<string, unknown>): boolean {
-  return isArcanodeProvider(extractionProvider(settings));
-}
 
 /**
- * Model id for the gateway. Prefers the dedicated extraction model, then the
- * complex model; each provider sanitises differently — cloud collapses GPU
- * aliases to "auto", offline refuses "auto" because it would leave c01.
+ * Headers for a call to the local endpoint (router or a slot port).
+ *
+ * llama.cpp is started with --api-key and answers 401 to anything else; the legacy
+ * temp_router ignored auth, which is why these fetches used to send no credentials.
+ * Resolution order matches resolveModelEndpoint: tenant key → env → dummy fallback.
  */
-function gatewayModel(settings?: Record<string, unknown>, fallback = ""): string {
-  const configured =
-    (settings?.LOCAL_OCR_MODEL as string) ||
-    (settings?.LOCAL_COMPLEX_MODEL as string) ||
-    fallback;
-  return extractionProvider(settings) === ARCANODE_CLOUD_PROVIDER
-    ? sanitizeArcanodeCloudModel(configured)
-    : sanitizeArcanodeModel(configured);
-}
-
-/**
- * Headers for an inference call. temp_router ignores auth entirely, but a bare
- * llama.cpp server can be started with --api-key, and the gateway always checks
- * the bearer — so a key is sent whenever one is configured, and never invented.
- * Mirrors resolveModelEndpoint(), which already honours this for the chat path.
- */
-function inferenceHeaders(settings?: Record<string, unknown>): Record<string, string> {
-  const h: Record<string, string> = { "Content-Type": "application/json" };
-  let key = "";
-  if (usesGatewayExtraction(settings)) {
-    key = arcanodeApiKey(settings);
-    if (!key) {
-      console.warn("[IngestionEngine] provider is an Arcanode gateway but no API key is configured — request will be rejected");
-    }
-  } else {
-    key =
-      (settings?.LOCAL_API_KEY as string) ||
-      process.env.LOCAL_API_KEY ||
-      "";
-  }
-  if (key && !key.startsWith("sk-local-no-key")) h.Authorization = `Bearer ${key}`;
-  return h;
+function localAuthHeaders(settings?: Record<string, unknown>): Record<string, string> {
+  const keys = (settings?.API_KEYS as Record<string, string>) || {};
+  const key = keys.local_api_key || (settings?.LOCAL_API_KEY as string) || LOCAL_CONFIG.API_KEY;
+  return { "Content-Type": "application/json", Authorization: `Bearer ${key}` };
 }
 
 // ─── Settings-aware URL helpers ───────────────────────────────────────────────
@@ -92,9 +38,6 @@ function inferenceHeaders(settings?: Record<string, unknown>): Record<string, st
 
 /** Returns the v1 base (no trailing slash, no /chat/completions). */
 function localRouterBase(settings?: Record<string, unknown>): string {
-  // Gateway tenants have no router: the same helper is used for both, so every
-  // caller below keeps working with one endpoint instead of four ports.
-  if (usesGatewayExtraction(settings)) return arcanodeBase(settings);
   const raw = (
     (settings?.LOCAL_MODEL_API_BASE as string) ||
     process.env.LOCAL_MODEL_API_BASE ||
@@ -124,10 +67,6 @@ function getRouterUrl(settings?: Record<string, unknown>): string {
  * Falls back to 8083 for unrecognized aliases (safe default: OCR slot).
  */
 function getVisionUrl(settings?: Record<string, unknown>, visionModel?: string): string {
-  // No slots behind a gateway: vision is the same /chat/completions endpoint as
-  // text, and picking a port from LOCAL_ROUTER_PORTS would invent :8083 on the
-  // gateway host.
-  if (usesGatewayExtraction(settings)) return getRouterUrl(settings);
   const base = localRouterBase(settings); // e.g. "http://host.docker.internal:8090/v1"
 
   // LOCAL_ROUTER_PORTS is the canonical alias→port registry.
@@ -169,9 +108,6 @@ export async function checkSlotHealth(
   settings?: Record<string, unknown>,
   timeoutMs = 2000
 ): Promise<boolean> {
-  // Gateway tenants have no slots to probe. Reporting healthy keeps the caller's
-  // fallback ladder intact without a doomed HTTP call per file.
-  if (usesGatewayExtraction(settings)) return true;
   // Primary: ask the router (port 8090) about slot health via /health.
   // The router runs on the same host as llama-server and probes localhost:{port}.
   // In Docker deploys, llama-server may be bound to 127.0.0.1 (not 0.0.0.0),
@@ -208,55 +144,6 @@ export async function checkSlotHealth(
   } catch {
     return false;
   }
-}
-
-/**
- * Output token budget for one inference call.
- *
- * getMaxOutputTokens() sizes the answer for a llama.cpp slot — Flash tops out
- * around 2048 because that is all the slot's context can carry. A gateway
- * request fronts a full-size hosted model instead, and truncating it mid-JSON
- * is worse than asking for less: an incomplete array parses to zero records and
- * the file is silently lost. The gateway is therefore given the requested
- * budget, clamped to GATEWAY_MAX_OUTPUT_TOKENS — measured against the live
- * freellmapi gateway, which accepts 32768 for the pinned local model and
- * rejects nothing below it.
- */
-const GATEWAY_MAX_OUTPUT_TOKENS = 32768;
-
-function outputBudget(
-  settings: Record<string, unknown> | undefined,
-  model: string,
-  requested: number,
-  inputLen: number
-): number {
-  const slotBudget = getMaxOutputTokens(model, "ingestion", requested, inputLen);
-  if (!usesGatewayExtraction(settings)) return slotBudget;
-  return Math.max(slotBudget, Math.min(requested, GATEWAY_MAX_OUTPUT_TOKENS));
-}
-
-/** How many chunk extractions may be in flight for one document. */
-function chunkConcurrency(): number {
-  const raw = Number(process.env.INGEST_CHUNK_CONCURRENCY ?? "");
-  return Number.isFinite(raw) && raw > 0 ? Math.max(1, Math.min(8, Math.floor(raw))) : 3;
-}
-
-/**
- * User message for one chunk. The scope line matters: without it a model treats
- * a 6KB window as the whole file and writes a summary of it.
- */
-function chunkPromptText(filename: string, chunk: TextChunk): string {
-  const lines = ["/no_think", `File: ${filename}`];
-  if (chunk.heading) lines.push(`Section: ${chunk.heading}`);
-  if (chunk.total > 1) {
-    lines.push(
-      `Part ${chunk.index + 1}/${chunk.total} of the document. Extract what this part contains — ` +
-      `the other parts are handled separately, so do NOT summarise the whole file and do NOT repeat ` +
-      `records that belong to another part.`
-    );
-  }
-  lines.push("", "Document Content:", chunk.text);
-  return lines.join("\n");
 }
 
 // ─────────────────────────────────────────────────
@@ -377,7 +264,7 @@ export async function detectLocalContext(
   try {
     const res = await fetch(visionUrl, {
       method: "POST",
-      headers: inferenceHeaders(settings),
+      headers: localAuthHeaders(settings),
       body: JSON.stringify({
         model: visionModel,
         messages: [
@@ -518,16 +405,6 @@ TYPE K — DOCUMENTS / KNOWLEDGE BASE CHUNKS
            date → doc_date, collection/source name → doc_collection_name.
   Each chunk keeps content = the actual text for semantic search.
 
-TYPE Z — ONE RECORD PER UNIT (applies to every type above)
-  • A 20-row table = 20 records. Never fold rows into one "riepilogo" record —
-    the rows are what gets asked about, the summary is not.
-  • A section listing plans, prices, features, people or invoices = one record per item.
-  • If the same sentence appears twice in this excerpt, emit it once.
-  • If a paragraph summarises data whose rows are also present, keep both: the
-    summary answers "how much in total", the rows answer "which one".
-  • This excerpt may be one part of a longer document (the section heading is
-    given above). Extract what is here; do not describe the rest of the file.
-
 ═══════════════════════════════════════════════════════
 SECTION 4 — CATEGORY MAPPING
 ═══════════════════════════════════════════════════════
@@ -572,10 +449,12 @@ CONTENT EXAMPLES by document type:
 ═══════════════════════════════════════════════════════
 SECTION 6 — MANDATORY OUTPUT SCHEMA
 ═══════════════════════════════════════════════════════
-Return ONLY a valid JSON array. No markdown fences, no explanation, no trailing commas.
+Return JSON Lines: ONE complete record object per line. NO enclosing array, no markdown
+fences, no explanation, no trailing commas. Never truncate an object mid-way — emit fewer
+complete lines instead. Each line is parsed independently, so a complete line is a usable
+record even if the whole answer is cut off.
 
-[
-  {
+{
     "content": "Full natural language sentence in source language. MUST start with '[${context}]'. Include all details.",
     "category": "Exactly one of the 7 English category strings",
     "keywords": ["keyword1", "keyword2", "every list item", "every entity name"],
@@ -608,8 +487,8 @@ Return ONLY a valid JSON array. No markdown fences, no explanation, no trailing 
     "doc_author": "author or empty string",
     "doc_date": "YYYY-MM-DD or empty string",
     "doc_collection_name": "collection name or empty string"
-  }
-]`;
+}
+`;
 }
 
 /**
@@ -618,11 +497,11 @@ Return ONLY a valid JSON array. No markdown fences, no explanation, no trailing 
  * rather than the full schema. Small models can't follow complex multi-section prompts.
  */
 export function buildSimpleExtractionPrompt(context: string): string {
-  return `You are a data extraction assistant. Read the document and output a JSON array of records.
+  return `You are a data extraction assistant. Read the document and output JSON Lines.
 
 RULES:
-1. Output ONLY a valid JSON array — no markdown, no explanation, no trailing text.
-2. Each person, item, transaction, or section = one object in the array.
+1. Output JSON Lines: ONE complete record object per line. NO enclosing array, no markdown, no explanation, no trailing text. Emit only lines you can finish.
+2. Each person, item, transaction, or section = one object, on its own line.
 3. "content": write a complete natural language sentence summarising this record.
    It MUST begin with "[${context}]". Do NOT copy the document text verbatim — paraphrase it.
 4. "category": pick EXACTLY ONE from this list (copy the exact string):
@@ -634,16 +513,14 @@ RULES:
 8. "raw_details": object with original key→value pairs from the source text.
 
 EXAMPLE OUTPUT (replace all values with real data from the document — do not copy this):
-[
-  {
+{
     "content": "[${context}] Mario Rossi è il responsabile marketing con competenze in SEO, advertising e gestione clienti.",
     "category": "Staff Profile",
     "keywords": ["Mario Rossi", "marketing", "SEO", "advertising"],
     "primary_date": null,
     "primary_value": 0,
     "raw_details": { "nome": "Mario Rossi", "ruolo": "Responsabile Marketing" }
-  }
-]`;
+}`;
 }
 
 // ─────────────────────────────────────────────────
@@ -687,167 +564,89 @@ export function stripThinkingBlocks(text: string): string {
 // ─────────────────────────────────────────────────
 // JSON PARSER  (mirrors parse_json() in ingest_ocr.py)
 // ─────────────────────────────────────────────────
-//
-// Models answer in every shape but an array: one object for a small file, a
-// wrapper ({"records": [...]}), JSON behind a sentence of prose, or — when the
-// output budget runs out — an array whose last object is cut in half. The old
-// implementation sliced "first [ to last ]" and lost all of those: any record
-// whose content mentions a bracket corrupted the slice, and a truncated array
-// threw away every record that had already been generated. Truncation is
-// normal on a dense table, so it must degrade to "fewer records", never "none".
-
-type JsonObject = Record<string, unknown>;
-
-function isPlainObject(v: unknown): v is JsonObject {
-  return !!v && typeof v === "object" && !Array.isArray(v);
-}
-
-function tryParse(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-/** Record wrapper keys seen in practice, newest first. */
-const RECORD_KEYS = ["records", "data", "items", "results", "rows", "documents", "extractions"];
-
-/**
- * Pull records out of whatever shape the model chose.
- *
- * A lone object counts as one record only when it carries content — that test
- * is what keeps `{"error": "..."}` and `{"records": []}` from becoming a
- * phantom empty record in the collection.
- */
-function recordsFromValue(value: unknown): ExtractedRecord[] {
-  if (Array.isArray(value)) return value.filter(isPlainObject).map(normalizeRecord);
-  if (!isPlainObject(value)) return [];
-  for (const key of RECORD_KEYS) {
-    const inner = value[key];
-    if (Array.isArray(inner) && inner.length > 0) return recordsFromValue(inner);
-  }
-  const content = value.content ?? value.text ?? value.summary;
-  if (typeof content === "string" && content.trim().length > 0) {
-    return [normalizeRecord({ ...value, content } as Partial<ExtractedRecord>)];
-  }
-  return [];
-}
-
-/**
- * Every balanced {...} / [...] run in the text, in order of appearance.
- * String-aware, so a bracket inside a value never opens a scope.
- */
-function jsonCandidates(text: string, limit = 12): string[] {
-  const out: string[] = [];
-  const stack: string[] = [];
-  let start = -1, inStr = false, esc = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === '"') inStr = false;
-      continue;
-    }
-    if (c === '"') { inStr = true; continue; }
-    if (c === "{" || c === "[") {
-      if (!stack.length) start = i;
-      stack.push(c === "{" ? "}" : "]");
-      continue;
-    }
-    if (c === "}" || c === "]") {
-      if (!stack.length || stack[stack.length - 1] !== c) continue;
-      stack.pop();
-      if (!stack.length && start >= 0) {
-        out.push(text.slice(start, i + 1));
-        start = -1;
-        if (out.length >= limit) break;
-      }
-    }
-  }
-  return out;
-}
-
-/**
- * Salvage complete records from output that was cut off mid-JSON.
- * Each top-level object is parsed on its own; the half-written last one is
- * dropped, every finished one survives.
- */
-function salvageObjects(text: string, limit = 500): ExtractedRecord[] {
-  const out: ExtractedRecord[] = [];
-  let depth = 0, start = -1, inStr = false, esc = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === '"') inStr = false;
-      continue;
-    }
-    if (c === '"') { inStr = true; continue; }
-    if (c === "{") {
-      if (depth === 0) start = i;
-      depth++;
-      continue;
-    }
-    if (c === "}") {
-      if (depth === 0) continue;
-      depth--;
-      if (depth === 0 && start >= 0) {
-        const parsed = tryParse(text.slice(start, i + 1));
-        if (parsed !== undefined) out.push(...recordsFromValue(parsed));
-        start = -1;
-        if (out.length >= limit) break;
-      }
-    }
-  }
-  return out;
-}
 
 export function parseExtractionJson(text: string): ExtractedRecord[] {
-  const clean = text
-    .replace(/```json/gi, "")
-    .replace(/```/g, "")
-    .trim();
-  if (!clean) return [];
+  const body = text.replace(/```json/gi, "").replace(/```/g, "").trim();
+  if (!body) return [];
 
-  // 1. The whole reply is the JSON — the common case, and the only one where a
-  //    bracket inside a value can never be mistaken for structure.
-  const whole = tryParse(clean);
-  if (whole !== undefined) {
-    const records = recordsFromValue(whole);
-    if (records.length) return records;
+  // 1. Whole payload — array or single object, the shape the prompt documents.
+  const openBracket = body.indexOf("[");
+  const openBrace = body.indexOf("{");
+  if (openBracket !== -1 && (openBrace === -1 || openBracket < openBrace)) {
+    const recs = recordsFromJson(body.slice(openBracket, body.lastIndexOf("]") + 1));
+    if (recs.length) return recs;
+  }
+  if (openBrace !== -1) {
+    const recs = recordsFromJson(body.slice(openBrace, body.lastIndexOf("}") + 1));
+    if (recs.length) return recs;
   }
 
-  // 2. JSON behind a sentence of prose: try each balanced run in turn,
-  //    preferring arrays because they carry the most records.
-  const candidates = jsonCandidates(clean);
-  for (const candidate of candidates) {
-    const parsed = tryParse(candidate);
-    if (Array.isArray(parsed)) {
-      const records = recordsFromValue(parsed);
-      if (records.length) return records;
+  // 2. Salvage — one balanced object at a time.
+  // Local models commonly emit NDJSON, or get cut off at max_tokens inside a big
+  // array. Both used to yield 0 records (one bad blob = whole file dropped); this
+  // keeps every record that was actually completed.
+  const salvaged: ExtractedRecord[] = [];
+  for (const chunk of scanObjects(body)) salvaged.push(...recordsFromJson(chunk));
+  if (salvaged.length === 0 && body) {
+    console.warn("[IngestionEngine] JSON parse failed — no complete object in response");
+  }
+  return salvaged;
+}
+
+/** Parses a candidate JSON string into records, tolerating the two defects that
+ *  actually show up in local-model output: trailing commas and raw newlines inside
+ *  string literals. Also unwraps {"records": [...]}-style envelopes. */
+function recordsFromJson(s: string): ExtractedRecord[] {
+  if (!s) return [];
+  for (const attempt of [s, repairJson(s)]) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(attempt); } catch { continue; }
+    if (Array.isArray(parsed)) return toRecords(parsed);
+    if (parsed && typeof parsed === "object") {
+      const nested = Object.values(parsed as Record<string, unknown>)
+        .find((v) => Array.isArray(v) && v.length > 0 && typeof v[0] === "object");
+      if (Array.isArray(nested)) return toRecords(nested as unknown[]);
+      return toRecords([parsed]);
     }
   }
-
-  // 3. Truncated output (finish_reason "length"): keep every object that made
-  //    it out whole. A table that hit the ceiling still lands most of its rows.
-  const salvaged = salvageObjects(clean);
-  if (salvaged.length) {
-    console.warn(`[IngestionEngine] parse: salvaged ${salvaged.length} record(s) from truncated JSON`);
-    return salvaged;
-  }
-
-  // 4. Single record behind prose.
-  for (const candidate of candidates) {
-    const parsed = tryParse(candidate);
-    if (parsed === undefined) continue;
-    const records = recordsFromValue(parsed);
-    if (records.length) return records;
-  }
-
   return [];
+}
+
+function toRecords(items: unknown[]): ExtractedRecord[] {
+  const out: ExtractedRecord[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    try { out.push(normalizeRecord(item as Partial<ExtractedRecord>)); } catch { /* skip malformed record */ }
+  }
+  return out;
+}
+
+function repairJson(s: string): string {
+  return s
+    .replace(/,\s*([}\]])/g, "$1")
+    .replace(/"((?:[^"\\]|\\.)*)"/gs, (_m, inner: string) => `"${inner.replace(/\r?\n/g, "\\n")}"`);
+}
+
+/** Every balanced {...} block, ignoring braces inside string literals. */
+function scanObjects(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0, start = -1, inStr = false, esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; continue; }
+    if (c === "{") { if (depth === 0) start = i; depth++; }
+    else if (c === "}") {
+      if (depth > 0) depth--;
+      if (depth === 0 && start >= 0) { out.push(s.slice(start, i + 1)); start = -1; }
+    }
+  }
+  return out;
 }
 
 function normalizeRecord(r: Partial<ExtractedRecord>): ExtractedRecord {
@@ -1178,26 +977,9 @@ export async function extractLocal(
 
   // Vision path (direct → OCR slot 8083): use configured OCR VL model.
   // Default = gemini-1.5-pro-vision (Qwen3-VL-8B-Thinking alias on :8083).
-  let visionModel = isBigBrain
+  const visionModel = isBigBrain
     ? BIG_BRAIN_MODEL
     : ((settings?.LOCAL_OCR_MODEL as string) || "gemini-1.5-pro-vision");
-
-  // ── Arcanode gateway override ────────────────────────────────────────────
-  // Everything above speaks GPU aliases and slot ports. When the tenant's
-  // offline target is the gateway there is one endpoint and the id must be a
-  // real catalog entry ("auto" for cloud, the pinned gguf for c01).
-  if (usesGatewayExtraction(settings)) {
-    const gw = gatewayModel(settings);
-    plog("EXTRACT_GATEWAY_ROUTE", {
-      file: filename,
-      provider: extractionProvider(settings),
-      model: gw,
-      url: getRouterUrl(settings),
-      note: "single gateway endpoint replaces Flash/Brain/OCR slots",
-    });
-    textModel = gw;
-    visionModel = gw;
-  }
 
   // ── Brain mode routing summary ─────────────────────────────────────────
   if (isBigBrain) {
@@ -1232,8 +1014,20 @@ export async function extractLocal(
   // The payload is always base64 from the frontend. We must decode text-based
   // formats and route images/PDFs to the vision model.
 
-  const isText = mimeType === "text/plain" || mimeType === "text/markdown" || mimeType === "text/csv";
-  const isJson = mimeType === "application/json";
+  // Every text-ish MIME must land in the text branch. JSON Lines ships as
+  // application/x-ndjson (or application/jsonl) and used to match nothing here —
+  // the file was silently dropped after preprocessing and produced 0 records.
+  const isText =
+    mimeType.startsWith("text/") ||
+    mimeType === "application/json" ||
+    mimeType === "application/x-ndjson" ||
+    mimeType === "application/jsonl" ||
+    mimeType === "application/json-lines";
+  const isJson =
+    mimeType === "application/json" ||
+    mimeType === "application/x-ndjson" ||
+    mimeType === "application/jsonl" ||
+    mimeType === "application/json-lines";
   const isImage = mimeType.startsWith("image/");
   const isPdf = mimeType === "application/pdf";
 
@@ -1300,88 +1094,70 @@ export async function extractLocal(
       textContent = csvToText(textContent, filename);
     }
 
-    // ── Semantic chunking ────────────────────────────────────────────────────
-    // Fixed windows cut a price table in half and drop the heading that explains
-    // a list; one call per file answers a dense dossier with a single summary.
-    // SemanticChunker splits on structure and carries the heading trail into
-    // each part, so every part is extracted on its own terms, and dedupeRecords
-    // folds the seam overlaps back together instead of storing them twice.
+    // ── Chunking for long text files ─────────────────────────────────────────
+    // Small models (0.8B–2B) can't reliably produce structured JSON from long text.
+    // Splitting also protects big models: a 73 KB JSONL export in one call always hit
+    // finish_reason=length, so most records were never emitted at all.
+    // Chunk size scales with the model class — flash gets small chunks, brain gets big ones.
     const isSmallModel = stackMode === "flash";
-    const CHUNK_THRESHOLD = isSmallModel ? 3000 : 6000;
-    const chunkBudget = isSmallModel
-      ? { maxChars: 3000, minChars: 800, maxChunks: 40, overlapChars: 0 }
-      : { maxChars: 6000, minChars: 1200, maxChunks: 40, overlapChars: 400 };
-    // A 6KB slice of price tables can legitimately expand into thousands of
-    // output tokens: one record per row. 8192 cut chunk output off mid-array
-    // (finish_reason "length", 0 records), so the gateway — which accepts up
-    // to 32768 — gets double the room, and the slot path keeps its ceiling.
-    const onGateway = usesGatewayExtraction(settings);
-    const chunkOutputTokens = isSmallModel ? 2048 : onGateway ? 16384 : 8192;
-    const chunkTimeoutMs = onGateway ? 300_000 : 180_000;
+    const CHUNK_THRESHOLD = isSmallModel ? 4000 : 20_000; // chars — above this, chunk
+    const CHUNK_SIZE = isSmallModel ? 3000 : 12_000;      // chars per chunk (with overlap)
+    const CHUNK_OVERLAP = isSmallModel ? 200 : 500;       // overlap to preserve context
 
     if (textContent.length > CHUNK_THRESHOLD) {
-      const chunks = semanticChunks(textContent, chunkBudget);
-      // A GPU slot answers one request at a time anyway; the gateway tolerates a
-      // few in flight, which is what keeps a 40-page dossier from taking an hour.
-      const concurrency = usesGatewayExtraction(settings) ? chunkConcurrency() : 1;
-      plog("TXT_SEMANTIC_CHUNKS", {
-        file: filename,
-        totalLen: textContent.length,
-        chunks: chunks.length,
-        concurrency,
-        headings: chunks.slice(0, 6).map((c) => c.heading).filter(Boolean),
+      plog("TXT_CHUNKING", {
+        file: filename, totalLen: textContent.length,
+        chunkSize: CHUNK_SIZE, estimatedChunks: Math.ceil(textContent.length / (CHUNK_SIZE - CHUNK_OVERLAP)),
       });
-
-      const perChunk = await mapLimit(chunks, concurrency, async (chunk) => {
-        if (!chunk.text.trim()) return [] as ExtractedRecord[];
+      const chunks: string[] = [];
+      for (let offset = 0; offset < textContent.length; offset += CHUNK_SIZE - CHUNK_OVERLAP) {
+        let end = Math.min(offset + CHUNK_SIZE, textContent.length);
+        // Walk back to nearest whitespace to avoid cutting mid-word
+        if (end < textContent.length) {
+          const boundary = textContent.lastIndexOf(" ", end);
+          if (boundary > offset + Math.floor(CHUNK_SIZE * 0.8)) end = boundary + 1;
+        }
+        chunks.push(textContent.slice(offset, end));
+      }
+      const allChunkRecords: ExtractedRecord[] = [];
+      for (let ci = 0; ci < chunks.length; ci++) {
         const chunkPayload = {
           model: textModel,
           messages: [
             { role: "system", content: isSmallModel ? buildSimpleExtractionPrompt(context) : buildExtractionPrompt(context) },
-            { role: "user", content: chunkPromptText(filename, chunk) },
+            { role: "user", content: `/no_think\nFile: ${filename} (chunk ${ci + 1}/${chunks.length})\n\n${chunks[ci]}` },
           ],
           temperature: 0.1,
-          // Each chunk gets its own full output budget: the records of one
-          // section must not compete with the records of the next.
-          max_tokens: outputBudget(settings, textModel, chunkOutputTokens, chunk.text.length),
+          max_tokens: getMaxOutputTokens(textModel, "ingestion", 4096, chunks[ci].length),
           chat_template_kwargs: { enable_thinking: false },
         };
         try {
-          plog("EXTRACT_CHUNK", { file: filename, chunk: chunk.index + 1, total: chunks.length, heading: chunk.heading, model: textModel });
+          plog("EXTRACT_CHUNK", { file: filename, chunk: ci + 1, total: chunks.length, model: textModel });
           const chunkRes = await fetch(routerUrl, {
             method: "POST",
-            headers: inferenceHeaders(settings),
+            headers: localAuthHeaders(settings),
             body: JSON.stringify(chunkPayload),
-            signal: AbortSignal.timeout(chunkTimeoutMs),
+            signal: AbortSignal.timeout(60_000),
           });
-          if (!chunkRes.ok) {
-            plog("EXTRACT_CHUNK_ERROR", { file: filename, chunk: chunk.index + 1, status: chunkRes.status }, "warn");
-            return [] as ExtractedRecord[];
+          if (chunkRes.ok) {
+            const chunkData = await chunkRes.json();
+            const raw: string = chunkData?.choices?.[0]?.message?.content ?? "";
+            const stripped = stripThinkingBlocks(raw);
+            const recs = parseExtractionJson(stripped);
+            // Drop micro-records (word fragments from chunk boundaries or template echoes)
+            const validRecs = recs.filter((r) => r.content.length > 60);
+            validRecs.forEach((r) => { r.source_filename = filename; });
+            allChunkRecords.push(...validRecs);
+            plog("EXTRACT_CHUNK_DONE", { file: filename, chunk: ci + 1, records: validRecs.length, dropped: recs.length - validRecs.length });
           }
-          const chunkData = await chunkRes.json();
-          const raw: string = chunkData?.choices?.[0]?.message?.content ?? "";
-          const reasoning: string = chunkData?.choices?.[0]?.message?.reasoning_content ?? "";
-          const finish: string = chunkData?.choices?.[0]?.finish_reason ?? "";
-          const recs = parseExtractionJson(stripThinkingBlocks(raw.trim() ? raw : reasoning));
-          // Drop micro-records (word fragments from chunk boundaries or template echoes)
-          const validRecs = recs.filter((r) => r.content.length > 60);
-          validRecs.forEach((r) => { r.source_filename = filename; });
-          plog("EXTRACT_CHUNK_DONE", {
-            file: filename, chunk: chunk.index + 1, records: validRecs.length,
-            dropped: recs.length - validRecs.length, finish,
-            completion_tokens: chunkData?.usage?.completion_tokens,
-          });
-          return validRecs;
         } catch (chunkErr) {
-          plog("EXTRACT_CHUNK_ERROR", { file: filename, chunk: chunk.index + 1, error: (chunkErr as Error).message }, "warn");
-          return [] as ExtractedRecord[];
+          plog("EXTRACT_CHUNK_ERROR", { file: filename, chunk: ci + 1, error: (chunkErr as Error).message }, "warn");
         }
-      });
-
-      const flat = perChunk.flat();
-      const { kept, dropped } = dedupeRecords(flat);
-      plog("TXT_SEMANTIC_RESULT", { file: filename, chunks: chunks.length, extracted: flat.length, kept: kept.length, dropped });
-      if (kept.length > 0) return kept;
+      }
+      if (allChunkRecords.length > 0) {
+        plog("TXT_CHUNKING_RESULT", { file: filename, totalRecords: allChunkRecords.length, chunks: chunks.length });
+        return allChunkRecords;
+      }
       // If chunking produced 0 records, fall through to full-text extraction below
       plog("TXT_CHUNKING_FALLTHROUGH", { file: filename, reason: "0 records from all chunks — trying full text" }, "warn");
     }
@@ -1395,7 +1171,7 @@ export async function extractLocal(
         { role: "user", content: `/no_think\nFile: ${filename}\n\nDocument Content:\n${textContent}` },
       ],
       temperature: 0.1,
-      max_tokens: outputBudget(settings, textModel, 16384, inputByteHint),
+      max_tokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint),
       // For ALL local models: disable thinking at the request level.
       // Qwen3 + Gemma 4 both honour chat_template_kwargs.enable_thinking=false;
       // other models silently ignore unknown parameters.
@@ -1405,11 +1181,11 @@ export async function extractLocal(
     };
 
     try {
-      plog("EXTRACT_START", { file: filename, path: "text", model: textModel, url: routerUrl, maxTokens: outputBudget(settings, textModel, 16384, inputByteHint) });
+      plog("EXTRACT_START", { file: filename, path: "text", model: textModel, url: routerUrl, maxTokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint) });
       const extractTextTs = Date.now();
       const res = await fetch(routerUrl, {
         method: "POST",
-        headers: inferenceHeaders(settings),
+        headers: localAuthHeaders(settings),
         body: JSON.stringify(requestPayload),
         signal: AbortSignal.timeout(180_000),
       });
@@ -1437,7 +1213,7 @@ export async function extractLocal(
         // or the model spent all tokens on thinking and never produced JSON output.
         // stripThinkingBlocks handles unclosed <think> tags (strips to end-of-string),
         // but if ALL tokens were thinking the remaining content will be empty → 0 records.
-        console.warn(`[IngestionEngine][Local] finish_reason=length for ${filename} (max_tokens=${outputBudget(settings, textModel, 16384, inputByteHint)}) — response may be truncated`);
+        console.warn(`[IngestionEngine][Local] finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`);
       }
       const content = rawContent.trim() ? rawContent : reasoning;
       // Debug: log a prefix of the raw response when no JSON was found so we can diagnose
@@ -1488,7 +1264,7 @@ export async function extractLocal(
           try {
             const brainRes = await fetch(routerUrl, {
               method: "POST",
-              headers: inferenceHeaders(settings),
+              headers: localAuthHeaders(settings),
               body: JSON.stringify(brainPayload),
               signal: AbortSignal.timeout(180_000),
             });
@@ -1588,7 +1364,7 @@ export async function extractLocal(
         try {
           const fallbackRes = await fetch(routerUrl, {
             method: "POST",
-            headers: inferenceHeaders(settings),
+            headers: localAuthHeaders(settings),
             body: JSON.stringify(fallbackPayload),
             signal: AbortSignal.timeout(60_000),
           });
@@ -1620,7 +1396,7 @@ export async function extractLocal(
         },
       ],
       temperature: 0.1,
-      max_tokens: outputBudget(settings, visionModel, 16384, inputByteHint),
+      max_tokens: getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint),
       // Disable thinking for ALL local vision models:
       //   Gemma 4         → prevents <|channel>thought...<channel|> blocks
       //   Qwen3-VL-Thinking (default OCR, vl-*b-think variants, vl-30b) → prevents <think>...</think>
@@ -1628,14 +1404,12 @@ export async function extractLocal(
       // This mirrors the text path which unconditionally sends chat_template_kwargs.
       // Without this, thinking models exhaust max_tokens on <think> and leave 0 JSON output.
       chat_template_kwargs: { enable_thinking: false },
-    };
-
-    try {
-      plog("EXTRACT_START", { file: filename, path: "vision", model: visionModel, url: visionUrl, inputBytes: fmtBytes(inputByteHint), maxTokens: outputBudget(settings, visionModel, 16384, inputByteHint) });
+    };    try {
+      plog("EXTRACT_START", { file: filename, path: "vision", model: visionModel, url: visionUrl, inputBytes: fmtBytes(inputByteHint), maxTokens: getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint) });
       const extractVisionTs = Date.now();
       const res = await fetch(visionUrl, {
         method: "POST",
-        headers: inferenceHeaders(settings),
+        headers: localAuthHeaders(settings),
         body: JSON.stringify(visionPayload),
         signal: AbortSignal.timeout(180_000), // vision models need more time
       });
@@ -1655,7 +1429,7 @@ export async function extractLocal(
       const finishReasonV: string = data?.choices?.[0]?.finish_reason ?? "";
       const tokenUsageV = data?.usage ?? {};
       if (finishReasonV === "length") {
-        console.warn(`[IngestionEngine][Local] Vision finish_reason=length for ${filename} (max_tokens=${outputBudget(settings, visionModel, 16384, inputByteHint)}) — response may be truncated`);
+        console.warn(`[IngestionEngine][Local] Vision finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`);
       }
       const strippedV = stripThinkingBlocks(content);
       const records = parseExtractionJson(strippedV);
@@ -1735,7 +1509,7 @@ export async function extractLocal(
   try {
     const res = await fetch(routerUrl, {
       method: "POST",
-      headers: inferenceHeaders(settings),
+      headers: localAuthHeaders(settings),
       body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(180_000),
     });
@@ -1868,7 +1642,7 @@ async function extractLocalPdfTextFallback(
   try {
     const res = await fetch(routerUrl, {
       method: "POST",
-      headers: inferenceHeaders(settings),
+      headers: localAuthHeaders(settings),
       body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(180_000),
     });

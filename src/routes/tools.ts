@@ -1,176 +1,145 @@
 /**
- * Tools Routes
- * Mirrors the reference tool registry pattern.
- * Sources: remote/elysia/elysia/tools/business/analyst.py
+ * Tools Routes — the REST face of the decision tree's tool registry.
+ *
+ * Every tool the WS pipeline can actually run lives in services/ToolRegistry,
+ * which is also what the decision prompt and the routing fast-paths read. This
+ * module exposes that same registry, so the listing can never advertise a tool
+ * the pipeline does not implement (the previous copy listed calculator /
+ * summarizer / data_ingestion, none of which exist, and omitted query and the
+ * rest of the real set).
  *
  * Routes:
- *   GET  /tools/available
+ *   GET  /tools/available[?user_id=]
  *   POST /tools/:user_id/add
  *   POST /tools/:user_id/remove
  *   POST /tools/:user_id/add_branch
  *   POST /tools/:user_id/remove_branch
+ *
+ * add/remove map onto the reference tree's add_tool/remove_tool: a removed tool
+ * is dropped from that user's decision prompt and fast paths. Branches are not
+ * separate attach points in this port (the tree is flat), so add_branch only
+ * validates and reports — see add_branch below.
  */
 
 import { Elysia } from "elysia";
+import { isWebSearchConfigured } from "../services/SearxngService";
+import {
+  TOOL_SPECS,
+  disabledToolsFor,
+  isToolEnabledFor,
+  registeredTools,
+  setToolEnabled,
+  type ToolName,
+} from "../services/ToolRegistry";
 
-// ─────────────────────────────────────────────────
-// TOOL REGISTRY
-// Mirrors the reference business analyst tool set.
-// ─────────────────────────────────────────────────
-
-interface ToolDefinition {
-  id: string;
-  name: string;
-  description: string;
-  category: "retrieval" | "utility" | "analysis" | "ingestion";
-  requiresCollection: boolean;
+function isValidTool(id: unknown): id is ToolName {
+  return typeof id === "string" && id in TOOL_SPECS;
 }
-
-const AVAILABLE_TOOLS: ToolDefinition[] = [
-  {
-    id: "weaviate_search",
-    name: "Vector Search",
-    description: "Semantic search over ingested collections using Weaviate",
-    category: "retrieval",
-    requiresCollection: true,
-  },
-  {
-    id: "weaviate_aggregate",
-    name: "Aggregate Query",
-    description: "Aggregate and count records in a collection",
-    category: "retrieval",
-    requiresCollection: true,
-  },
-  {
-    id: "web_search",
-    name: "Web Search",
-    description: "Live internet search",
-    category: "retrieval",
-    requiresCollection: false,
-  },
-  {
-    id: "calculator",
-    name: "Calculator",
-    description: "Evaluate mathematical expressions and financial calculations",
-    category: "utility",
-    requiresCollection: false,
-  },
-  {
-    id: "summarizer",
-    name: "Summarizer",
-    description: "Condense long documents or search results",
-    category: "utility",
-    requiresCollection: false,
-  },
-  {
-    id: "ner_extractor",
-    name: "NER Extractor",
-    description: "Named Entity Recognition on free text",
-    category: "analysis",
-    requiresCollection: false,
-  },
-  {
-    id: "data_analyst",
-    name: "Data Analyst",
-    description: "Structured analysis of Financial Reports and Transactions using the 7-category schema",
-    category: "analysis",
-    requiresCollection: true,
-  },
-  {
-    id: "data_ingestion",
-    name: "Data Ingestion",
-    description: "Ingest documents into a Weaviate collection (cloud or local mode)",
-    category: "ingestion",
-    requiresCollection: false,
-  },
-];
-
-// In-memory store (backed by Weaviate in production)
-const userTools: Record<string, string[]> = {};
-const branchTools: Record<string, string[]> = {};
 
 export default function createToolsRoutes(app: Elysia) {
   return app
 
-    // GET /tools/available
-    .get("/tools/available", () => {
-      return { tools: AVAILABLE_TOOLS, error: "" };
+    // GET /tools/available — registered tools for this deployment + user state
+    .get("/tools/available", ({ query }: any) => {
+      const userId: string | undefined = query?.user_id || undefined;
+      const webSearch = isWebSearchConfigured();
+      const disabled = disabledToolsFor(userId);
+
+      const tools = Object.values(TOOL_SPECS).map((spec) => ({
+        id: spec.id,
+        name: spec.label,
+        description: spec.description,
+        category: spec.category,
+        status: spec.status,
+        end: spec.end,
+        requiresCollection: spec.requiresCollections,
+        // Registered on this deployment (dependency present) …
+        available:
+          (!spec.requiresWebSearch || webSearch) &&
+          // … and enabled for this caller.
+          !disabled.includes(spec.id),
+        outcomes: spec.outcomes,
+      }));
+
+      return {
+        tools,
+        // What the agent would be offered right now for a request with
+        // collections selected.
+        registered: registeredTools({ hasCollections: true, webSearch }).map((t) => t.id),
+        web_search_configured: webSearch,
+        error: "",
+      };
     })
 
-    // POST /tools/:user_id/add
+    // POST /tools/:user_id/add — re-enable a removed tool
     .post("/tools/:user_id/add", ({ params, body, set }: any) => {
       const { user_id } = params;
-      const { tool_id } = body as { tool_id: string };
+      const { tool_id } = (body ?? {}) as { tool_id?: string };
 
-      if (!tool_id) {
+      if (!isValidTool(tool_id)) {
         set.status = 400;
-        return { success: false, error: "tool_id required", tools: [] };
+        return { success: false, error: `Unknown tool: ${tool_id ?? ""}`, tools: [] };
       }
 
-      if (!AVAILABLE_TOOLS.find((t) => t.id === tool_id)) {
-        set.status = 400;
-        return { success: false, error: `Unknown tool: ${tool_id}`, tools: [] };
-      }
-
-      if (!userTools[user_id]) userTools[user_id] = [];
-      if (!userTools[user_id].includes(tool_id)) {
-        userTools[user_id].push(tool_id);
-      }
-
-      console.log(`🔧 Tool added: ${tool_id} for user ${user_id}`);
-      return { success: true, error: "", tools: userTools[user_id] };
+      setToolEnabled(user_id, tool_id, true);
+      console.log(`🔧 Tool enabled: ${tool_id} for ${user_id}`);
+      return { success: true, error: "", tools: enabledTools(user_id) };
     })
 
-    // POST /tools/:user_id/remove
+    // POST /tools/:user_id/remove — drop a tool from this user's prompt
     .post("/tools/:user_id/remove", ({ params, body, set }: any) => {
       const { user_id } = params;
-      const { tool_id } = body as { tool_id: string };
+      const { tool_id } = (body ?? {}) as { tool_id?: string };
 
-      if (!tool_id) {
+      if (!isValidTool(tool_id)) {
         set.status = 400;
-        return { success: false, error: "tool_id required", tools: [] };
+        return { success: false, error: `Unknown tool: ${tool_id ?? ""}`, tools: [] };
       }
 
-      userTools[user_id] = (userTools[user_id] ?? []).filter((t) => t !== tool_id);
-      console.log(`🔧 Tool removed: ${tool_id} for user ${user_id}`);
-      return { success: true, error: "", tools: userTools[user_id] };
+      setToolEnabled(user_id, tool_id, false);
+      console.log(`🔧 Tool disabled: ${tool_id} for ${user_id}`);
+      return { success: true, error: "", tools: enabledTools(user_id) };
     })
 
-    // POST /tools/:user_id/add_branch
+    // POST /tools/:user_id/add_branch — no-op by design (flat tree)
+    // Kept for API compatibility with the reference; returns the current state
+    // instead of silently accepting a configuration nothing enforces.
     .post("/tools/:user_id/add_branch", ({ params, body, set }: any) => {
       const { user_id } = params;
-      const { branch_id, tool_id } = body as { branch_id: string; tool_id: string };
+      const { branch_id, tool_id } = (body ?? {}) as { branch_id?: string; tool_id?: string };
 
-      if (!branch_id || !tool_id) {
+      if (!branch_id || !isValidTool(tool_id)) {
         set.status = 400;
-        return { success: false, error: "branch_id and tool_id required", branch_tools: [] };
+        return { success: false, error: "branch_id and a known tool_id required", branch_tools: [] };
       }
 
-      const key = `${user_id}:${branch_id}`;
-      if (!branchTools[key]) branchTools[key] = [];
-      if (!branchTools[key].includes(tool_id)) {
-        branchTools[key].push(tool_id);
-      }
-
-      console.log(`🔧 Branch tool added: ${tool_id} for ${key}`);
-      return { success: true, error: "", branch_tools: branchTools[key] };
+      return {
+        success: false,
+        error: "This tree is flat: attach tools with POST /tools/:user_id/add.",
+        branch_tools: enabledTools(user_id),
+      };
     })
 
-    // POST /tools/:user_id/remove_branch
+    // POST /tools/:user_id/remove_branch — same reasoning as add_branch
     .post("/tools/:user_id/remove_branch", ({ params, body, set }: any) => {
       const { user_id } = params;
-      const { branch_id, tool_id } = body as { branch_id: string; tool_id: string };
+      const { branch_id } = (body ?? {}) as { branch_id?: string };
 
-      if (!branch_id || !tool_id) {
+      if (!branch_id) {
         set.status = 400;
-        return { success: false, error: "branch_id and tool_id required", branch_tools: [] };
+        return { success: false, error: "branch_id required", branch_tools: [] };
       }
 
-      const key = `${user_id}:${branch_id}`;
-      branchTools[key] = (branchTools[key] ?? []).filter((t) => t !== tool_id);
-
-      console.log(`🔧 Branch tool removed: ${tool_id} for ${key}`);
-      return { success: true, error: "", branch_tools: branchTools[key] ?? [] };
+      return {
+        success: false,
+        error: "This tree is flat: remove tools with POST /tools/:user_id/remove.",
+        branch_tools: enabledTools(user_id),
+      };
     });
 }
 
+function enabledTools(userId: string): ToolName[] {
+  return Object.values(TOOL_SPECS)
+    .map((spec) => spec.id)
+    .filter((id) => isToolEnabledFor(userId, id));
+}

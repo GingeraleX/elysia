@@ -10,10 +10,21 @@ import { Elysia } from "elysia";
 import { spawn } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { WeaviateService } from "../weaviate/service";
-import { ProcessingMode, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, SlotType, LOCAL_ROUTER_PORTS, LOCAL_MODEL_DISPLAY_NAMES, getDisplayNameForGguf, ARCANODE_LOCAL_PROVIDER, ARCANODE_LOCAL_MODEL, arcanodeBase, arcanodeApiKey, arcanodeLocalCatalog, isArcanodeProvider, resolveModelEndpoint } from "../services/modelRegistry";
-import { defaultBackendConfig, defaultFrontendConfig } from "../config/defaults";
+import { ProcessingMode, ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, SlotType, LOCAL_ROUTER_PORTS, LOCAL_MODEL_DISPLAY_NAMES, getDisplayNameForGguf } from "../services/modelRegistry";
+import { defaultBackendConfig, defaultFrontendConfig, defaultSettings } from "../config/defaults";
 import { ingestionActive } from "../services/slotState";
 import { plan as planStack, type PlanResult } from "../services/ResourcePlanner";
+
+/** Host of a provider's endpoint — "" for providers without a fixed URL (azure). */
+function providerHost(provider: string): string {
+  const url = PROVIDER_URLS[provider];
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
 
 // ─────────────────────────────────────────────────
 // SHARED STATE
@@ -25,85 +36,6 @@ export type StackMode = "conversation" | "ingestion" | "ingestion-full" | "ocr-s
 let stackMode: StackMode = "conversation";
 
 export { processingMode, stackMode };
-
-/**
- * Bearer for the configured inference endpoint.
- *
- * The default endpoint is the llm.arcanode.io gateway, which rejects anonymous
- * requests — without this header every probe below reports "not reachable".
- * temp_router ignores auth, so an empty object is equally fine for the GPU stack.
- */
-function inferenceAuthHeaders(): Record<string, string> {
-  const key = process.env.LOCAL_API_KEY || process.env.MODEL_API_KEY;
-  return key ? { Authorization: `Bearer ${key}` } : {};
-}
-
-/**
- * Which offline target the server should report on when a caller does not say.
- *
- * The Settings page passes the provider it is showing; everything else (health
- * checks, older clients, plain polls) falls back to the configured env provider
- * so a gateway-only deployment never reports GPU slots as "Not running".
- */
-function effectiveLocalProvider(explicit?: string | null): string {
-  if (explicit) return explicit;
-  return process.env.LOCAL_BASE_PROVIDER || process.env.LOCAL_COMPLEX_PROVIDER || "local";
-}
-
-/**
- * Status for the Arcanode gateway offline target.
- *
- * Deliberately NOT the GPU probe: there is no temp_router, no :8081/:8082/:8083
- * and nothing to restart — one llama.cpp instance on c01 sits behind the
- * gateway, addressed by a pinned model id. `slots` is returned empty so callers
- * typed against the GPU shape keep working.
- */
-async function arcanodeStatus(provider: string) {
-  const base    = arcanodeBase();
-  const key     = arcanodeApiKey();
-  const catalog = arcanodeLocalCatalog();
-
-  let reachable = false;
-  let gatewayError: string | null = null;
-  const live: string[] = [];
-  try {
-    const r = await fetch(`${base}/models`, {
-      headers: key ? { Authorization: `Bearer ${key}` } : {},
-      signal: AbortSignal.timeout(5000),
-    });
-    reachable = r.ok;
-    if (!r.ok) gatewayError = `Gateway returned HTTP ${r.status}`;
-    else {
-      const data = await r.json();
-      for (const item of (data.data ?? data.models ?? []) as Array<{ id?: string } | string>) {
-        const id = typeof item === "object" ? item.id : item;
-        if (id) live.push(id);
-      }
-    }
-  } catch (e: unknown) {
-    gatewayError = e instanceof Error ? e.message : String(e);
-  }
-
-  // Curated ids the gateway actually recognises. When the probe failed we cannot
-  // confirm any of them, so the catalog is reported as-is with ready=false.
-  const available = reachable ? catalog.filter((id) => live.includes(id)) : [];
-
-  return {
-    mode: "local" as const,
-    target: "arcanode",
-    provider,
-    api_base: base,
-    ready: reachable && available.length > 0,
-    gateway_reachable: reachable,
-    gateway_error: gatewayError ?? undefined,
-    key_configured: !!key,
-    model: available[0] ?? ARCANODE_LOCAL_MODEL,
-    models: catalog,
-    available_models: available,
-    live_catalog_size: live.length,
-    slots: {},
-  };
-}
 
 // ── Slot state: tracks which GGUF is currently loaded on each port. ──────────
 // Source of truth for "what's running now" — avoids unnecessary swaps when the
@@ -434,9 +366,14 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
 
   // GET /api/custom/mode-status
   app.get("/api/custom/mode-status", () => {
+    // The values the backend actually resolves for a tenant. Advertising a port
+    // or a model this process does not use is how the old :8090/temp_router
+    // stayed on the screen months after it stopped existing.
+    const localDefaults = defaultSettings();
+
     // Check whether any cloud API key env var is populated.
     const cloudKeyEnvVars = [
-      "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+      "ARCANODE_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
       "OPENROUTER_API_KEY", "GROQ_API_KEY", "AZURE_API_KEY",
     ];
     const hasCloudApiKeys = cloudKeyEnvVars.some((k) => {
@@ -444,52 +381,34 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
       return typeof val === "string" && val.trim().length > 5;
     });
 
-    // Offline label follows the configured offline target, so the sidebar never
-    // claims a GPU stack when inference actually goes to the Arcanode gateway.
-    const offlineOnArcanode = isArcanodeProvider(effectiveLocalProvider());
-    const offlineLabel = offlineOnArcanode
-      ? `🖥️ Offline — Qwen 3.8 27B (Arcanode · llama.cpp on c01)`
-      : "🖥️ Offline — Qwen 3.5 Flash + Qwen 3.5 Pro (local GPU)";
-
     return {
       mode: processingMode,
+      // Label follows the configured cloud provider instead of naming one.
       label:
         processingMode === "cloud"
-          ? "☁️ Online — Gemini 2.0 Flash + Gemini 2.5 Pro"
-          : offlineLabel,
+          ? `☁️ Online — ${ONLINE_CONFIG.BASE_PROVIDER}/${ONLINE_CONFIG.BASE_MODEL}`
+          : `🖥️ Offline — ${localDefaults.LOCAL_BASE_MODEL} (local GPU)`,
       isOffline: processingMode === "local",
       has_cloud_api_keys: hasCloudApiKeys,
       cloud: {
-        base_model:      "gemini-2.0-flash-001",
-        complex_model:   "gemini-2.5-pro",
+        base_model:      ONLINE_CONFIG.BASE_MODEL,
+        complex_model:   ONLINE_CONFIG.COMPLEX_MODEL,
         embedding_model: "gemini-embedding-001",
-        provider:        "gemini",
-        requires_key:    "GOOGLE_API_KEY",
-        api_endpoint:    "generativelanguage.googleapis.com",
+        provider:        ONLINE_CONFIG.BASE_PROVIDER,
+        requires_key:    `${ONLINE_CONFIG.BASE_PROVIDER.split("/")[0].toUpperCase()}_API_KEY`,
+        api_endpoint:    providerHost(ONLINE_CONFIG.BASE_PROVIDER),
       },
-      local: offlineOnArcanode
-        ? {
-            base_model:      ARCANODE_LOCAL_MODEL,
-            complex_model:   ARCANODE_LOCAL_MODEL,
-            embedding_model: "EmbeddingService (sentence-transformers/all-mpnet-base-v2)",
-            provider:        ARCANODE_LOCAL_PROVIDER,
-            router_url:      arcanodeBase(),
-            requires_key:    "ARCANODE_API_KEY",
-            gpu_required:    null,
-            vram_agent_mode: null,
-            vram_ocr_mode:   null,
-          }
-        : {
-            base_model:      "gemini-1.5-flash",
-            complex_model:   "gemini-1.5-pro",
-            embedding_model: "EmbeddingService (sentence-transformers/all-mpnet-base-v2)",
-            provider:        "local",
-            router_url:      "http://localhost:8090/v1",
-            requires_key:    null,
-            gpu_required:    "RTX 3090 / 24GB VRAM",
-            vram_ocr_mode:   "~16 GB (AI stack paused)",
-            vram_agent_mode: "~18 GB",
-          },
+      local: {
+        base_model:      localDefaults.LOCAL_BASE_MODEL,
+        complex_model:   localDefaults.LOCAL_COMPLEX_MODEL,
+        embedding_model: "EmbeddingService (sentence-transformers/all-mpnet-base-v2)",
+        provider:        "local",
+        router_url:      localDefaults.LOCAL_MODEL_API_BASE,
+        requires_key:    null,
+        gpu_required:    "RTX 3090 / 24GB VRAM",
+        vram_agent_mode: "~18 GB",
+        vram_ocr_mode:   "~16 GB (AI stack paused)",
+      },
     };
   });
 
@@ -513,9 +432,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
       label:
         processingMode === "cloud"
           ? "☁️ Online — Gemini 2.0 Flash + Gemini 2.5 Pro"
-          : isArcanodeProvider(effectiveLocalProvider())
-            ? "🖥️ Offline — Qwen 3.8 27B (Arcanode · llama.cpp on c01)"
-            : "🖥️ Offline — Qwen 3.5 Flash + Qwen 3.5 Pro (local GPU)",
+          : "🖥️ Offline — Qwen 3.5 Flash + Qwen 3.5 Pro (local GPU)",
     };
   });
 
@@ -764,9 +681,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   // GET /api/custom/model-status
   // Probes local inference via temp_router /v1/models (works over SSH tunnel).
   // Cloud mode: returns configured model names immediately (always "ready").
-  // Arcanode offline target (?provider=arcanode-local, or LOCAL_BASE_PROVIDER
-  // set to it): probes the gateway instead — no GPU slots are involved.
-  app.get("/api/custom/model-status", async ({ query }: any) => {
+  app.get("/api/custom/model-status", async () => {
     const agentsScript     = process.env.AGENTS_SCRIPT;
     const sshAgentsCmd     = process.env.SSH_AGENTS_CMD;
     const swapScript       = process.env.SWAP_SCRIPT;
@@ -782,17 +697,12 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
         scripts_configured: scriptsConfigured,
         swap_configured:    swapConfigured,
         slots: {
-          base:       { ready: true, model: process.env.CLOUD_BASE_MODEL    ?? "gemini-2.0-flash-001", provider: "gemini" },
-          complex:    { ready: true, model: process.env.CLOUD_COMPLEX_MODEL ?? "gemini-2.5-pro",       provider: "gemini" },
-          embedding:  { ready: true, model: process.env.CLOUD_EMBED_MODEL   ?? "gemini-embedding-001", provider: "gemini" },
-          extraction: { ready: true, model: process.env.CLOUD_OCR_MODEL ?? process.env.CLOUD_COMPLEX_MODEL ?? "gemini-2.5-pro", provider: "gemini" },
+          base:       { ready: true, model: process.env.CLOUD_BASE_MODEL    ?? ONLINE_CONFIG.BASE_MODEL,    provider: ONLINE_CONFIG.BASE_PROVIDER },
+          complex:    { ready: true, model: process.env.CLOUD_COMPLEX_MODEL ?? ONLINE_CONFIG.COMPLEX_MODEL, provider: ONLINE_CONFIG.COMPLEX_PROVIDER },
+          embedding:  { ready: true, model: process.env.CLOUD_EMBED_MODEL   ?? "gemini-embedding-001",      provider: "gemini" },
+          extraction: { ready: true, model: process.env.CLOUD_OCR_MODEL ?? process.env.CLOUD_COMPLEX_MODEL ?? ONLINE_CONFIG.COMPLEX_MODEL, provider: ONLINE_CONFIG.COMPLEX_PROVIDER },
         },
       };
-    }
-
-    const provider = effectiveLocalProvider(query?.provider as string | undefined);
-    if (isArcanodeProvider(provider)) {
-      return arcanodeStatus(provider);
     }
 
     // Local mode — probe via router /v1/models endpoint.
@@ -805,10 +715,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     let routerReady = false;
     let routerError: string | null = null;
     try {
-      const r = await fetch(`${localBase}/models`, {
-        headers: inferenceAuthHeaders(),
-        signal: AbortSignal.timeout(2000),
-      });
+      const r = await fetch(`${localBase}/models`, { signal: AbortSignal.timeout(2000) });
       if (r.ok) {
         routerReady = true;
         const data = await r.json();
@@ -921,38 +828,12 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   // GET /api/custom/agent-health
   // Returns whether SSH is reachable, router port is accessible, and which
   // scripts are configured. Use this to diagnose "nothing happens" issues.
-  app.get("/api/custom/agent-health", async ({ query }: any) => {
+  app.get("/api/custom/agent-health", async () => {
     const agentsScript     = process.env.AGENTS_SCRIPT;
     const sshAgentsCmd     = process.env.SSH_AGENTS_CMD;
     const swapScript       = process.env.SWAP_SCRIPT;
     const sshSwapCmd       = process.env.SSH_SWAP_CMD;
     const agentsRouterCtrl = process.env.AGENTS_ROUTER_CONTROL_URL?.replace(/\/+$/, "");
-
-    // Arcanode offline target — the GPU control plane is not involved, so the
-    // SSH-tunnel / start_agents.sh hints below would be actively misleading.
-    if (isArcanodeProvider(effectiveLocalProvider(query?.provider as string | undefined))) {
-      const status = await arcanodeStatus(ARCANODE_LOCAL_PROVIDER);
-      const hints: string[] = [];
-      if (!status.key_configured) hints.push("Set ARCANODE_API_KEY (or LOCAL_API_KEY / MODEL_API_KEY) in backend/.env");
-      if (!status.gateway_reachable) hints.push(`Gateway unreachable at ${status.api_base} — ${status.gateway_error ?? "unknown error"}`);
-      if (status.gateway_reachable && status.available_models.length === 0) {
-        hints.push(`Gateway is up but none of ${status.models.join(", ")} is listed — is the llama.cpp upstream on c01 running?`);
-      }
-      return {
-        ok: status.ready,
-        target: "arcanode",
-        processing_mode: processingMode,
-        provider: ARCANODE_LOCAL_PROVIDER,
-        api_base: status.api_base,
-        gateway_reachable: status.gateway_reachable,
-        gateway_error: status.gateway_error,
-        model: status.model,
-        available_models: status.available_models,
-        key_configured: status.key_configured,
-        hints,
-      };
-    }
-
     const localBase        = (process.env.LOCAL_MODEL_API_BASE ?? "http://127.0.0.1:8090/v1")
       .replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
 
@@ -964,10 +845,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     let routerReachable = false;
     let routerError: string | null = null;
     try {
-      const r = await fetch(`${localBase}/models`, {
-        headers: inferenceAuthHeaders(),
-        signal: AbortSignal.timeout(2000),
-      });
+      const r = await fetch(`${localBase}/models`, { signal: AbortSignal.timeout(2000) });
       routerReachable = r.ok;
       if (!r.ok) routerError = `HTTP ${r.status}`;
     } catch (e: unknown) {
@@ -1077,88 +955,6 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
       router_control_error:         routerCtrlError ?? undefined,
       hints,
     };
-  });
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // ARCANODE GATEWAY — live inference check
-  // ─────────────────────────────────────────────────────────────────────────
-
-  // POST /api/custom/arcanode-test  { model?, api_base? }
-  // Sends one tiny completion through the same resolution path a real chat uses
-  // (resolveModelEndpoint) and reports which upstream actually answered.
-  // This is how the Settings page proves a call reached llama.cpp on c01 rather
-  // than silently falling back to a cloud model.
-  app.post("/api/custom/arcanode-test", async ({ body, set }: any) => {
-    const { model, api_base } = (body ?? {}) as { model?: string; api_base?: string };
-
-    const ep = resolveModelEndpoint("base", {
-      PROCESSING_MODE: "local",
-      LOCAL_BASE_PROVIDER: ARCANODE_LOCAL_PROVIDER,
-      LOCAL_BASE_MODEL: model || undefined,
-      LOCAL_ARCANODE_API_BASE: api_base || undefined,
-    });
-
-    if (!ep.apiKey) {
-      set.status = 400;
-      return {
-        success: false,
-        requested_model: ep.model,
-        endpoint: ep.url,
-        error: "No gateway key configured — set ARCANODE_API_KEY (or LOCAL_API_KEY / MODEL_API_KEY) in backend/.env",
-      };
-    }
-
-    const started = Date.now();
-    try {
-      const res = await fetch(ep.url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${ep.apiKey}` },
-        body: JSON.stringify({
-          model: ep.model,
-          messages: [{ role: "user", content: "Reply with exactly: OK" }],
-          max_tokens: 8,
-          temperature: 0,
-        }),
-        signal: AbortSignal.timeout(90_000),
-      });
-      const text = await res.text();
-      const latencyMs = Date.now() - started;
-
-      if (!res.ok) {
-        set.status = 502;
-        return {
-          success: false,
-          requested_model: ep.model,
-          endpoint: ep.url,
-          status: res.status,
-          latency_ms: latencyMs,
-          error: text.slice(0, 300),
-        };
-      }
-
-      const data = JSON.parse(text);
-      const served = data?.model ?? null;
-      return {
-        success: true,
-        requested_model: ep.model,
-        served_model: served,
-        // freellmapi echoes the upstream GGUF path for our own llama.cpp, which
-        // is the only reliable proof the call stayed on c01.
-        served_local: typeof served === "string" && served.includes(".gguf"),
-        endpoint: ep.url,
-        latency_ms: latencyMs,
-        reply: data?.choices?.[0]?.message?.content?.trim()?.slice(0, 80) ?? "",
-      };
-    } catch (e: unknown) {
-      set.status = 502;
-      return {
-        success: false,
-        requested_model: ep.model,
-        endpoint: ep.url,
-        latency_ms: Date.now() - started,
-        error: e instanceof Error ? e.message : String(e),
-      };
-    }
   });
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -1359,17 +1155,6 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
       set.status = 400;
       return { success: false, error: "apply-model-config is only meaningful in local mode" };
     }
-    // Offline target on the Arcanode gateway — there is no GPU stack to swap.
-    // The frontend hides the Apply button for this provider; this guard keeps
-    // stale clients from triggering SSH/script restarts anyway.
-    if (isArcanodeProvider(effectiveLocalProvider())) {
-      return {
-        success: true,
-        spawned: false,
-        swaps: [],
-        message: "Offline target is the Arcanode gateway — no GPU slot swap needed.",
-      };
-    }
     const {
       flash, brain, ocr,
       flash_temperature, brain_temperature, ocr_temperature,
@@ -1424,10 +1209,10 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     const defaults = {
       processing_mode: processingMode,
       cloud: {
-        model: "gemini-2.0-flash-001",
+        model: ONLINE_CONFIG.BASE_MODEL,
         embedding_model: "gemini-embedding-001",
-        generative_model: "gemini-1.5-flash-latest",
-        api_endpoint: "generativelanguage.googleapis.com",
+        generative_model: ONLINE_CONFIG.COMPLEX_MODEL,
+        api_endpoint: providerHost(ONLINE_CONFIG.BASE_PROVIDER),
       },
       local: {
         ocr_model: "unsloth/DeepSeek-OCR-2",

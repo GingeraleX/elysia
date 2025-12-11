@@ -14,7 +14,7 @@ from elysia.api.dependencies.common import get_user_manager
 from elysia.api.services.user import UserManager
 from elysia.util.parsing import format_dict_to_serialisable
 from elysia.tree.tree import Tree
-from elysia.config import Settings, is_api_key
+from elysia.config import is_api_key
 
 from weaviate.util import generate_uuid5
 
@@ -49,6 +49,12 @@ async def get_tree_config(
 ):
     """
     Get the config for a single tree / conversation.
+
+    The config is the one the conversation is actually using: the chat-level
+    override when the user saved one, otherwise the user's config, which every
+    conversation inherits. The tree is created on demand so the view always has
+    something to show, including for guests and for conversations that have not
+    been used yet on this backend instance.
     """
     logger.debug(f"/get_tree_config API request received")
     logger.debug(f"User ID: {user_id}")
@@ -57,7 +63,8 @@ async def get_tree_config(
     headers = {"Cache-Control": "no-cache"}
 
     try:
-        tree: Tree = await user_manager.get_tree(user_id, conversation_id)
+        await user_manager.ensure_user(user_id)
+        tree: Tree = await user_manager.initialise_tree(user_id, conversation_id)
         config = Config(
             id="tree_config",
             name="Tree Config",
@@ -73,7 +80,12 @@ async def get_tree_config(
         return JSONResponse(content={"error": str(e), "config": {}}, headers=headers)
 
     return JSONResponse(
-        content={"error": "", "config": config.to_json()}, headers=headers
+        content={
+            "error": "",
+            "config": config.to_json(),
+            "overridden": tree._config_modified,
+        },
+        headers=headers,
     )
 
 
@@ -84,8 +96,11 @@ async def new_tree_config(
     user_manager: UserManager = Depends(get_user_manager),
 ):
     """
-    Set the config in a single tree / conversation to the default values (gemini 2.0 flash or environment variables).
-    Any changes will only affect this one tree / conversation.
+    Reset the config of a single tree / conversation to the user's config.
+
+    This drops the chat-level override: the conversation goes back to inheriting
+    the agent configuration and the models from the user's config, instead of
+    running on factory defaults.
 
     Args:
         user_id (str): The user ID.
@@ -96,31 +111,16 @@ async def new_tree_config(
         JSONResponse: A JSON response with the following attributes:
             error (str): An error message. Empty if no error.
             config (dict): A dictionary of the updated config values.
+            overridden (bool): False, the tree inherits the user's config again.
     """
     logger.debug(f"/new_tree_config API request received")
     logger.debug(f"User ID: {user_id}")
     logger.debug(f"Conversation ID: {conversation_id}")
 
     try:
-        tree: Tree = await user_manager.get_tree(user_id, conversation_id)
-
-        settings = Settings()
-        settings.smart_setup()
-
-        tree.configure(
-            **{k: v for k, v in settings.to_json().items() if k != "API_KEYS"}
-        )
-        tree.configure(**settings.to_json()["API_KEYS"])
-
-        tree.change_style("Informative, polite and friendly.")
-        tree.change_agent_description(
-            "You search and query Weaviate to satisfy the user's query, providing a concise summary of the results."
-        )
-        tree.change_end_goal(
-            "You have satisfied the user's query, and provided a concise summary of the results. "
-            "Or, you have exhausted all options available, or asked the user for clarification."
-        )
-        tree.set_branch_initialisation("one_branch")
+        await user_manager.ensure_user(user_id)
+        await user_manager.initialise_tree(user_id, conversation_id)
+        tree: Tree = await user_manager.reset_tree_config(user_id, conversation_id)
 
         config = Config(
             id="tree_config",
@@ -136,7 +136,9 @@ async def new_tree_config(
         logger.exception(f"Error in /new_tree_config API")
         return JSONResponse(content={"error": str(e), "config": {}})
 
-    return JSONResponse(content={"error": "", "config": config.to_json()})
+    return JSONResponse(
+        content={"error": "", "config": config.to_json(), "overridden": False}
+    )
 
 
 @router.post("/{user_id}/{conversation_id}")
@@ -147,20 +149,20 @@ async def change_config_tree(
     user_manager: UserManager = Depends(get_user_manager),
 ):
     """
-    Change the config for a single tree / conversation.
-    The `config` dictionary can contain any of the settings (dict), style, agent_description, end_goal and branch_initialisation.
-    You do not need to specify all the settings, only the ones you wish to change.
+    Change the agent config for a single tree / conversation.
+    The `config` dictionary can contain style, agent_description, end_goal and branch_initialisation.
+    You do not need to specify all of them, only the ones you wish to change.
 
-    Once you change the config, the tree will no longer inherit from the user's config.
-
-    In this case, you cannot change the API keys, it will always inherit from the user's config.
-    Any API keys provided will be ignored.
+    This is an override of the user's config for this conversation only: the
+    agent behaviour moves to the tree, while models, API keys and Weaviate
+    connection settings keep coming from the user's config. Any `settings` in the
+    request are ignored on purpose, so saving the agent configuration never
+    detaches the conversation from the models chosen in Settings.
 
     Args:
         user_id (str): Required. The user ID.
         conversation_id (str): Required. The conversation ID.
         data (Config): Required. Containing the following attributes:
-            settings(dict): Optional. A dictionary of config values to set, follows the same format as the Settings.configure() method.
             style (str): Optional. The writing style of the agent.
             agent_description (str): Optional. The description of the agent.
             end_goal (str): Optional. The end goal of the agent.
@@ -171,6 +173,7 @@ async def change_config_tree(
         JSONResponse: A JSON response with the following attributes:
             error (str): An error message. Empty if no error.
             config (dict): A dictionary of the updated config values.
+            overridden (bool): True, the conversation no longer inherits the agent config.
     """
     logger.debug(f"/change_config_tree API request received")
     logger.debug(f"User ID: {user_id}")
@@ -182,19 +185,14 @@ async def change_config_tree(
     logger.debug(f"Branch initialisation: {data.branch_initialisation}")
 
     try:
-        tree: Tree = await user_manager.get_tree(user_id, conversation_id)
+        await user_manager.ensure_user(user_id)
+        tree: Tree = await user_manager.initialise_tree(user_id, conversation_id)
 
         if data.settings is not None:
-
-            # tree level configs do not include API keys
-            if "wcd_url" in data.settings:
-                del data.settings["wcd_url"]
-
-            api_keys = [key for key in data.settings if is_api_key(key)]
-            for key in api_keys:
-                del data.settings[key]
-
-            tree.configure(**data.settings)
+            logger.debug(
+                "Ignoring settings in /change_config_tree: only the agent configuration "
+                "can be overridden per conversation."
+            )
 
         if data.style is not None:
             tree.change_style(data.style)
@@ -222,7 +220,13 @@ async def change_config_tree(
         logger.exception(f"Error in /change_config_tree API")
         return JSONResponse(content={"error": str(e), "config": {}})
 
-    return JSONResponse(content={"error": "", "config": config.to_json()})
+    return JSONResponse(
+        content={
+            "error": "",
+            "config": config.to_json(),
+            "overridden": tree._config_modified,
+        }
+    )
 
 
 @router.post("/{user_id}/{conversation_id}/{config_id}/load")

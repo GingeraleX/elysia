@@ -46,6 +46,36 @@ function isAdmin(headers: Record<string, string | undefined>): boolean {
   return ["ADMIN", "OWNER", "admin", "owner"].includes(role);
 }
 
+/**
+ * The only part of a theme /public/branding may expose: the white-label block.
+ * Both the domain lookup and the guest lookup answer with exactly these fields,
+ * so the frontend has one payload to merge either way.
+ */
+function publicWhiteLabel(themeJson: string): Record<string, unknown> {
+  let wl: Record<string, any> = {};
+  try {
+    const parsed = JSON.parse(themeJson);
+    wl = parsed?.whiteLabel ?? {};
+  } catch {
+    // Return empty branding rather than failing the page load
+  }
+
+  return {
+    brandName:    wl.brandName    ?? null,
+    logoUrl:      wl.logoUrl      ?? null,
+    faviconUrl:   wl.faviconUrl   ?? null,
+    loginTagline: wl.loginTagline ?? null,
+    supportEmail: wl.supportEmail ?? null,
+    docsUrl:      wl.docsUrl      ?? null,
+    showPoweredBy:     wl.showPoweredBy     ?? true,
+    poweredByText:     wl.poweredByText     ?? null,
+    poweredByLogoUrl:  wl.poweredByLogoUrl  ?? null,
+    showGithubLink:    wl.showGithubLink    ?? true,
+    githubUrl:         wl.githubUrl         ?? null,
+    showDocumentation: wl.showDocumentation ?? true,
+  };
+}
+
 export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService): Elysia {
   const themeService = new ThemeService(weaviateService);
 
@@ -55,13 +85,30 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     //
     // Called by the frontend on every page load BEFORE the user logs in.
     // Resolution order:
-    //   1. ?domain= query param  (useful for dev / testing)
-    //   2. X-Forwarded-Host header (nginx / CDN proxy)
-    //   3. Host header
+    //   1. ?guest=1  — the showcase tenant a guest browses (see /guest/collections)
+    //   2. ?domain= query param  (useful for dev / testing)
+    //   3. X-Forwarded-Host header (nginx / CDN proxy)
+    //   4. Host header
+    //
+    // Guest mode has to be resolved server-side: a guest is a device
+    // fingerprint with no JWT, so the browser cannot name its tenant, and the
+    // demo tenant's primaryDomain is usually unset — a domain lookup would
+    // fall through to the packaged Enviria theme and the guest would keep
+    // "Powered by Weaviate" after the operator turned it off in the Theme
+    // editor. `guest` answers for that tenant instead, in the same shape.
     //
     // Returns ONLY public white-label fields — never tenant IDs, tokens,
     // private config, or any data that could leak across tenants.
     .get("/public/branding", async ({ headers, query }: any) => {
+      if (query?.guest === "1" || query?.guest === "true") {
+        const guestTenantId = await weaviateService.getShowcaseTenantId();
+        const record = guestTenantId ? await themeService.getActiveTheme(guestTenantId) : null;
+        if (!record) {
+          return { found: false, guest: true };
+        }
+        return { found: true, guest: true, ...publicWhiteLabel(record.theme_json) };
+      }
+
       // Resolve incoming domain
       const rawDomain: string =
         (query?.domain as string | undefined) ||
@@ -78,30 +125,15 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
         return { found: false, domain: normaliseDomain(rawDomain) };
       }
 
-      // Parse only the white-label section — never expose tenant_id or full theme
-      let wl: Record<string, unknown> = {};
-      try {
-        const parsed = JSON.parse(record.theme_json);
-        wl = parsed?.whiteLabel ?? {};
-      } catch {
-        // Return empty branding rather than failing the page load
-      }
-
       return {
         found: true,
         domain: normaliseDomain(rawDomain),
-        brandName:    wl.brandName    ?? null,
-        logoUrl:      wl.logoUrl      ?? null,
-        faviconUrl:   wl.faviconUrl   ?? null,
-        loginTagline: wl.loginTagline ?? null,
-        supportEmail: wl.supportEmail ?? null,
-        docsUrl:      wl.docsUrl      ?? null,
-        showPoweredBy:  wl.showPoweredBy  ?? true,
-        showGithubLink: wl.showGithubLink ?? true,
+        ...publicWhiteLabel(record.theme_json),
       };
     }, {
       query: t.Object({
         domain: t.Optional(t.String()),
+        guest: t.Optional(t.String()),
       }),
     })
 

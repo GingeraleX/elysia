@@ -8,9 +8,8 @@
  * All libraries run in Bun/Node — zero webpack, zero browser dependencies.
  *
  * Supported conversions:
- *   application/pdf  (text layer)  → text/plain, one payload per page
- *   application/pdf  (no text)     → image/jpeg pages      (pdftoppm, Linux)
- *   application/pdf  (thin text)   → text AND image for that page (deduped)
+ *   application/pdf  (text layer)  → text/plain chunks   (pdf-parse)
+ *   application/pdf  (image-only)  → image/jpeg pages    (pdftoppm, Linux)
  *   application/pdf                → pass-through as application/pdf  (cloud Gemini)
  *   .docx                          → text/plain          (mammoth)
  *   .xlsx / .xls                   → text/csv per sheet  (xlsx)
@@ -64,13 +63,10 @@ export function normalizeMime(mime: string, filename: string): string {
  * @param mode   "cloud" | "local"
  *               Cloud PDF → pass-through (Gemini handles natively)
  *               Local PDF → text extraction via pdf-parse
- * @param settings  tenant settings — needed to know whether a vision model is
- *               actually reachable (GPU slot vs. gateway) before rendering pages
  */
 export async function preprocessFile(
   file: RawFilePayload,
-  mode: "cloud" | "local" = "local",
-  settings?: Record<string, unknown>
+  mode: "cloud" | "local" = "local"
 ): Promise<RawFilePayload[]> {
   const mime  = normalizeMime(file.mime_type, file.filename);
   const lower = file.filename.toLowerCase();
@@ -87,7 +83,7 @@ export async function preprocessFile(
       return [{ ...normalized, mime_type: "application/pdf" }];
     }
     // Local: try text extraction first; fall back to image conversion (pdftoppm)
-    const result = await extractPdf(normalized, mode, settings);
+    const result = await extractPdf(normalized, mode);
     plog("PREPROCESS_DONE", {
       file: file.filename,
       path: "pdf→local",
@@ -154,11 +150,7 @@ async function loadPdfParseV2(): Promise<{ PDFParse: any; VerbosityLevel: any } 
   }
 }
 
-async function extractPdf(
-  file: RawFilePayload,
-  mode: "cloud" | "local" = "local",
-  settings?: Record<string, unknown>
-): Promise<RawFilePayload[]> {
+async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local"): Promise<RawFilePayload[]> {
   const pdfLib = await loadPdfParseV2();
   if (!pdfLib) {
     console.warn(`[FilePreprocessor] pdf-parse not available — sending raw PDF for ${file.filename}`);
@@ -185,73 +177,106 @@ async function extractPdf(
 
     const fullText: string = result.text?.trim() ?? "";
     const totalPages: number = result.total ?? 1;
-
-    // Page-aligned text: index i must always mean "page i+1", so the render of
-    // the same page can be paired with its text layer instead of guessed.
-    const pages: string[] = (result.pages ?? []).length > 0
-      ? (result.pages as any[]).map((p) => (typeof p.text === "string" ? p.text.trim() : ""))
-      : fullText.split(/\f/).map((t) => t.trim());
-    if (pages.length === 0) pages.push(fullText);
-
-    // Decide per page, not per document: a 40-page dossier with one scanned
-    // table needs a render for that page only.
-    const qualities = pages.map(textQuality);
-    const good = qualities.filter((q) => q === "good").length;
-    const weak = qualities.filter((q) => q === "weak").length;
-    const none = qualities.filter((q) => q === "none").length;
-
-    // Rendering costs seconds per page, so only pay it when a page could read
-    // better as an image AND a vision model is actually reachable (GPU OCR slot
-    // or the gateway — probing :8083 on a gateway tenant is always false).
-    const wantsVision = weak + none > 0;
-    const images = wantsVision && await canReadImages(settings) ? convertPdfToImages(file) : [];
-
-    plog("PDF_PAGE_PLAN", {
-      file: file.filename,
-      pages: pages.length,
-      good,
-      weak,
-      none,
-      rendered: images.length,
-      mode,
-      dualRead: weak > 0 && images.length > 0,
-    });
-
-    if (!fullText && images.length === 0) {
-      console.warn(`[FilePreprocessor] ${file.filename}: no text layer and no renderer — sending raw PDF (expect 0 records)`);
-      plog("PDF_DECISION", { file: file.filename, path: "raw_fallback", reason: "no_text_no_image" }, "warn");
-      return [file];
-    }
-
-    // good  → text only: cheap, exact, and better than a render for prose.
-    // weak  → text AND image: a table that pdf-parse interleaves is often read
-    //          correctly only by vision, and the batch dedupe folds the overlap.
-    // none  → image only: there is no text layer to send.
-    const out: RawFilePayload[] = [];
-    for (let i = 0; i < pages.length; i++) {
-      const text = pages[i] ?? "";
-      const label = pages.length > 1 ? `${file.filename} (Page ${i + 1}/${pages.length})` : file.filename;
-      const image = images[i];
-      const quality = qualities[i];
-
-      if (quality !== "good" && image) out.push({ ...image, filename: label });
-      if (quality === "good" || (quality === "weak" && text.length >= 40) || !image) {
-        if (text.trim()) {
-          out.push({ filename: label, content_b64: Buffer.from(text).toString("base64"), mime_type: "text/plain" });
-        }
-      }
-    }
+    const charDensity = fullText.length / Math.max(1, totalPages);
+    // Fewer than 200 chars/page = likely image-heavy / table-heavy PDF.
+    // Route through pdftoppm → vision model for better structure extraction.
+    const isLowDensity = charDensity < 200;
 
     plog("PDF_DECISION", {
-      file: file.filename, totalPages, payloads: out.length,
-      path: images.length > 0 ? "text+images" : "text_only",
+      file: file.filename,
+      totalPages,
+      charDensity: charDensity.toFixed(0),
+      fullTextLen: fullText.length,
+      isLowDensity,
+      mode,
     });
 
-    if (out.length === 0) {
-      plog("PDF_DECISION", { file: file.filename, path: "raw_fallback", reason: "nothing_extractable" }, "warn");
+    if (!fullText || fullText.length < 10 || isLowDensity) {
+      // No text layer or low density (image-only / scanned / table-heavy PDF).
+      // For local mode: try rendering pages to JPEG via pdftoppm so the vision model
+      // (Qwen3-VL on :8083) gets processable image input instead of raw PDF bytes.
+      if (mode === "local") {
+        // Health check: verify OCR slot is reachable before converting to images.
+        // If OCR slot is down (e.g. ResourcePlanner unloaded it), skip image conversion
+        // and fall back to text extraction.
+        let ocrHealthy = true;
+        try {
+          const { checkSlotHealth } = await import("./IngestionEngine");
+          ocrHealthy = await checkSlotHealth(8083);
+        } catch {
+          // Import or health check failed — assume healthy (best effort)
+        }
+
+        plog("SLOT_HEALTH", { port: 8083, healthy: ocrHealthy });
+
+        if (ocrHealthy) {
+          const images = convertPdfToImages(file);
+          if (images.length > 0) {
+            const reason = isLowDensity
+              ? `low text density (${charDensity.toFixed(0)} chars/page)`
+              : "no text layer";
+            console.log(`[FilePreprocessor] ${file.filename}: ${reason} — converted to ${images.length} image(s) via pdftoppm`);
+            plog("PDF_IMAGES", { file: file.filename, images: images.length, reason });
+            return images;
+          }
+          plog("PDF_IMAGES", { file: file.filename, images: 0, reason: "pdftoppm returned 0 pages" }, "warn");
+        } else {
+          // OCR slot :8083 is down — cannot convert to images.
+          // If we have ANY text (even low density), send it to the text LLM.
+          // Raw PDF bytes decoded as UTF-8 = garbage → model returns 0 records.
+          if (fullText && fullText.length >= 10) {
+            console.warn(
+              `[FilePreprocessor] ${file.filename}: OCR down, using low-density text ` +
+              `(${charDensity.toFixed(0)} chars/page) as best available fallback`
+            );
+            const chunks = chunkText(fullText, 4000);
+            const total = chunks.length;
+            plog("OCR_FALLBACK", { file: file.filename, reason: "ocr_slot_down_but_text_exists", chunks: total, charDensity: charDensity.toFixed(0) }, "warn");
+            return chunks.map((chunk, i) => ({
+              filename:    total > 1 ? `${file.filename} (Page ${i + 1}/${total})` : file.filename,
+              content_b64: Buffer.from(chunk.trim()).toString("base64"),
+              mime_type:   "text/plain",
+            }));
+          }
+          // Truly no text layer AND OCR down → raw PDF is last resort (expect 0 records)
+          console.warn(
+            `[FilePreprocessor] ${file.filename}: no text layer + OCR down — ` +
+            `raw fallback (expect 0 records; start Ingest mode to fix)`
+          );
+          plog("OCR_FALLBACK", { file: file.filename, reason: "no_text_and_ocr_down_raw_fallback" }, "warn");
+          return [file];
+        }
+      }
+      console.warn(`[FilePreprocessor] ${file.filename}: no text layer — falling back to raw PDF`);
+      plog("PDF_DECISION", { file: file.filename, path: "raw_fallback", reason: "no_text_layer_cloud_mode" }, "warn");
       return [file];
     }
-    return out;
+
+    // Use per-page text from result.pages when available (preserves page boundaries)
+    const pageTexts: string[] = (result.pages ?? [])
+      .map((p: any) => (typeof p.text === "string" ? p.text.trim() : ""))
+      .filter((t: string) => t.length > 0);
+
+    if (pageTexts.length > 0) {
+      const total = pageTexts.length;
+      plog("PDF_TEXT", { file: file.filename, path: "per_page", pages: total });
+      return pageTexts.map((text: string, i: number) => ({
+        filename:    total > 1 ? `${file.filename} (Page ${i + 1}/${total})` : file.filename,
+        content_b64: Buffer.from(text).toString("base64"),
+        mime_type:   "text/plain",
+      }));
+    }
+
+    // Fallback: split full text on form-feed or chunk by size
+    const pageSplit = fullText.split(/\f/).filter((t) => t.trim().length > 0);
+    const chunks = pageSplit.length > 1 ? pageSplit : chunkText(fullText, 4000);
+    const total2 = chunks.length;
+    plog("PDF_TEXT", { file: file.filename, path: "chunked", chunks: total2, fullTextLen: fullText.length });
+    return chunks.map((chunk, i) => ({
+      filename:    total2 > 1 ? `${file.filename} (Page ${i + 1}/${total2})` : file.filename,
+      content_b64: Buffer.from(chunk.trim()).toString("base64"),
+      mime_type:   "text/plain",
+    }));
 
   } catch (e: unknown) {
     console.warn(
@@ -264,51 +289,6 @@ async function extractPdf(
       if (images.length > 0) return images;
     }
     return [file];
-  }
-}
-
-// ─── PDF page quality — text layer vs. render ───────────────────────────────
-
-type TextQuality = "good" | "weak" | "none";
-
-/**
- * How much can a text model get out of this page?
- *
- *   none → no usable text layer (scanned page): the render is the only source.
- *   weak → text exists but is thin or junk-laden — table dumps, ligature soup,
- *          two-column layouts that pdf-parse interleaves. Read both ways and
- *          let the record dedupe decide.
- *   good → dense, clean text: a render would only add OCR noise.
- */
-function textQuality(raw: string): TextQuality {
-  const text = raw.trim();
-  if (text.length < 40) return "none";
-  const len = text.length;
-  const words = (text.match(/[\p{L}\p{N}]/gu) ?? []).length;
-  const junk = (text.match(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD]/g) ?? []).length;
-  if (junk / len > 0.02) return "weak";
-  if (len < 200) return "weak";
-  if (words / len < 0.45) return "weak";
-  return "good";
-}
-
-/**
- * Is there anything on the other end that can read an image?
- *
- * Two very different answers: a GPU stack needs the OCR slot up, a gateway
- * tenant ships the page to a hosted multimodal model. Probing :8083 with no
- * settings made every gateway deployment believe vision was down.
- */
-async function canReadImages(settings?: Record<string, unknown>): Promise<boolean> {
-  try {
-    const { checkSlotHealth, usesGatewayExtraction } = await import("./IngestionEngine");
-    if (usesGatewayExtraction(settings)) return true;
-    const healthy = await checkSlotHealth(8083, settings);
-    plog("SLOT_HEALTH", { port: 8083, healthy });
-    return healthy;
-  } catch {
-    // Import or probe failed — assume it works and let extraction report.
-    return true;
   }
 }
 

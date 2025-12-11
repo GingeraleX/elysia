@@ -4,6 +4,8 @@ import { cors } from "@elysiajs/cors";
 import * as bcrypt from "bcrypt";
 import { WeaviateService } from "./weaviate/service";
 import { createSettingsRoutes } from "./routes/settings";
+import { createAdminUsersRoutes } from "./routes/admin-users";
+import { createModelCatalogRoutes } from "./routes/model-catalog";
 import { createThemeRoutes } from "./routes/theme";
 import { createSystemConfigRoutes } from "./routes/system-config";
 import createCollectionRoutes from "./routes/collections";
@@ -11,21 +13,24 @@ import createDataImportRoutes from "./routes/data-import";
 import createFeedbackRoutes from "./routes/feedback";
 import createUtilRoutes from "./routes/util";
 import createToolsRoutes from "./routes/tools";
+import { createDiagnosticsRoutes } from "./routes/diagnostics";
 import { createApiRoutes, applyModelConfig, syncSlotState, processingMode, stackMode } from "./routes/api";
-import createTreeConfigRoutes from "./routes/tree-config";
+import createTreeConfigRoutes, { peekTreeConfig } from "./routes/tree-config";
 import createDbRoutes from "./routes/db";
 import { buildModelsResponse } from "./services/modelRegistry";
-import { buildSystemMessage } from "./services/brain/BrainService";
+import { buildSystemMessage, type AgentPersona } from "./services/brain/BrainService";
 import type { EnvRecord } from "./services/brain/BrainService";
 import { decideIntent } from "./services/AgentService";
-import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, stripThinkingBlocks, type ExtractedRecord } from "./services/ingestion/IngestionEngine";
+import { searchWeb, buildWebSearchContext, toWebSourceCard, isWebSearchConfigured, type WebSearchResult } from "./services/SearxngService";
+import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/IngestionEngine";
+import { sanitizeTitle } from "./services/ConversationTitle";
+import { retrievalQuery } from "./services/queryContext";
 import { preprocessFile } from "./services/ingestion/FilePreprocessor";
-import { dedupeRecords } from "./services/ingestion/SemanticChunker";
 import { analyseCollection } from "./services/CollectionAnalysisService";
 import { EmbeddingService, embeddingService } from "./services/EmbeddingService";
 import { setIngestionActive } from "./services/slotState";
 import type { ProcessingMode } from "./services/modelRegistry";
-import { LOCAL_ROUTER_BASE_URL, resolveLocalModel, resolveCloudModel, resolveEmbedModel, resolveModelEndpoint, getMaxOutputTokens, LOCAL_EMBED_MODELS, CLOUD_EMBED_MODELS, isArcanodeProvider } from "./services/modelRegistry";
+import { LOCAL_ROUTER_BASE_URL, resolveLocalModel, resolveCloudModel, resolveEmbedModel, resolveModelEndpoint, getMaxOutputTokens, LOCAL_EMBED_MODELS, CLOUD_EMBED_MODELS } from "./services/modelRegistry";
 import type { ModelEndpoint } from "./services/modelRegistry";
 import {
   defaultBackendConfig,
@@ -36,13 +41,10 @@ import type { FrontendConfig } from "./config/defaults";
 
 import prisma from "./services/prisma";
 import { toWeaviateClassName } from "./services/collectionNameUtils";
-import {
-  buildRecordProperties,
-  ensureCollectionSchema,
-} from "./weaviate/collectionSchema";
-import weaviate from "weaviate-ts-client";
 import { plog, plogSection, fmtBytes, b64Bytes } from "./services/PipelineLogger";
 import { detectLocale, getMessages } from "./locales";
+import { isSuperAdminEmail } from "./middleware/super-admin";
+import { consumeGuestMessage, clientIp } from "./services/guestQuota";
 
 // Validate JWT_SECRET at startup — fail fast, never use a default
 const jwtSecret = process.env.JWT_SECRET;
@@ -58,7 +60,8 @@ const weaviateService = new WeaviateService();
 // ── Smart conversation recall helper ────────────────────────────────────────
 // Only injects history when the user's query references prior context
 // (pronouns, "again", "continue", "that", etc.). Fresh questions get 0 history tokens.
-const REFERENTIAL_PATTERNS = /\b(that|this|those|these|it|they|them|again|continue|more|previous|earlier|above|before|last|you said|you mentioned|follow.?up)\b/i;
+const REFERENTIAL_PATTERNS =
+  /\b(that|this|those|these|it|they|them|again|continue|more|previous|earlier|above|before|last|you said|you mentioned|follow.?up|the others?|the differences?|differences? between|compared?)\b/i;
 
 function buildConversationMessages(
   query: string,
@@ -314,7 +317,11 @@ const app = new Elysia()
       const tenantId = `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
       const tenantName = company_name || email.split("@")[0];
 
-      // Create user in PostgreSQL with tenantId
+      // Create user in PostgreSQL with tenantId.
+      // `status` starts PENDING: registration is open to the internet, so a new
+      // account cannot reach any AI feature (or GPU budget) until an OWNER
+      // approves it. Allowlisted super-admins skip the queue.
+      const autoApproved = isSuperAdminEmail(email);
       const user = await prisma.user.create({
         data: {
           email,
@@ -322,6 +329,9 @@ const app = new Elysia()
           name: tenantName,
           tenantId: tenantId,
           role: "ADMIN",
+          status: autoApproved ? "APPROVED" : "PENDING",
+          approvedAt: autoApproved ? new Date() : null,
+          approvedBy: autoApproved ? "allowlist" : null,
         },
       });
 
@@ -354,7 +364,10 @@ const app = new Elysia()
 
       return {
         success: true,
-        message: msg.auth.registrationSuccessful,
+        // The UI renders `message` verbatim, so a pending signup explains itself
+        // without needing a new screen.
+        message: autoApproved ? msg.auth.registrationSuccessful : msg.auth.registrationPending,
+        status: user.status,
         tenant_id: tenantId,
         user_id: user.id,
         user: {
@@ -421,9 +434,43 @@ const app = new Elysia()
         };
       }
 
+      // ── Approval gate ──────────────────────────────────────────────────
+      // A self-registered account cannot sign in until a super-admin approves
+      // it. Allowlisted emails auto-approve here too, which heals accounts that
+      // were created before this gate existed.
+      let accountStatus = String(user.status || "APPROVED").toUpperCase();
+      if (isSuperAdminEmail(user.email) && accountStatus !== "APPROVED") {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { status: "APPROVED", approvedAt: new Date(), approvedBy: "allowlist" },
+        });
+        accountStatus = "APPROVED";
+      }
+      if (accountStatus !== "APPROVED") {
+        set.status = 403;
+        return {
+          success: false,
+          status: accountStatus,
+          message:
+            accountStatus === "REJECTED"
+              ? msg.auth.accountRejected
+              : msg.auth.accountPending,
+        };
+      }
+
       // Get user's tenant - prefer PostgreSQL, fallback to Weaviate
       let primaryTenantId = user.tenantId;
       let userRole = user.role || "USER";
+
+      // Super-admin allowlist always holds OWNER — force-promote on login
+      // (this is the only path to the Users & Roles management screens)
+      if (isSuperAdminEmail(user.email) && userRole !== "OWNER") {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { role: "OWNER" },
+        });
+        userRole = "OWNER";
+      }
       
       // If no tenantId in PostgreSQL, check Weaviate (for legacy users)
       if (!primaryTenantId) {
@@ -439,12 +486,15 @@ const app = new Elysia()
         }
       }
 
-      // Create JWT token
+      // Create JWT token. `exp` is mandatory: tokens used to be issued with no
+      // expiry at all, so a leaked token stayed valid forever.
+      const tokenTtlHours = Math.max(1, parseInt(process.env.JWT_TTL_HOURS ?? "24", 10) || 24);
       const token = await jwt.sign({
         userId: user.id,
         email: user.email,
         tenantId: primaryTenantId,
         role: userRole,
+        exp: Math.floor(Date.now() / 1000) + tokenTtlHours * 3600,
       });
 
       set.status = 200;
@@ -452,7 +502,7 @@ const app = new Elysia()
         success: true,
         access_token: token,
         token_type: "Bearer",
-        expires_in: 3600,
+        expires_in: tokenTtlHours * 3600,
         user: {
           id: user.id,
           email: user.email,
@@ -663,6 +713,10 @@ const app = new Elysia()
       // Mirrors the tree structure returned by remote/elysia init/tree/:user_id/:conversation_id
       // FlowDisplay uses this as base_tree; updateTree() traverses it on each tree_update message.
       // Node IDs must match the decision keys used in /ws/query tree_update payloads.
+      // Registered tools are unique per branch: React Flow maps React nodes by
+      // id, so duplicated ids (every branch used to own a "text_response"
+      // child) made the flow view highlight the wrong Write Response node and
+      // broke the turn-to-turn leaf lookup.
       const baseTree = {
         id: "root",
         name: "Query Router",
@@ -688,19 +742,10 @@ const app = new Elysia()
             reasoning: "",
             branch: false,
             options: {
-              text_response: {
-                id: "text_response",
+              query_text_response: {
+                id: "query_text_response",
                 name: "Write Response",
                 description: "Generates a direct answer from the retrieved documents",
-                instruction: "",
-                reasoning: "",
-                branch: false,
-                options: {},
-              },
-              cited_summarize: {
-                id: "cited_summarize",
-                name: "Cited Summarize",
-                description: "Generates a response with inline citations to source documents",
                 instruction: "",
                 reasoning: "",
                 branch: false,
@@ -716,8 +761,8 @@ const app = new Elysia()
             reasoning: "",
             branch: false,
             options: {
-              text_response: {
-                id: "text_response",
+              aggregate_text_response: {
+                id: "aggregate_text_response",
                 name: "Write Response",
                 description: "Summarises the aggregated statistics",
                 instruction: "",
@@ -735,8 +780,8 @@ const app = new Elysia()
             reasoning: "",
             branch: false,
             options: {
-              text_response: {
-                id: "text_response",
+              visualize_text_response: {
+                id: "visualize_text_response",
                 name: "Write Response",
                 description: "Describes the visualised data in natural language",
                 instruction: "",
@@ -754,10 +799,33 @@ const app = new Elysia()
             reasoning: "",
             branch: false,
             options: {
-              text_response: {
-                id: "text_response",
+              retrieve_structured_text_response: {
+                id: "retrieve_structured_text_response",
                 name: "Write Response",
                 description: "Generates context around the retrieved records",
+                instruction: "",
+                reasoning: "",
+                branch: false,
+                options: {},
+              },
+            },
+          },
+          // Registered whenever the deployment has SearXNG credentials; there is
+          // no UI toggle and the decision agent picks it on its own.
+          web_search: {
+            id: "web_search",
+            name: "Web Search",
+            description:
+              "Searches the live internet through the SearXNG instance (search.arcanode.io) " +
+              "and answers from the pages found, with citations.",
+            instruction: "",
+            reasoning: "",
+            branch: false,
+            options: {
+              web_search_text_response: {
+                id: "web_search_text_response",
+                name: "Write Response",
+                description: "Writes the answer from the web results, with citations",
                 instruction: "",
                 reasoning: "",
                 branch: false,
@@ -1068,16 +1136,8 @@ const app = new Elysia()
       // ── Auto-apply local model config ─────────────────────────────────────
       // When the user saves Settings while in local mode, immediately hot-swap
       // any slots whose model changed — only changed slots are restarted.
-      // Skipped when the offline target is the Arcanode gateway: the model lives
-      // on a remote llama.cpp, so there is no slot to restart and sending its
-      // pinned id to swap_slot.sh would only produce noise.
-      const savedSettings = (backendData?.settings ?? {}) as Record<string, unknown>;
-      const offloadsToArcanode =
-        isArcanodeProvider(savedSettings.LOCAL_BASE_PROVIDER as string | undefined) ||
-        isArcanodeProvider(savedSettings.LOCAL_COMPLEX_PROVIDER as string | undefined);
-
-      if (processingMode === "local" && !offloadsToArcanode) {
-        const s = savedSettings;
+      if (processingMode === "local") {
+        const s = backendData?.settings ?? {};
         // Sync slotState first so applyModelConfig can correctly detect unchanged slots
         syncSlotState(s as Record<string, unknown>);
         const flash = (s.LOCAL_BASE_MODEL    as string | undefined) || undefined;
@@ -1092,8 +1152,6 @@ const app = new Elysia()
             })
             .catch((e) => console.warn("⚠️  applyModelConfig after config save failed:", e));
         }
-      } else if (processingMode === "local" && offloadsToArcanode) {
-        console.log("🌐  Offline target is the Arcanode gateway — GPU slot swap skipped on config save");
       }
 
       // Return the saved config
@@ -1447,6 +1505,8 @@ const app = new Elysia()
   // WS /ws/query — full brain-enhanced query pipeline
   // Mirrors: remote/elysia/elysia/api/routes/query.py process()
   // Message contract: { type:"query", user_id, conversation_id, query_id, query, collection_names, route?, tree_index? }
+  // `web_search` may still arrive from a cached client; it is ignored — the
+  // tool is registered from server config, not from a UI toggle.
   .ws("/ws/query", {
     open(ws) {
       ws.send(JSON.stringify({ type: "connected", status: "ready" }));
@@ -1485,7 +1545,7 @@ const app = new Elysia()
         return;
       }
 
-      const { user_id, conversation_id, query_id, query, collection_names = [], route = "", mimick = false, tree_index: treeIdx = 0, processing_mode: msgMode } = data as {
+      const { user_id, conversation_id, query_id, query, collection_names: request_collection_names = [], route = "", mimick = false, tree_index: treeIdx = 0, processing_mode: msgMode, locale = "" } = data as {
         user_id: string;
         conversation_id: string;
         query_id: string;
@@ -1495,7 +1555,55 @@ const app = new Elysia()
         mimick?: boolean;
         tree_index?: number;
         processing_mode?: string;
+        locale?: string;
       };
+
+      // ── Collection resolution ────────────────────────────────────────────
+      // An empty list is not "search nothing". The chat selector sends [] when it
+      // has nothing selected yet (fresh tab), and it can keep names that were
+      // renamed or dropped after its cached list was built. Retrieval then ran
+      // over zero collections and the model answered "the knowledge base does not
+      // contain documents about that" for data that is plainly there. Resolve to
+      // what the caller can actually see: drop unknown names, and fall back to the
+      // visible set when nothing valid is left.
+      let collection_names: string[] = Array.isArray(request_collection_names)
+        ? request_collection_names.filter((n) => typeof n === "string" && n.trim()).map((n) => n.trim())
+        : [];
+      try {
+        const scopeTenant = await weaviateService.resolveTenantForUser(user_id);
+        if (scopeTenant) {
+          const visible: string[] = (await weaviateService.getTenantCollections(scopeTenant))
+            .map((c: any) => c.weaviate_collection_name || c.name)
+            .filter(Boolean);
+          const visibleSet = new Set(visible);
+          const kept = collection_names.filter((n) => visibleSet.has(n));
+          const dropped = collection_names.filter((n) => !visibleSet.has(n));
+          if (dropped.length > 0) {
+            console.warn(`[query] dropping ${dropped.length} collection(s) not visible to ${user_id}: ${dropped.join(", ")}`);
+          }
+          if (kept.length === 0 && visible.length > 0) {
+            console.log(`[query] no usable collection selected — defaulting to all ${visible.length} visible: ${visible.join(", ")}`);
+            collection_names = visible;
+          } else {
+            collection_names = kept;
+          }
+        }
+      } catch (scopeErr) {
+        // Never break chat over this — keep whatever the client sent.
+        console.warn("[query] collection scope resolution failed:", (scopeErr as Error).message);
+      }
+
+      // Wall-clock start of the turn. Persisted with the answer so the
+      // evaluation view can report how long the query took.
+      const queryStartedAt = Date.now();
+
+      // UI locale sent by the frontend (SocketContext.sendQuery) — every
+      // user-facing status/error in this pipeline resolves through it,
+      // mirroring the /ws/process_collection precedent. The same value is handed
+      // to the system prompt so the answer language follows the interface rather
+      // than whatever language the question happened to be typed in.
+      const uiLocale = detectLocale(locale);
+      const wsMsg = getMessages(uiLocale);
 
       // Honour the per-message processing_mode if provided by the frontend.
       // Falls back to the module-level processingMode (set by the mode toggle) when absent.
@@ -1509,16 +1617,53 @@ const app = new Elysia()
         conversation_id,
         mode: effectiveMode,
         collections: collection_names.join(", ") || "(none)",
+        webSearchAvailable: isWebSearchConfigured(),
         queryLen: query.length,
         queryPreview: query.slice(0, 80),
       });
 
       if (!user_id || !query) {
-        send({ type: "error", id: "", user_id: user_id || "", conversation_id: conversation_id || "", query_id: query_id || "", payload: { text: "user_id and query are required" } });
+        send({ type: "error", id: "", user_id: user_id || "", conversation_id: conversation_id || "", query_id: query_id || "", payload: { text: wsMsg.chat.userIdQueryRequired } });
         return;
       }
 
-      send({ type: "status", id: query_id, user_id, conversation_id, query_id, payload: { text: "Thinking…", error: "" } });
+      // ── Guest quota ─────────────────────────────────────────────────────
+      // `user_id` is a device fingerprint for unauthenticated visitors and a
+      // real UUID for signed-in ones. Only the latter exists in Postgres, so a
+      // lookup miss means "guest" — capped per device AND per client IP. A row
+      // that exists but is no longer APPROVED (revoked after login, still
+      // holding an unexpired JWT) is capped the same way.
+      try {
+        const knownUser = await prisma.user.findUnique({
+          where: { id: user_id },
+          select: { id: true, status: true },
+        });
+        const approved =
+          !!knownUser &&
+          String(knownUser.status || "APPROVED").toUpperCase() === "APPROVED";
+        if (!approved) {
+          const ip = clientIp((ws as any)?.data?.request?.headers);
+          const quota = await consumeGuestMessage({ prisma, fingerprint: user_id, ip });
+          if (!quota.allowed) {
+            plog("GUEST_LIMIT", { used: quota.used, limit: quota.limit, scope: quota.scope }, "warn");
+            send({
+              type: "error", id: query_id, user_id, conversation_id, query_id,
+              payload: {
+                text: wsMsg.chat.guestLimitReached
+                  .replace("{limit}", String(quota.limit))
+                  .replace("{resets}", quota.resetsAt.slice(11, 16)),
+                error: "guest_limit_reached",
+              },
+            });
+            return;
+          }
+        }
+      } catch (quotaErr) {
+        // Never break chat because the counter failed.
+        console.warn("[guest-quota] check failed, allowing request:", (quotaErr as Error).message);
+      }
+
+      send({ type: "status", id: query_id, user_id, conversation_id, query_id, payload: { text: wsMsg.chat.statusThinking, error: "" } });
 
       // ── NER pre-response (immediate, no LLM needed) ──────────────────────
       // Simple regex NER — same logic as POST /util/ner
@@ -1541,18 +1686,43 @@ const app = new Elysia()
       //   - azure per-deployment URL → reads MODEL_API_BASE
       //   - ollama / no-key providers → no key, local URL
       let rawSettings: Record<string, unknown> | undefined;
+      // Agent persona (style / description / end goal) — the TS counterpart of
+      // the Python tree's Atlas. The Settings config seeds it; the per-chat
+      // panel (POST /tree/config) overrides it. /ws/query injects both into
+      // the answering prompt via buildSystemMessage.
+      let agentPersona: AgentPersona = {};
       try {
-        const tenants = await weaviateService.getUserTenants(user_id);
-        if (tenants.length > 0) {
-          const configs = await weaviateService.getTenantConfigs(tenants[0].tenant_id);
+        // Guests carry only a device fingerprint — getUserTenants comes back
+        // empty, so fall back to the showcase tenant (resolveTenantForUser), the
+        // same tenant /init/tree and /guest/collections use. Without this a
+        // guest in local mode hits the dead temp_router default → ECONNREFUSED.
+        const tenantId = await weaviateService.resolveTenantForUser(user_id);
+        if (tenantId) {
+          const configs = await weaviateService.getTenantConfigs(tenantId);
           const defaultCfg = configs.find((c: any) => c.is_default) || configs[0];
           if (defaultCfg?.uuid) {
             const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
             rawSettings = loaded?.backend?.settings as Record<string, unknown> | undefined;
+            agentPersona = {
+              style: loaded?.backend?.style ?? "",
+              description: loaded?.backend?.agent_description ?? "",
+              endGoal: loaded?.backend?.end_goal ?? "",
+            };
           }
         }
       } catch {
         // Config unavailable — resolveModelEndpoint falls back to env / LOCAL_CONFIG
+      }
+
+      // Per-conversation override from the chat configuration panel — same
+      // process, so the tree-config module cache is authoritative.
+      const chatConfig = peekTreeConfig(user_id, conversation_id);
+      if (chatConfig) {
+        agentPersona = {
+          style: chatConfig.style ?? agentPersona.style,
+          description: chatConfig.agent_description ?? agentPersona.description,
+          endGoal: chatConfig.end_goal ?? agentPersona.endGoal,
+        };
       }
 
       // base  = fast/cheap model (decisions, NER, titles, suggestions)
@@ -1592,14 +1762,27 @@ const app = new Elysia()
           .join("\n");
       } catch { /* non-fatal */ }
 
+      // Retrieval text for this turn. Follow-ups ("create a sheet of the
+      // differences", "and the others?") carry no subject of their own, so the
+      // previous question is folded in — otherwise retrieval returns unrelated
+      // rows and the answer claims the knowledge base lacks the topic even
+      // though the turn before had it.
+      const previousUserQuery =
+        [...conversationHistory].reverse().find((t) => (t?.role ?? "") === "user")?.content ?? "";
+      const searchQuery = retrievalQuery(query, previousUserQuery);
+
       // In big_brain mode the flash slot (8082) is not running — use the complex endpoint
       // (brain/8081) for intent routing so decideIntent doesn't time out waiting for flash.
       const decisionEp = stackMode === "big_brain" ? complexEp : baseEp;
+      // web_search is registered as a tool whenever this deployment has SearXNG
+      // credentials — the decision agent then routes to the internet on its own.
+      const webSearchAvailable = isWebSearchConfigured();
       const decision = await decideIntent(
         query,
         collection_names.length > 0,
         conversationHistoryText,
-        decisionEp
+        decisionEp,
+        { webSearch: webSearchAvailable, userId: user_id }
       );
 
       plog("INTENT_DECIDED", {
@@ -1614,12 +1797,18 @@ const app = new Elysia()
       // ── Step 1: Tool execution — status → fetch/aggregate → tree_update ──
       // Mirrors: Tool.status sent before each tool runs, TreeUpdate sent after.
       const envRecords: EnvRecord[] = [];
+      // Web search results, when the decision agent routed this turn to the internet.
+      let webResults: WebSearchResult[] = [];
+      let webSearchError = "";
+      // Outcome text shown on the tool node (also persisted, so the flow view of
+      // a reloaded conversation explains the branch the same way it did live).
+      let toolMessage = "";
 
       if (decision.tool === "text_response") {
         // Conversational / identity path — no Weaviate, direct to LLM
         // Mirrors: FakeTextResponse tool (status: "Writing response…")
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: "Writing response…", error: "" } });
+          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "text_response",
             reasoning: decision.reasoning, reset: false } });
@@ -1628,7 +1817,7 @@ const app = new Elysia()
         // Aggregation path — mirrors Aggregate tool (status: "Aggregating…")
         // Fetches larger page and lets the LLM summarize statistics.
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: "Aggregating…", error: "" } });
+          payload: { text: wsMsg.chat.statusAggregating, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "aggregate",
             reasoning: decision.reasoning, reset: false } });
@@ -1638,7 +1827,7 @@ const app = new Elysia()
             plog("RAG_RETRIEVE", { tool: "aggregate", collection: colName, pageSize: 50 });
             const retrieveTs = Date.now();
             const { items } = await weaviateService.getPaginatedCollectionData({
-              collection_name: colName, page_size: 50, query,
+              collection_name: colName, page_size: 50, query: searchQuery,
             });
             plog("RAG_RETRIEVE_DONE", { tool: "aggregate", collection: colName, records: items.length, durationMs: Date.now() - retrieveTs });
             for (const item of items) envRecords.push(item as EnvRecord);
@@ -1653,17 +1842,18 @@ const app = new Elysia()
           }
         }
 
+        toolMessage = wsMsg.chat.reasoningAggregated.replace("{records}", String(envRecords.length));
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "aggregate", tree_index: treeIdx, decision: "text_response",
-            reasoning: `Aggregated ${envRecords.length} record(s).`, reset: false } });
+          payload: { node: "aggregate", tree_index: treeIdx, decision: "aggregate_text_response",
+            reasoning: toolMessage, reset: false } });
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: "Writing response…", error: "" } });
+          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
 
       } else if (decision.tool === "visualize") {
         // Visualize path — mirrors Visualise tool (status: "Visualizing…")
         // Fetches records, tries to build a bar chart; falls back to table.
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: "Visualizing…", error: "" } });
+          payload: { text: wsMsg.chat.statusVisualizing, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "visualize",
             reasoning: decision.reasoning, reset: false } });
@@ -1673,7 +1863,7 @@ const app = new Elysia()
             plog("RAG_RETRIEVE", { tool: "visualize", collection: colName, pageSize: 40 });
             const retrieveTs = Date.now();
             const { items } = await weaviateService.getPaginatedCollectionData({
-              collection_name: colName, page_size: 40, query,
+              collection_name: colName, page_size: 40, query: searchQuery,
             });
             plog("RAG_RETRIEVE_DONE", { tool: "visualize", collection: colName, records: items.length, durationMs: Date.now() - retrieveTs });
             for (const item of items) envRecords.push(item as EnvRecord);
@@ -1698,17 +1888,20 @@ const app = new Elysia()
           }
         }
 
+        toolMessage = wsMsg.chat.reasoningVisualized
+          .replace("{records}", String(envRecords.length))
+          .replace("{collections}", String(collection_names.length));
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "visualize", tree_index: treeIdx, decision: "text_response",
-            reasoning: `Visualized ${envRecords.length} record(s) from ${collection_names.length} collection(s).`, reset: false } });
+          payload: { node: "visualize", tree_index: treeIdx, decision: "visualize_text_response",
+            reasoning: toolMessage, reset: false } });
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: "Writing response…", error: "" } });
+          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
 
       } else if (decision.tool === "retrieve_structured") {
         // Structured retrieval — mirrors Base.query tool (status: "Retrieving…")
         // Returns records as typed cards: tickets, products, documents, messages, conversations.
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: "Retrieving…", error: "" } });
+          payload: { text: wsMsg.chat.statusRetrieving, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "retrieve_structured",
             reasoning: decision.reasoning, reset: false } });
@@ -1719,7 +1912,7 @@ const app = new Elysia()
             plog("RAG_RETRIEVE", { tool: "retrieve_structured", collection: colName, pageSize: 20, resultType });
             const retrieveTs = Date.now();
             const { items } = await weaviateService.getPaginatedCollectionData({
-              collection_name: colName, page_size: 20, query,
+              collection_name: colName, page_size: 20, query: searchQuery,
             });
             plog("RAG_RETRIEVE_DONE", { tool: "retrieve_structured", collection: colName, records: items.length, resultType, durationMs: Date.now() - retrieveTs });
             for (const item of items) envRecords.push(item as EnvRecord);
@@ -1740,16 +1933,76 @@ const app = new Elysia()
           }
         }
 
+        toolMessage = wsMsg.chat.reasoningRetrievedAs
+          .replace("{records}", String(envRecords.length))
+          .replace("{type}", resultType);
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "retrieve_structured", tree_index: treeIdx, decision: "text_response",
-            reasoning: `Retrieved ${envRecords.length} record(s) as ${resultType}.`, reset: false } });
+          payload: { node: "retrieve_structured", tree_index: treeIdx, decision: "retrieve_structured_text_response",
+            reasoning: toolMessage, reset: false } });
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: "Writing response…", error: "" } });
+          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
+
+      } else if (decision.tool === "web_search") {
+        // Web search path — the decision agent chose the internet for this turn.
+        // SearXNG is called from here, never from the browser: the instance is
+        // gated by Basic auth and its credential must not leave the server.
+        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
+          payload: { text: wsMsg.chat.statusSearchingWeb, error: "" } });
+
+        const searchTs = Date.now();
+        const outcome = await searchWeb(query, { locale: uiLocale });
+        webResults = outcome.results;
+        webSearchError = outcome.error;
+        plog("WEB_SEARCH", {
+          query: query.slice(0, 100),
+          results: webResults.length,
+          error: webSearchError || undefined,
+          durationMs: Date.now() - searchTs,
+        }, webSearchError ? "warn" : "info");
+
+        // The tree update follows the search because its reasoning is the search
+        // itself — what was sent to SearXNG and how many pages came back. That
+        // text is what the node's details panel shows; a generic "route chosen"
+        // line would leave the new branch unexplained in the flow view.
+        // Truncated: the panel is 24rem wide.
+        const searchedFor = query.length > 80 ? `${query.slice(0, 77)}…` : query;
+        const searchReasoning = (webResults.length > 0
+          ? wsMsg.chat.reasoningWebSearched.replace("{results}", String(webResults.length))
+          : wsMsg.chat.reasoningWebNone
+        ).replace("{query}", () => searchedFor);
+        toolMessage = searchReasoning;
+        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
+          payload: { node: "root", tree_index: treeIdx, decision: "web_search",
+            reasoning: searchReasoning,
+            reset: false } });
+
+        if (webSearchError) {
+          // Degrade, don't break: the answer is written from the model's own
+          // knowledge and the user is told the web was unavailable.
+          send({ type: "status", id: query_id, user_id, conversation_id, query_id,
+            payload: { text: wsMsg.chat.webSearchFailed.replace("{error}", webSearchError.slice(0, 120)), error: webSearchError } });
+        }
+
+        // Source cards — one per page, so the answer's citations are inspectable.
+        if (webResults.length > 0) {
+          send({ type: "result", id: `web-${query_id}`, user_id, conversation_id, query_id,
+            payload: { type: "document", objects: webResults.map(toWebSourceCard),
+              metadata: { collection_name: "Web", query_text: query,
+                return_type: "objects", output_type: "original" } } });
+        }
+
+        // Marks the branch complete so consecutive turns link up in the flow.
+        // No reasoning here: the tool node above already carries the outcome.
+        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
+          payload: { node: "web_search", tree_index: treeIdx, decision: "web_search_text_response",
+            reasoning: "", reset: false } });
+        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
+          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
 
       } else {
         // "query" path — mirrors Query tool (status: "Querying…") + Retrieval objects
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: "Querying…", error: "" } });
+          payload: { text: wsMsg.chat.statusQuerying, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "query",
             reasoning: decision.reasoning, reset: false } });
@@ -1762,7 +2015,7 @@ const app = new Elysia()
         try {
           const embedModelId = resolveEmbedModel("local", rawSettings ?? {});
           const embedTs = Date.now();
-          const vecs = await EmbeddingService.forModel(embedModelId).embed([query]);
+          const vecs = await EmbeddingService.forModel(embedModelId).embed([searchQuery]);
           queryVector = vecs[0];
           plog("QUERY_EMBED_DONE", { model: embedModelId, dims: queryVector?.length, durationMs: Date.now() - embedTs });
         } catch (embedErr) {
@@ -1772,12 +2025,15 @@ const app = new Elysia()
 
         for (const colName of collection_names) {
           try {
-            plog("RAG_RETRIEVE", { tool: "query", collection: colName, method: "hybrid", limit: 10 });
+            plog("RAG_RETRIEVE", { tool: "query", collection: colName, method: "hybrid", limit: 20 });
             const retrieveTs = Date.now();
             // Use semantic (hybrid) search for RAG — combines BM25 keywords + vector similarity.
             // This returns only the truly relevant records rather than broad BM25 matches.
+            // 20 rather than 10: on a real corpus a specific row (a price, a single incident)
+            // often ranks 11–20 and was silently missing from the context. Local models run
+            // with a 160K window, so the extra records cost nothing.
             const { items } = await weaviateService.semanticSearch({
-              collection_name: colName, query, limit: 10, alpha: 0.6,
+              collection_name: colName, query: searchQuery, limit: 20, alpha: 0.6,
               queryVector,
             });
             plog("RAG_RETRIEVE_DONE", { tool: "query", collection: colName, records: items.length, method: "hybrid", durationMs: Date.now() - retrieveTs });
@@ -1795,7 +2051,7 @@ const app = new Elysia()
             plog("RAG_RETRIEVE_ERROR", { tool: "query", collection: colName, error: errMsg }, "error");
             // Surface search errors as status warnings so the user knows why data is missing
             send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-              payload: { text: `⚠ Search failed for collection "${colName}": ${errMsg.slice(0, 120)}`, error: errMsg } });
+              payload: { text: wsMsg.chat.searchFailed.replace("{collection}", colName).replace("{error}", errMsg.slice(0, 120)), error: errMsg } });
           }
         }
 
@@ -1804,30 +2060,41 @@ const app = new Elysia()
           plog("RAG_EMPTY", { collections: collection_names, query: query.slice(0, 100) }, "warn");
         }
 
+        toolMessage = wsMsg.chat.reasoningRetrieved
+          .replace("{records}", String(envRecords.length))
+          .replace("{collections}", String(collection_names.length));
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "query", tree_index: treeIdx, decision: "text_response",
-            reasoning: `Retrieved ${envRecords.length} record(s) from ${collection_names.length} collection(s).`,
+          payload: { node: "query", tree_index: treeIdx, decision: "query_text_response",
+            reasoning: toolMessage,
             reset: false } });
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: "Writing response…", error: "" } });
+          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
       }
 
       // ── Build LLM system message from retrieved records ───────────────────
       // For retrieve_structured, the data has already been sent to the frontend
       // as a typed result message — tell the LLM NOT to emit a display_payload
       // block to avoid rendering the table twice.
-      const systemMessage =
-        buildSystemMessage(envRecords) +
-        (decision.tool === "retrieve_structured"
-          ? "\n\n**IMPORTANT: The records above have already been rendered as a structured display component in the UI. Do NOT include a display_payload or chart_payload code block in your response. Write a concise text-only summary.**"
-          : "");
+      //
+      // A web_search turn has no knowledge-base records at all, so the "no
+      // documents found" notice is suppressed and the pages are passed as the
+      // only context section.
+      const systemMessage = decision.tool === "web_search"
+        ? buildSystemMessage([], uiLocale, agentPersona, {
+            emptyNotice: "",
+            extraContext: buildWebSearchContext(webResults, { query, error: webSearchError }),
+          })
+        : buildSystemMessage(envRecords, uiLocale, agentPersona) +
+          (decision.tool === "retrieve_structured"
+            ? "\n\n**IMPORTANT: The records above have already been rendered as a structured display component in the UI. Do NOT include a display_payload or chart_payload code block in your response. Write a concise text-only summary.**"
+            : "");
 
       // ── Pre-flight: fail fast if no API key is configured ────────────────
       if (!complexEp.apiKey && complexEp.provider !== "local" && complexEp.provider !== "ollama") {
         send({
           type: "error", id: query_id, user_id, conversation_id, query_id,
           payload: {
-            text: `No API key configured for provider **${complexEp.provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.`,
+            text: wsMsg.chat.missingApiKey.replace("{provider}", complexEp.provider),
             error: "missing_api_key",
           },
         });
@@ -1845,13 +2112,28 @@ const app = new Elysia()
       let sawReasoningContentOnly = false;
       let reasoningContentChars = 0;
 
+      // Timeout policy: generous windows for a queued local stack — 5 min to
+      // first byte (the gpu gatekeeper may park the request), 2 min between
+      // stream chunks. The previous single AbortSignal.timeout(60_000) covered
+      // the whole request, so long answers were killed mid-stream at exactly
+      // 60s wall-clock ("The operation timed out. Finished in 1m").
+      const llmAbort = new AbortController();
+      let llmTimer: ReturnType<typeof setTimeout> | undefined;
+      const armLlmTimeout = (ms: number) => {
+        clearTimeout(llmTimer);
+        llmTimer = setTimeout(
+          () => llmAbort.abort(new DOMException("The operation timed out.", "TimeoutError")),
+          ms,
+        );
+      };
+      let llmStreamTimedOut = false;
+
       try {
         // Dynamic max_tokens based on the model's actual context window.
-        // Cap self-hosted chat responses at 2048 tokens — 4096 lets repetition
+        // Cap local-model chat responses at 2048 tokens — 4096 lets repetition
         // collapse loops run for minutes burning tokens on repeated paragraphs.
         // Cloud providers (OpenAI, OpenRouter, Anthropic) keep the full 4096 budget.
-        // Arcanode-local counts as self-hosted: llama.cpp on c01 behind the gateway.
-        const isLocalProvider = complexEp.provider === "local" || complexEp.provider === "ollama" || isArcanodeProvider(complexEp.provider);
+        const isLocalProvider = complexEp.provider === "local" || complexEp.provider === "ollama";
         const chatBudget = isLocalProvider ? 2048 : 4096;
         const chatMaxTokens = getMaxOutputTokens(complexEp.model, "chat", chatBudget);
         const contextRecordCount = envRecords.length;
@@ -1871,6 +2153,7 @@ const app = new Elysia()
         const llmHeaders: Record<string, string> = { "Content-Type": "application/json" };
         if (complexEp.apiKey) llmHeaders["Authorization"] = `Bearer ${complexEp.apiKey}`;
 
+        armLlmTimeout(300_000); // time to first byte (queue wait + prefill)
         const llmRes = await fetch(complexEp.url, {
           method: "POST",
           headers: llmHeaders,
@@ -1906,7 +2189,7 @@ const app = new Elysia()
               ? { repetition_penalty: 1.15, frequency_penalty: 0.1 }
               : {}),
           }),
-          signal: AbortSignal.timeout(60_000),
+          signal: llmAbort.signal,
         });
 
         if (!llmRes.ok || !llmRes.body) {
@@ -1934,6 +2217,7 @@ const app = new Elysia()
         let buffer = "";
 
         while (true) {
+          armLlmTimeout(120_000); // idle: only abort when the stream truly stalls
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
@@ -2003,6 +2287,7 @@ const app = new Elysia()
             }
           }
         }
+        clearTimeout(llmTimer);
         plog("LLM_CALL_DONE", {
           model: complexEp.model,
           durationMs: Date.now() - llmTs,
@@ -2021,10 +2306,40 @@ const app = new Elysia()
           plog("LLM_REASONING_ONLY", { model: complexEp.model, reasoningContentChars, hint: "Model used reasoning_content but no content — thinking mode not disabled" }, "warn");
         }
       } catch (llmErr) {
+        clearTimeout(llmTimer);
         const errMsg = (llmErr as Error).message;
-        plog("LLM_CALL_ERROR", { model: complexEp.model, error: errMsg.slice(0, 200) }, "error");
-        send({ type: "error", id: query_id, user_id, conversation_id, query_id, payload: { text: errMsg, error: errMsg } });
-        return;
+        // Our own abort (connect or idle timeout) sets signal.aborted — handle
+        // it apart from provider/auth errors so a stalled-but-partial answer
+        // keeps whatever was already streamed.
+        if (llmAbort.signal.aborted) {
+          if (fullResponse.trim()) {
+            llmStreamTimedOut = true;
+            plog("LLM_TIMEOUT_PARTIAL", { model: complexEp.model, responseLen: fullResponse.length }, "warn");
+          } else {
+            plog("LLM_CALL_TIMEOUT", { model: complexEp.model, error: errMsg.slice(0, 200) }, "error");
+            send({ type: "error", id: query_id, user_id, conversation_id, query_id, payload: { text: wsMsg.chat.modelTimedOut, error: "model_timeout" } });
+            return;
+          }
+        } else {
+          plog("LLM_CALL_ERROR", { model: complexEp.model, error: errMsg.slice(0, 200) }, "error");
+          send({ type: "error", id: query_id, user_id, conversation_id, query_id, payload: { text: errMsg, error: errMsg } });
+          return;
+        }
+      }
+
+      // Mid-stream timeout with partial content: keep the answer visible and
+      // say it was cut short, before it is finalized/persisted below.
+      if (llmStreamTimedOut) {
+        const cutNote = `\n\n> ⚠️ ${wsMsg.chat.streamCutShort}`;
+        fullResponse += cutNote;
+        send({
+          type: "text",
+          id: query_id,
+          user_id,
+          conversation_id,
+          query_id,
+          payload: { type: "response", metadata: null, objects: [{ text: cutNote }] },
+        });
       }
 
       // ── Fallback: empty response guard ────────────────────────────────────
@@ -2050,8 +2365,16 @@ const app = new Elysia()
           },
         });
       }
+      // The answer is final from here on (title generation and persistence
+      // happen afterwards), so this is the honest end-of-answer timestamp.
+      const answeredAt = Date.now();
       // Final tree_update — mirrors the last TreeUpdate before Completed() in tree.py async_run()
       // reset:true signals end of tree iteration; ConversationContext uses this to push new tree copy
+      // Target the leaf that actually answered. Node ids are unique per branch, so
+      // this cannot land on a sibling the way the old shared "text_response" id
+      // did (which marked Text Response as the chosen path on every turn).
+      const answeredLeafId =
+        decision.tool === "text_response" ? "text_response" : `${decision.tool}_text_response`;
       send({
         type: "tree_update",
         id: query_id,
@@ -2059,7 +2382,7 @@ const app = new Elysia()
         conversation_id,
         query_id,
         payload: {
-          node: "text_response",
+          node: answeredLeafId,
           tree_index: treeIdx,
           decision: "end",
           reasoning: "Response complete.",
@@ -2067,48 +2390,86 @@ const app = new Elysia()
         },
       });
 
-      // ── Generate title on first query ─────────────────────────────────────
-      // Runs AFTER the full response is available so the title can reflect both
-      // the user question AND the AI answer — not just the raw user prompt.
+      // ── Title: generated once on the first turn, preserved afterwards ─────
+      // Generated AFTER the answer so it can name the topic rather than echo the
+      // prompt, and persisted with the transcript below. Persisting it matters:
+      // the transcript used to be saved under the first five words of the latest
+      // query, so the sidebar showed a truncated sentence ("chi ha vinto il")
+      // that also changed on every turn.
+      let storedTitle = "";
+      let previousTurns: any[] = [];
       try {
-        const existing = await weaviateService.loadTree(user_id, conversation_id);
-        const isFirstQuery = !existing || (Array.isArray(existing) && existing.length === 0);
-        if (isFirstQuery) {
+        const meta = await weaviateService.loadConversationMeta(user_id, conversation_id);
+        storedTitle = meta.title ?? "";
+        previousTurns = meta.rebuild;
+      } catch { /* non-fatal: treated as a first turn */ }
+
+      const isFirstQuery = previousTurns.length === 0;
+      let conversationTitle = storedTitle;
+      try {
+        // Generate on the first turn — and whenever the stored title is
+        // unusable (legacy "Untitled" rows) — but never on later turns, so a
+        // good title survives follow-ups and manual renames.
+        const needsTitle = isFirstQuery || !storedTitle || storedTitle === "Untitled";
+        if (needsTitle) {
           // Build the exchange summary: user Q + AI answer (truncated to save tokens)
           const userExcerpt = query.slice(0, 200);
           const aiExcerpt = fullResponse.slice(0, 300);
           const exchangeSummary = `User: ${userExcerpt}\nAssistant: ${aiExcerpt}`;
 
-          const titleRes = await fetch(baseEp.url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${baseEp.apiKey}` },
-            body: JSON.stringify({
-              model: baseEp.model, // fast/cheap model — title generation is a cheap task
-              messages: [
-                {
-                  role: "system",
-                  content: "You are a naming assistant. Read this conversation snippet and generate a concise, descriptive title of 3-5 words that captures the main topic. Do NOT repeat the user's words verbatim. Return ONLY the title text — no quotes, no punctuation at end.",
-                },
-                // /no_think: disables Qwen3 thinking chain — saves tokens for the actual title.
-                { role: "user", content: `/no_think\n${exchangeSummary}` },
-              ],
-              max_tokens: 24,
-              temperature: 0.4,
-            }),
-            signal: AbortSignal.timeout(10_000),
-          });
-          if (titleRes.ok) {
-            const td = await titleRes.json();
-            const rawTitle = td?.choices?.[0]?.message?.content?.trim() ?? "";
-            // Strip any thinking blocks (Qwen3/Gemma4) and use a sensible fallback
-            const cleanTitle = stripThinkingBlocks(rawTitle);
-            const dateStr = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-            const title = cleanTitle.length > 2 ? cleanTitle : `Chat — ${dateStr}`;
-            send({ type: "title", id: query_id, user_id, conversation_id, query_id, payload: { title, error: "" } });
+          // One title attempt. The cheap model is tried first; a tenant whose
+          // base model answers "..." (or parrots the instruction) gets one
+          // retry on the capable model rather than a question-echo in the
+          // sidebar.
+          const askTitle = async (ep: typeof baseEp): Promise<string> => {
+            const res = await fetch(ep.url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "Authorization": `Bearer ${ep.apiKey}` },
+              body: JSON.stringify({
+                model: ep.model,
+                messages: [
+                  {
+                    role: "system",
+                    // A JSON contract, not a prose instruction: the gateway routes
+                    // "auto" to whatever model is free, and some of them parrot
+                    // instructions back ("We need answer title only") instead of
+                    // following them. A bare JSON field is far harder to echo, and
+                    // sanitizeTitle rejects the echo anyway.
+                    content: "Name this chat. Reply with a JSON object like {\"title\":\"Pricing comparison\"} and nothing else.",
+                  },
+                  // /no_think: disables Qwen3 thinking chain — saves tokens for the actual title.
+                  { role: "user", content: `/no_think\n${exchangeSummary}` },
+                ],
+                max_tokens: 40,
+                temperature: 0.3,
+              }),
+              signal: AbortSignal.timeout(10_000),
+            });
+            if (!res.ok) return "";
+            const td = await res.json();
+            const raw = td?.choices?.[0]?.message?.content?.trim() ?? "";
+            // Accept the JSON contract, or the bare title when the model skipped it.
+            const jsonTitle = raw.match(/\{\s*["']title["']\s*:\s*["']([^"']{2,90})["']/i)?.[1];
+            return jsonTitle ?? raw;
+          };
+
+          let rawTitle = await askTitle(baseEp);
+          const usable = sanitizeTitle(rawTitle, "") !== "New chat";
+          if (!usable) {
+            plog("TITLE_RETRY", { base: baseEp.model, complex: complexEp.model, raw: rawTitle.slice(0, 60) });
+            rawTitle = await askTitle(complexEp);
           }
+          // Sanitised even on success: models wrap titles in quotes, markdown or
+          // a "Title:" label, and the sidebar has room for 7 words.
+          conversationTitle = sanitizeTitle(rawTitle, query);
+          plog("TITLE_SET", { raw: rawTitle.slice(0, 80), title: conversationTitle, fallback: !usable && sanitizeTitle(rawTitle, "") === "New chat" });
+        }
+        if (conversationTitle) {
+          send({ type: "title", id: query_id, user_id, conversation_id, query_id, payload: { title: conversationTitle, error: "" } });
         }
       } catch {
-        // Non-fatal
+        // Non-fatal — the turn still persists under the sanitised query.
+        conversationTitle = conversationTitle || sanitizeTitle("", query);
       }
 
       // ── Persist conversation turn ──────────────────────────────────────────
@@ -2118,17 +2479,35 @@ const app = new Elysia()
         // it stays private to the device that asked.
         const tenantId = await weaviateService.resolveTenantForUser(user_id);
         if (tenantId) {
-          const currentTree = await weaviateService.loadTree(user_id, conversation_id);
+          // Turns carry the metadata the flow view is rebuilt from on reload:
+          // which tool ran, which leaf it landed on, and the outcome text the
+          // node's details panel shows. Readers treat all of it as optional so
+          // transcripts saved before these fields existed still load.
           const updatedTree = [
-            ...(Array.isArray(currentTree) ? currentTree : []),
-            { role: "user", content: query, query_id, timestamp: new Date().toISOString() },
-            { role: "assistant", content: fullResponse, query_id, timestamp: new Date().toISOString() },
+            ...previousTurns,
+            { role: "user", content: query, query_id, timestamp: new Date(queryStartedAt).toISOString() },
+            {
+              role: "assistant",
+              content: fullResponse,
+              query_id,
+              timestamp: new Date(answeredAt).toISOString(),
+              tool: decision.tool,
+              tool_node: answeredLeafId,
+              // Tools that never send a tool-node update (text_response) keep the
+              // decision reasoning as their node text, so every turn has one.
+              tool_message: toolMessage || decision.reasoning || "",
+              reasoning: decision.reasoning ?? "",
+              base_model: baseEp.model,
+              complex_model: complexEp.model,
+              collections: collection_names,
+              duration_ms: answeredAt - queryStartedAt,
+            },
           ];
           await weaviateService.saveTree(
             conversation_id,
             user_id,
             tenantId,
-            query.split(" ").slice(0, 5).join(" "),
+            conversationTitle || sanitizeTitle("", query),
             updatedTree
           );
         }
@@ -2177,6 +2556,23 @@ const app = new Elysia()
       // Extract locale from message if provided, default to 'en'
       const wsLocale = detectLocale(data?.locale);
       const wsMsg = getMessages(wsLocale);
+
+      // ── Approval gate for ingestion ────────────────────────────────────
+      // Guests (unknown `user_id`) and unapproved accounts must not reach the
+      // extraction pipeline: one document is hundreds of model calls.
+      const ingestActor = String(data?.user_id ?? "");
+      if (ingestActor) {
+        const actor = await prisma.user.findUnique({
+          where: { id: ingestActor },
+          select: { status: true },
+        });
+        const actorStatus = actor ? String(actor.status || "").toUpperCase() : "";
+        if (!actor || actorStatus !== "APPROVED") {
+          plog("INGEST_BLOCKED", { user_id: ingestActor, status: actorStatus || "guest" }, "warn");
+          send({ type: "error", message: wsMsg.chat.guestIngestionBlocked });
+          return;
+        }
+      }
 
       // ── Legacy file OCR path: type === "start" with files array ──────────
       // Keep backward compatibility with the old file ingestion caller.
@@ -2402,7 +2798,7 @@ const app = new Elysia()
         const expandedFiles: Array<{ filename: string; content_b64: string; mime_type: string }> = [];
         for (const rawFile of files) {
           try {
-            const expanded = await preprocessFile(rawFile, mode as "cloud" | "local", tenantSettings);
+            const expanded = await preprocessFile(rawFile, mode as "cloud" | "local");
             expandedFiles.push(...expanded);
           } catch (ppErr) {
             console.warn(`[WS process_collection] Preprocessor failed for ${rawFile.filename}:`, (ppErr as Error).message);
@@ -2547,23 +2943,6 @@ const app = new Elysia()
           }
         }
 
-        // ── Dedupe across files and pages ──────────────────────────────────
-        // The same fact arrives twice legitimately: one page read both as text
-        // and as an image, a dossier page repeating last month's totals, a chunk
-        // overlap at a section seam. Storing both halves retrieval precision and
-        // doubles the embedding cost, so they are folded here — after every file,
-        // before a single vector is computed.
-        if (allRecords.length > 1) {
-          const extracted = allRecords.length;
-          const { kept, dropped } = dedupeRecords(allRecords as ExtractedRecord[]);
-          if (dropped > 0) {
-            allRecords.length = 0;
-            allRecords.push(...kept);
-            plog("DEDUPE_BATCH", { collection: collection_name, extracted, kept: kept.length, dropped });
-            send({ type: "progress", percent: 91, label: `Deduplicated ${dropped} overlapping record(s)` });
-          }
-        }
-
         // ── Embed & store in Weaviate ──────────────────────────────────────
         send({ type: "progress", percent: 92, label: "Embedding records…" });
 
@@ -2605,24 +2984,35 @@ const app = new Elysia()
           const typedRecords = allRecords as ExtractedRecord[];
           const texts = typedRecords.map((r) => r.content || " ");
 
-          // 1. Ensure the class exists with the canonical schema. This is the same
-          //    list routes/data-import.ts uses — this path used to declare its own
-          //    thirteen properties while the import path declared six, so which
-          //    columns a report showed depended on who wrote the collection.
-          let schemaProperties: Set<string> | null = null;
+          // 1. Ensure Weaviate class exists
           try {
-            const schemaClient = weaviate.client({
-              scheme: weaviateUrl.startsWith("https") ? "https" : "http",
-              host: weaviateUrl.replace(/^https?:\/\//, ""),
-            });
-            const state = await ensureCollectionSchema(
-              schemaClient,
-              collection_name,
-              `Ingested collection: ${collection_name}`
-            );
-            schemaProperties = new Set(state.properties);
-            if (!state.created && state.added.length > 0) {
-              plog("SCHEMA_EXTENDED", { class: collection_name, added: state.added });
+            const schemaRes = await fetch(`${weaviateUrl}/v1/schema/${collection_name}`);
+            if (!schemaRes.ok) {
+              await fetch(`${weaviateUrl}/v1/schema`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  class: collection_name,
+                  description: `Ingested collection: ${collection_name}`,
+                  vectorizer: "none",
+                  vectorIndexType: "hnsw",
+                  properties: [
+                    { name: "content",         dataType: ["text"] },
+                    { name: "category",        dataType: ["text"] },
+                    { name: "keywords",        dataType: ["text[]"] },
+                    { name: "primary_date",    dataType: ["text"] },
+                    { name: "primary_value",   dataType: ["number"] },
+                    { name: "status",          dataType: ["text"] },
+                    { name: "priority",        dataType: ["text"] },
+                    { name: "image_url",       dataType: ["text"] },
+                    { name: "chart_labels",    dataType: ["text[]"] },
+                    { name: "chart_values",    dataType: ["number[]"] },
+                    { name: "raw_details",     dataType: ["text"] },
+                    { name: "source_filename", dataType: ["text"] },
+                    { name: "tenant_id",       dataType: ["text"] },
+                  ],
+                }),
+              });
             }
           } catch (schemaErr) {
             console.warn("[WS process_collection] Schema check/create failed:", (schemaErr as Error).message);
@@ -2665,30 +3055,26 @@ const app = new Elysia()
             embedderModel = "zero-vector-fallback";
           }
 
-          // 3. Build Weaviate batch objects. The property bag comes from the shared
-          //    mapper, so an extracted row and an imported row are stored identically
-          //    (and primary_value is parsed from "€ 41.500" instead of being zeroed).
-          const batchObjects = typedRecords.map((r, i) => {
-            const properties: Record<string, unknown> = buildRecordProperties({
-              record: r as unknown as Record<string, unknown>,
-              content: r.content,
-              tenantId: resolvedTenantId!,
-              chunkIndex: i,
-              sourceType: "extracted",
-              fileName: r.source_filename,
-            });
-            // One undeclared property makes Weaviate reject the whole object.
-            if (schemaProperties) {
-              for (const key of Object.keys(properties)) {
-                if (!schemaProperties.has(key)) delete properties[key];
-              }
-            }
-            return {
-              class: collection_name,
-              properties,
-              vector: vectors[i] ?? new Array(vectors[0]?.length || 384).fill(0),
-            };
-          });
+          // 3. Build Weaviate batch objects
+          const batchObjects = typedRecords.map((r, i) => ({
+            class: collection_name,
+            properties: {
+              content:         r.content,
+              category:        r.category,
+              keywords:        r.keywords,
+              primary_date:    r.primary_date ?? "",
+              primary_value:   typeof r.primary_value === "number" ? r.primary_value : 0,
+              status:          r.status,
+              priority:        r.priority,
+              image_url:       r.image_url,
+              chart_labels:    r.chart_labels,
+              chart_values:    r.chart_values,
+              raw_details:     JSON.stringify(r.raw_details ?? {}),
+              source_filename: r.source_filename ?? "",
+              tenant_id:       resolvedTenantId,
+            },
+            vector: vectors[i] ?? new Array(vectors[0]?.length || 384).fill(0),
+          }));
 
           // 4. Batch insert
           send({ type: "progress", percent: 96, label: "Storing in Weaviate…" });
@@ -2738,24 +3124,60 @@ const app = new Elysia()
             ingested_at: new Date().toISOString(),
           };
           try {
-            // ── Registry: one Collection object per data class ──
-            // upsertCollectionMetadata reuses the existing row when the user adds
-            // files to an existing collection, and rewrites record_count from the
-            // live aggregate of the class (per-batch counts would double-count).
-            const collectionId = `collection-${Date.now()}-${collection_name}`;
-            await weaviateService.upsertCollectionMetadata({
-              id: collectionId,
-              tenant_id: resolvedTenantId!,
-              name: collection_name,
-              weaviate_collection_name: collection_name,
-              owner_user_id: ingest_user_id ?? resolvedTenantId!,
-              embedder_provider: embedderProvider,
-              embedder_model: embedderModel,
-              vector_field: "vector",
-              metadata_json: JSON.stringify(richMetadata),
-              record_count: storedCount,
-            });
-            console.log(`[WS process_collection] Collection metadata upserted: ${collection_name} (id: ${collectionId})`);
+            // ── Duplicate prevention: check if a Collection entry already exists ──
+            // When the user adds files to an existing collection, we update it instead
+            // of creating a second Collection object in Weaviate.
+            let collectionId: string;
+            const existingColRes = await weaviateService["client"].graphql
+              .get()
+              .withClassName("Collection")
+              .withWhere({
+                operator: "And",
+                operands: [
+                  { path: ["weaviate_collection_name"], operator: "Equal", valueString: collection_name },
+                  { path: ["tenant_id"], operator: "Equal", valueString: resolvedTenantId! },
+                ],
+              })
+              // NOTE: source_files is NOT a top-level Weaviate property — it lives inside metadata_json.
+              // Querying it as a field causes "Cannot query field source_files on type Collection".
+              .withFields("_additional { id } uuid record_count metadata_json")
+              .withLimit(1)
+              .do();
+            const existingCol = existingColRes?.data?.Get?.Collection?.[0];
+
+            if (existingCol?._additional?.id) {
+              // Already exists — merge record count and source_files, don't create duplicate
+              collectionId = existingCol.uuid ?? existingCol._additional.id;
+              // Parse metadata_json first — source_files lives inside it, not as a top-level field
+              let prevMeta: Record<string, unknown> = {};
+              try { prevMeta = JSON.parse(existingCol.metadata_json ?? "{}"); } catch { /* */ }
+              const prevSourceFiles: string[] = Array.isArray(prevMeta.source_files) ? prevMeta.source_files as string[] : [];
+              const mergedSourceFiles = [...new Set([...prevSourceFiles, ...sourceFiles])];
+              const mergedMeta = { ...prevMeta, source_files: mergedSourceFiles, record_count: (prevMeta.record_count as number ?? 0) + storedCount, updated_at: new Date().toISOString() };
+              await weaviateService["client"].data
+                .merger()
+                .withClassName("Collection")
+                .withId(existingCol._additional.id)
+                .withProperties({ record_count: (prevMeta.record_count as number ?? 0) + storedCount, metadata_json: JSON.stringify(mergedMeta), updated_at: new Date().toISOString() })
+                .do();
+              console.log(`[WS process_collection] Existing collection updated (no duplicate created): ${collection_name} (id: ${collectionId})`);
+            } else {
+              // New collection — create the registry entry
+              collectionId = `collection-${Date.now()}-${collection_name}`;
+              await weaviateService.createCollectionMetadata({
+                id: collectionId,
+                tenant_id: resolvedTenantId!,
+                name: collection_name,
+                weaviate_collection_name: collection_name,
+                owner_user_id: ingest_user_id ?? resolvedTenantId!,
+                embedder_provider: embedderProvider,
+                embedder_model: embedderModel,
+                vector_field: "vector",
+                metadata_json: JSON.stringify(richMetadata),
+              });
+              console.log(`[WS process_collection] New collection created: ${collection_name} (id: ${collectionId})`);
+            }
+            await weaviateService.updateCollectionRecordCount(collectionId, storedCount);
 
             // Store a basic Analysis placeholder immediately so the collection is visible
             const schemaRes = await fetch(`${weaviateUrl}/v1/schema/${collection_name}`);
@@ -2891,6 +3313,8 @@ const app = new Elysia()
 // Add external route modules (they modify the app in place)
 try {
   createSettingsRoutes(app as any);
+  createAdminUsersRoutes(app as any);
+  createModelCatalogRoutes(app as any);
   createThemeRoutes(app as any, weaviateService);
   createSystemConfigRoutes(app as any);
   createCollectionRoutes(app as any, weaviateService);
@@ -2898,6 +3322,7 @@ try {
   createFeedbackRoutes(app as any, weaviateService);
   createUtilRoutes(app as any, weaviateService);
   createToolsRoutes(app as any);
+  createDiagnosticsRoutes(app as any, weaviateService);
   createApiRoutes(app as any, weaviateService);
   createTreeConfigRoutes(app as any, weaviateService);
   createDbRoutes(app as any, weaviateService);

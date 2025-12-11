@@ -305,9 +305,6 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           sort_on,
           ascending,
           filter_config,
-          // The report is where the business fields belong: legacy collections keep
-          // them inside the JSON record, so they are unpacked into real columns.
-          include_payload_columns: true,
         });
 
         return { properties: result.properties, items: result.items, error: "" };
@@ -504,17 +501,41 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         if (!tenant_id) { set.status = 400; return { success: false, error: "Missing tenant_id" }; }
 
         // ── Load tenant settings for LLM model resolution ────────────────────
-        let tenantSettings: Record<string, unknown> | undefined;
-        try {
-          const configs = await weaviateService.getTenantConfigs(tenant_id);
-          const defaultCfg = configs.find((c: any) => c.is_default) ?? configs[0];
-          if (defaultCfg?.uuid) {
+        // The Data Dashboard's re-analyze button sends the signed-in *user* id here,
+        // and a user id has no tenant config. Falling through to defaults then means
+        // mode=cloud with whatever ARCANODE_API_KEY is in env — empty on our
+        // deployment — so every LLM call returned 401 and the analysis degraded to
+        // the generic "Dataset containing N records" summary with no field
+        // descriptions. Resolve the owning tenant from the collection registry as a
+        // second chance, and keep track of which tenant actually answered.
+        const loadTenantSettings = async (id: string): Promise<Record<string, unknown> | undefined> => {
+          try {
+            const configs = await weaviateService.getTenantConfigs(id);
+            const defaultCfg = configs.find((c: any) => c.is_default) ?? configs[0];
+            if (!defaultCfg?.uuid) return undefined;
             const full = await weaviateService.getTenantConfig(defaultCfg.uuid);
-            if (full?.backend?.settings) {
-              tenantSettings = full.backend.settings as unknown as Record<string, unknown>;
-            }
+            return (full?.backend?.settings as unknown as Record<string, unknown>) ?? undefined;
+          } catch {
+            return undefined;
           }
-        } catch { /* non-fatal — fall back to defaults */ }
+        };
+
+        let analysisTenantId = tenant_id;
+        let tenantSettings = await loadTenantSettings(tenant_id);
+        if (!tenantSettings && collection_name) {
+          try {
+            const entry = await weaviateService.getCollectionRegistryEntry(collection_name);
+            if (entry?.tenant_id) {
+              const owned = await loadTenantSettings(entry.tenant_id);
+              if (owned) {
+                tenantSettings = owned;
+                analysisTenantId = entry.tenant_id;
+                console.log(`[analyze] ${collection_name}: settings taken from owning tenant ${entry.tenant_id} (request carried ${tenant_id})`);
+              }
+            }
+          } catch { /* non-fatal — fall back to defaults */ }
+        }
+        console.log(`[analyze] ${collection_name ?? upload_id}: mode=${tenantSettings?.PROCESSING_MODE ?? "cloud (default)"} tenant=${analysisTenantId}`);
 
         let parsedData: any[] = [];
         let fields: string[] = [];
@@ -634,7 +655,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
             await weaviateService.storeAnalysis({
               id: analysisId,
               collection_id: analysisCollectionId,
-              tenant_id,
+              tenant_id: analysisTenantId,
               field_metadata: result.fields.map(f => ({
                 name: f.name,
                 type: f.inferred_type as string,
@@ -672,7 +693,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
             // LLM analysis failed — fall back to heuristic analysis
             console.warn("[analyze] LLM analysis failed, falling back to heuristic:", String(analysisError));
             try {
-              const result = await weaviateService.getPaginatedCollectionData({ collection_name, page_size: 50, page_number: 1, include_payload_columns: true });
+              const result = await weaviateService.getPaginatedCollectionData({ collection_name, page_size: 50, page_number: 1 });
               parsedData = result.items ?? [];
             } catch { parsedData = []; }
             if (parsedData.length > 0) fields = Object.keys(parsedData[0]).filter(k => !k.startsWith("_"));
@@ -755,9 +776,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         }
 
         const collectionId = `collection-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-        // Upsert: the wizard can be re-run for the same class, and a second
-        // registry row would show up as a duplicate collection.
-        const registryId = await weaviateService.upsertCollectionMetadata({
+        await weaviateService.createCollectionMetadata({
           id: collectionId, tenant_id, name: collection_name,
           weaviate_collection_name: collection_name,
           owner_user_id: user_id,
@@ -769,7 +788,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         // Clean up
         fs.rmSync(uploadPath, { recursive: true });
 
-        return { success: true, collection_id: registryId, collection_name, records_imported: dataRecords.length, records_failed: 0 };
+        return { success: true, collection_id: collectionId, collection_name, records_imported: dataRecords.length, records_failed: 0 };
       } catch (error) {
         set.status = 500;
         return { success: false, error: String(error) };

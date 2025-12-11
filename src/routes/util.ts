@@ -3,9 +3,28 @@
  * Mirrors: elysia/api/routes/utils.py
  */
 import { Elysia, t } from "elysia";
-import { resolveModelEndpoint, LOCAL_ROUTER_BASE_URL, isArcanodeProvider } from "../services/modelRegistry";
+import { resolveModelEndpoint, LOCAL_ROUTER_BASE_URL } from "../services/modelRegistry";
 import { WeaviateService } from "../weaviate/service";
 import { stripThinkingBlocks } from "../services/ingestion/IngestionEngine";
+import { detectLocale, getMessages, type Locale } from "../locales";
+
+/**
+ * Native language names for the "Respond in <Language>" LLM instruction.
+ * Models follow the endonym (e.g. "Italiano") more reliably than the
+ * English exonym for non-English targets.
+ */
+const LOCALE_NATIVE_NAMES: Record<Locale, string> = {
+  en: "English",
+  it: "Italiano",
+  de: "Deutsch",
+  fr: "français",
+  es: "español",
+  pt: "português",
+  ja: "日本語",
+  nl: "Nederlands",
+  sv: "svenska",
+  zh: "中文",
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // NER helpers — regex-based port of elysia/api/utils/ner.py (no spaCy dep)
@@ -105,11 +124,7 @@ async function callLLM(
 
   console.info(`[callLLM] url=${ep.url} model=${ep.model} provider=${ep.provider} mode=${effectiveSettings.PROCESSING_MODE}`);
 
-  // Arcanode's offline target is llama.cpp on our own box, so it belongs with the
-  // other self-hosted providers here: the anti-repetition penalties matter for Qwen.
-  // Verified against the gateway — it forwards enable_thinking/chat_template_kwargs/
-  // repetition_penalty and ignores anything it does not understand.
-  const isLocalProvider = ep.provider === "local" || ep.provider === "ollama" || isArcanodeProvider(ep.provider);
+  const isLocalProvider = ep.provider === "local" || ep.provider === "ollama";
   const res = await fetch(ep.url, {
     method: "POST",
     headers: {
@@ -157,29 +172,268 @@ async function callLLM(
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Load the settings that drive endpoint resolution for a user.
+ * Guests carry only a device fingerprint, so resolveTenantForUser() falls back
+ * to the showcase tenant — without it a guest in local mode would resolve to
+ * the dead temp_router default and fail with ECONNREFUSED.
+ */
+async function loadSettingsForUser(
+  weaviateService: WeaviateService | undefined,
+  user_id?: string
+): Promise<Record<string, unknown> | undefined> {
+  if (!weaviateService || !user_id) return undefined;
+  try {
+    const tenantId = await weaviateService.resolveTenantForUser(user_id);
+    if (!tenantId) return undefined;
+    const configs = await weaviateService.getTenantConfigs(tenantId);
+    const defaultCfg = configs.find((c: any) => c.is_default) || configs[0];
+    if (defaultCfg?.uuid) {
+      const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
+      return loaded?.backend?.settings as Record<string, unknown> | undefined;
+    }
+  } catch { /* use defaults */ }
+  return undefined;
+}
+
+/**
+ * Extract a question list from model output.
+ * Accepts a JSON array or numbered/bulleted lines; keeps only real questions.
+ */
+function parseQuestionList(raw: string): string[] {
+  if (!raw) return [];
+  const text = raw.replace(/```(?:json)?/gi, "").trim();
+
+  if (text.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map((v) => (typeof v === "string" ? v.trim() : ""))
+          .filter((v) => v.length > 8);
+      }
+    } catch { /* fall through to line parsing */ }
+  }
+
+  return text
+    .split(/\n+/)
+    .map((line) =>
+      line
+        .replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "")
+        .replace(/^["'“”]|["'“”]$/g, "")
+        .trim()
+    )
+    .filter((line) => line.length > 8 && line.includes("?"));
+}
+
+/** Starter chips are two lines tall — anything longer is cut off mid-sentence. */
+const STARTER_MAX_LENGTH = 62;
+
+/** Tenant prefixes and separators are storage detail, not something a user says. */
+function collectionLabel(name: string): string {
+  return name
+    .replace(/^[a-f0-9-]{8,}_/i, "")
+    .replace(/[_-]+/g, " ")
+    .trim();
+}
+
+/**
+ * Keep only questions that fit a chip and can be asked of the whole knowledge
+ * base. Record-level ones ("…invoice ENV-2026-0311…", "…in Roadmap 2025.docx…")
+ * are unrepeatable and were what made the suggestions read like a data dump.
+ */
+function isUsableStarter(question: string, identifiers: string[]): boolean {
+  const text = question.trim();
+  if (text.length < 12 || text.length > STARTER_MAX_LENGTH) return false;
+  if (!text.endsWith("?")) return false;
+  // File references
+  if (/\b[A-Za-z0-9_-]+\.(?:pdf|docx?|xlsx?|csv|txt|md|eml)\b/i.test(text)) return false;
+  // Record codes and dates: ENV-2026-0311, ETKT-00201, 2026-03-11
+  if (/\b[A-Z]{2,}[-_/]?\d{2,}|\b\d{4}-\d{2}-\d{2}\b/.test(text)) return false;
+  // A period pins the answer to one slice of the data the same way a code does:
+  // "Who owns the Roadmap 2025-2027 document?" is not a knowledge-base question.
+  if (/\b(?:19|20)\d{2}\b/.test(text)) return false;
+  const lower = text.toLowerCase();
+  return !identifiers.some((id) => id.length >= 6 && lower.includes(id));
+}
+
+/**
+ * Suggestions only change when the tenant's data, the collection list or the
+ * UI language does, so a freshly mounted chat can reuse the last answer
+ * instead of paying for another LLM round trip.
+ */
+const starterCache = new Map<string, { at: number; starters: string[] }>();
+const STARTER_CACHE_TTL_MS = 10 * 60_000;
+
 export default function createUtilRoutes(app: Elysia, weaviateService?: WeaviateService) {
   return app
+    // Starter questions for an empty chat — grounded in what the tenant's data
+    // actually holds.
+    //
+    // The UI's local templates can only name the collection ("What trends can
+    // you identify in Prodotto?"), which says nothing about whether the data
+    // can answer it. Sampling the fields and a couple of rows tells the model
+    // which business questions are answerable; the questions themselves stay
+    // short and cross-collection, so a chip reads as one question, not as a
+    // report title.
+    .post("/util/starters", async ({ body }) => {
+      const { user_id, collection_names, locale = "", refresh = false } = body as {
+        user_id: string;
+        collection_names?: string;
+        locale?: string;
+        refresh?: boolean;
+      };
+
+      const resolvedLocale = detectLocale(locale);
+      const wsMsg = getMessages(resolvedLocale);
+      const languageInstruction = ` ${wsMsg.chat.respondInLanguage.replace("{language}", LOCALE_NATIVE_NAMES[resolvedLocale])}`;
+
+      const names = (collection_names ?? "")
+        .split(",")
+        .map((n) => n.trim())
+        .filter(Boolean)
+        .slice(0, 4);
+
+      if (!weaviateService || names.length === 0) {
+        return { starters: [], error: "no_collections" };
+      }
+
+      const cacheKey = `${user_id}|${[...names].sort().join(",")}|${resolvedLocale}`;
+      if (!refresh) {
+        const cached = starterCache.get(cacheKey);
+        if (cached && Date.now() - cached.at < STARTER_CACHE_TTL_MS) {
+          return { starters: cached.starters, error: "" };
+        }
+      }
+
+      // Sample a couple of real rows per collection — enough to know what the
+      // data is about, not enough to write a question about one record.
+      const context: string[] = [];
+      const identifiers: string[] = [];
+      const labels: string[] = [];
+
+      for (const name of names) {
+        const label = collectionLabel(name);
+        if (label) labels.push(label.toLowerCase());
+        try {
+          const { properties, items } = await weaviateService.getPaginatedCollectionData({
+            collection_name: name,
+            page_size: 4,
+          });
+          if (!items?.length) continue;
+
+          const fields = Object.keys(properties ?? {}).slice(0, 10);
+          const rows: string[] = [];
+          for (const item of items.slice(0, 2) as Record<string, unknown>[]) {
+            const parts: string[] = [];
+            for (const [key, value] of Object.entries(item)) {
+              if (key === "_uuid" || typeof value !== "string") continue;
+              const text = value.replace(/\s+/g, " ").trim();
+              if (text.length < 3 || text.length > 60) continue;
+              // File names and codes identify one record; the model may see that
+              // the data holds them, but must never ask about them.
+              if (
+                /\b[\w-]+\.(?:pdf|docx?|xlsx?|csv|txt|md|eml)\b/i.test(text) ||
+                /^[A-Z]{2,}[-_/]?\d/.test(text)
+              ) {
+                identifiers.push(text.toLowerCase());
+                continue;
+              }
+              parts.push(`${key}=${text}`);
+              if (parts.length === 4) break;
+            }
+            if (parts.length > 0) rows.push(parts.join(" | "));
+          }
+
+          context.push(
+            `- ${label} [fields: ${fields.join(", ")}]` +
+            (rows.length > 0 ? `\n  rows: ${rows.join(" // ")}` : "")
+          );
+        } catch (err) {
+          console.warn(`[starters] sample failed for ${name}: ${(err as Error).message}`);
+        }
+      }
+
+      if (context.length === 0) return { starters: [], error: "no_samples" };
+
+      try {
+        const userSettings = await loadSettingsForUser(weaviateService, user_id);
+        const raw = await callLLM(
+          [
+            {
+              role: "system",
+              content:
+                "You write the suggestion chips shown above the input of an empty chat." +
+                " The user is a business owner reading their own documents, not a data engineer." +
+                " Every question must:\n" +
+                "1. fit on two lines — 60 characters at most, one line, ending with '?';\n" +
+                "2. ask about themes, totals or comparisons across the whole knowledge base," +
+                " and where it makes sense connect two different collections (clients vs invoices, products vs tickets);\n" +
+                "3. never name a file, document, record, code, number, year or collection;\n" +
+                "4. be answerable from the data summary below, in plain everyday wording.\n" +
+                "Examples of the shape wanted (do not reuse them literally):\n" +
+                "- Which clients bring in the most revenue?\n" +
+                "- How do quoted prices compare with signed orders?\n" +
+                "Return six candidates only, one per line, no numbering, no preamble —" +
+                " the app shows the four best." +
+                languageInstruction,
+            },
+            {
+              role: "user",
+              content: `/no_think\nKnowledge base:\n${context.join("\n")}\n\nWrite 6 short cross-collection questions.`,
+            },
+          ],
+          userSettings,
+          25_000
+        );
+
+        const usable = [...new Set(parseQuestionList(raw).filter((q) => isUsableStarter(q, identifiers)))];
+        // A question pinned to one collection is the exception, not the rule:
+        // broad ones come first and only fill up with the rest.
+        const broad = usable.filter(
+          (q) => !labels.some((l) => l.length >= 4 && q.toLowerCase().includes(l))
+        );
+        const starters = [...new Set([...broad, ...usable])].slice(0, 4);
+
+        if (starters.length > 0) {
+          if (starterCache.size > 200) starterCache.clear();
+          starterCache.set(cacheKey, { at: Date.now(), starters });
+        }
+
+        console.info(
+          `[starters] ${starters.length}/${usable.length} usable (${broad.length} cross-collection) from ${context.length} collection(s)`
+        );
+        return { starters, error: "" };
+      } catch (err) {
+        const msg = (err as Error)?.message || String(err);
+        console.error("[starters] LLM call failed:", msg);
+        // Empty list → the UI keeps its localized fallback questions.
+        return { starters: [], error: msg };
+      }
+    }, {
+      body: t.Object({
+        user_id: t.String(),
+        collection_names: t.Optional(t.String()),
+        locale: t.Optional(t.String()),
+        refresh: t.Optional(t.Boolean()),
+      }),
+    })
     // Follow-up suggestions — calls local LLM with conversation history
     // Mirrors: remote/elysia/elysia/api/routes/utils.py follow_up_suggestions
     .post("/util/follow_up_suggestions", async ({ body }) => {
-      try {
-        const { user_id, conversation_id, collection_names } = body as { user_id: string; conversation_id: string; collection_names?: string };
+      // Resolved outside try so the error fallback below can use localized strings
+      const { user_id, conversation_id, collection_names, locale = "" } = body as { user_id: string; conversation_id: string; collection_names?: string; locale?: string };
 
-        // Load user settings for correct model/endpoint resolution
-        let userSettings: Record<string, unknown> | undefined;
-        if (weaviateService && user_id) {
-          try {
-            const tenants = await weaviateService.getUserTenants(user_id);
-            if (tenants.length > 0) {
-              const configs = await weaviateService.getTenantConfigs(tenants[0].tenant_id);
-              const defaultCfg = configs.find((c: any) => c.is_default) || configs[0];
-              if (defaultCfg?.uuid) {
-                const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
-                userSettings = loaded?.backend?.settings as Record<string, unknown> | undefined;
-              }
-            }
-          } catch { /* use defaults */ }
-        }
+      // Auxiliary LLM text (suggestions/titles) follows the UI language,
+      // unlike chat answers which follow the language of the question.
+      const resolvedLocale = detectLocale(locale);
+      const wsMsg = getMessages(resolvedLocale);
+      const languageInstruction = ` ${wsMsg.chat.respondInLanguage.replace("{language}", LOCALE_NATIVE_NAMES[resolvedLocale])}`;
+
+      try {
+        // Load user settings for correct model/endpoint resolution (guests
+        // fall back to the showcase tenant's config)
+        const userSettings = await loadSettingsForUser(weaviateService, user_id);
 
         // Load conversation history
         let historyText = "";
@@ -206,7 +460,8 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
           "You are a helpful assistant. Based on the conversation and available data sources below, " +
           "suggest exactly 3 concise follow-up questions the user might ask next. " +
           "Make the questions specific and useful for a business data assistant. " +
-          "Return ONLY a numbered list (1. ... 2. ... 3. ...), no extra text.";
+          "Return ONLY a numbered list (1. ... 2. ... 3. ...), no extra text." +
+          languageInstruction;
 
         // /no_think: prevents Qwen3 thinking chain from consuming all tokens.
         const userPrompt = historyText
@@ -234,14 +489,14 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
         if (suggestions.length === 0) {
           const generic = collectionCtx
             ? [
-                `What are the key insights from ${collection_names}?`,
-                `Can you summarize the most important data points?`,
-                `What trends can you identify in this dataset?`,
+                wsMsg.chat.suggestionInsights.replace("{collections}", collection_names ?? ""),
+                wsMsg.chat.suggestionSummarize,
+                wsMsg.chat.suggestionTrends,
               ]
             : [
-                "What can you help me with?",
-                "Can you show me an overview of the available data?",
-                "What kind of analysis can you perform?",
+                wsMsg.chat.suggestionHelp,
+                wsMsg.chat.suggestionOverview,
+                wsMsg.chat.suggestionAnalysis,
               ];
           return { suggestions: generic, error: "" };
         }
@@ -253,9 +508,9 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
         // Return generic fallback instead of empty so UI always shows suggestions
         return {
           suggestions: [
-            "What can you help me with?",
-            "Can you show me an overview of the available data?",
-            "What kind of analysis can you perform?",
+            wsMsg.chat.suggestionHelp,
+            wsMsg.chat.suggestionOverview,
+            wsMsg.chat.suggestionAnalysis,
           ],
           error: msg,
         };
@@ -266,6 +521,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
         conversation_id: t.String(),
         auth_key: t.Optional(t.String()),
         collection_names: t.Optional(t.String()),
+        locale: t.Optional(t.String()),
       }),
     })
 
@@ -286,10 +542,16 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
 
     .post("/util/title", async ({ body, set }) => {
       try {
-        const { messages, user_id } = body as {
+        const { messages, user_id, locale = "" } = body as {
           messages?: { role: string; content: string }[];
           user_id?: string;
+          locale?: string;
         };
+
+        // Title follows the UI language (see follow_up_suggestions)
+        const resolvedLocale = detectLocale(locale);
+        const titleMsg = getMessages(resolvedLocale);
+        const languageInstruction = ` ${titleMsg.chat.respondInLanguage.replace("{language}", LOCALE_NATIVE_NAMES[resolvedLocale])}`;
 
         if (!messages || messages.length === 0) {
           set.status = 400;
@@ -299,28 +561,16 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
         const firstUserMsg = messages.find((m) => m.role === "user")?.content ?? "";
         const truncated = firstUserMsg.slice(0, 300);
 
-        // Load user settings for correct endpoint resolution
-        let userSettings: Record<string, unknown> | undefined;
-        if (weaviateService && user_id) {
-          try {
-            const tenants = await weaviateService.getUserTenants(user_id);
-            if (tenants.length > 0) {
-              const configs = await weaviateService.getTenantConfigs(tenants[0].tenant_id);
-              const defaultCfg = configs.find((c: any) => c.is_default) || configs[0];
-              if (defaultCfg?.uuid) {
-                const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
-                userSettings = loaded?.backend?.settings as Record<string, unknown> | undefined;
-              }
-            }
-          } catch { /* use defaults */ }
-        }
+        // Load user settings for correct endpoint resolution (guests fall
+        // back to the showcase tenant's config)
+        const userSettings = await loadSettingsForUser(weaviateService, user_id);
 
         try {
           const title = await callLLM(
             [
               {
                 role: "system",
-                content: "You are a naming assistant. Read this conversation and generate a concise, descriptive title of 3-5 words that captures the main topic. Do NOT repeat the user's words verbatim. Return ONLY the title text — no quotes, no punctuation at end.",
+                content: "You are a naming assistant. Read this conversation and generate a concise, descriptive title of 3-5 words that captures the main topic. Do NOT repeat the user's words verbatim. Return ONLY the title text — no quotes, no punctuation at end." + languageInstruction,
               },
               // /no_think: prevents Qwen3 thinking chain from using all max_tokens
               // before outputting any actual title text (content would be "").
@@ -345,6 +595,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
         messages: t.Array(t.Object({ role: t.String(), content: t.String() })),
         model: t.Optional(t.String()),
         user_id: t.Optional(t.String()),
+        locale: t.Optional(t.String()),
       }),
     })
 

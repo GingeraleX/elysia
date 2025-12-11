@@ -136,6 +136,10 @@ class Tree:
         self._base_lm = None
         self._complex_lm = None
         self._config_modified = False
+        # True only when configure() replaced this tree's Settings, i.e. when the
+        # tree stopped inheriting the models/API keys of the user's config. An
+        # agent-only override leaves the Settings inheritance intact.
+        self._settings_modified = False
         self.root = None
 
         # Define the inputs to prompts
@@ -319,6 +323,7 @@ class Tree:
         self.settings = deepcopy(self.settings)
         self.settings.SETTINGS_ID = str(uuid.uuid4())
         self._config_modified = True
+        self._settings_modified = True
         self.tree_data.settings = self.settings
         self.settings.configure(**kwargs)
 

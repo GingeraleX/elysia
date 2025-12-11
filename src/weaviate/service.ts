@@ -6,11 +6,6 @@
 import weaviate from "weaviate-ts-client";
 import { WEAVIATE_CLASSES } from "./schemas";
 import {
-  COLLECTION_PROPERTIES,
-  inferDisplayType,
-  toDisplayType,
-} from "./collectionSchema";
-import {
   BackendConfig,
   FrontendConfig,
   defaultBackendConfig,
@@ -18,90 +13,6 @@ import {
   defaultSettings,
   Settings,
 } from "../config/defaults";
-
-/** Extra report columns unpacked from a legacy JSON payload — enough to be useful, not enough to drown the table. */
-const MAX_FLATTENED_COLUMNS = 40;
-
-/**
- * How many objects a report may scan to sort a column that only exists inside a
- * legacy JSON payload. Such a column is not in the Weaviate schema, so the
- * database cannot order by it; past this cap the order is best-effort.
- */
-const MAX_SORT_SCAN = 2000;
-
-/**
- * Parse a JSON-object string. Legacy collections stored each record as a JSON
- * string in `content` and only some of them carry a `raw_details` payload.
- */
-function parseJsonPayload(value: unknown): Record<string, unknown> | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    const parsed = JSON.parse(trimmed);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Numeric when both sides are numbers, text otherwise (numeric-aware, so 10 > 9). */
-function compareReportValues(a: unknown, b: unknown): number {
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b), undefined, { numeric: true });
-}
-
-/**
- * Promote the keys of legacy JSON payloads to real, typed report columns.
- *
- * Collections written before the canonical schema existed declare only the six
- * bookkeeping properties, so their report showed `content` as a single opaque
- * JSON blob while the business fields (primary value, dates, names, prices) sat
- * unread inside it. `raw_details` wins over `content` when both carry a key
- * because it is the verbatim extraction result. Mutates `items` in place and
- * returns `{ column: displayType }` for the columns it discovered.
- */
-function flattenPayloadColumns(
-  items: Record<string, any>[],
-  knownColumns: readonly string[]
-): Record<string, string> {
-  const known = new Set(knownColumns);
-  const types: Record<string, string> = {};
-  let discovered = 0;
-
-  for (const item of items) {
-    for (const source of ["raw_details", "content"]) {
-      const payload = parseJsonPayload(item[source]);
-      if (!payload) continue;
-      for (const [key, value] of Object.entries(payload)) {
-        if (known.has(key) || key in types) continue;
-        if (discovered >= MAX_FLATTENED_COLUMNS) break;
-        types[key] = inferDisplayType(value);
-        discovered += 1;
-      }
-    }
-  }
-
-  if (discovered === 0) return types;
-
-  const columns = Object.keys(types);
-  for (const item of items) {
-    for (const source of ["raw_details", "content"]) {
-      const payload = parseJsonPayload(item[source]);
-      if (!payload) continue;
-      for (const column of columns) {
-        // First writer wins: raw_details is visited before content.
-        if (item[column] === undefined && payload[column] !== undefined) {
-          item[column] = payload[column];
-        }
-      }
-    }
-  }
-
-  return types;
-}
 
 export class WeaviateService {
   private client: any;
@@ -385,59 +296,8 @@ export class WeaviateService {
   }
 
   /**
-   * Create collection metadata
-   */
-  async createCollectionMetadata(collection: {
-    id: string;
-    tenant_id: string;
-    name: string;
-    weaviate_collection_name: string;
-    owner_user_id: string;
-    embedder_provider: string;
-    embedder_model: string;
-    vector_field: string;
-    metadata_json?: string;
-    record_count?: number;
-  }): Promise<void> {
-    return this.retryOperation(async () => {
-      console.log(`   [Weaviate] Creating Collection object:`);
-      console.log(`      ID: ${collection.id}`);
-      console.log(`      Name: ${collection.name}`);
-      console.log(`      Tenant: ${collection.tenant_id}`);
-      console.log(`      Owner: ${collection.owner_user_id}`);
-      console.log(`      Embedder: ${collection.embedder_provider}/${collection.embedder_model}`);
-      
-      const result = await this.client.data
-        .creator()
-        .withClassName("Collection")
-        .withProperties({
-          uuid: collection.id,
-          tenant_id: collection.tenant_id,
-          name: collection.name,
-          weaviate_collection_name: collection.weaviate_collection_name,
-          owner_user_id: collection.owner_user_id,
-          record_count: collection.record_count ?? 0,
-          embedder_provider: collection.embedder_provider,
-          embedder_model: collection.embedder_model,
-          vector_field: collection.vector_field,
-          status: "analyzed",
-          ...(collection.metadata_json ? { metadata_json: collection.metadata_json } : {}),
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .do();
-      
-      console.log(`   [Weaviate] Collection object created with ID: ${result.id}`);
-      return result;
-    });
-  }
-
-  /**
-   * Find the registry row for a data class inside a tenant.
-   *
-   * A collection can only ever have ONE registry row, but historical import
-   * paths created a new row per upload. When duplicates exist we return the
-   * oldest one so the uuid stays stable for anyone holding a reference.
+   * Look up the registry row for a data class inside one tenant.
+   * Returns the oldest row when history left duplicates behind, or null.
    */
   async findCollectionMetadata(
     weaviateCollectionName: string,
@@ -468,31 +328,39 @@ export class WeaviateService {
   }
 
   /**
-   * Count the live objects of a data class. Returns null when the class does
-   * not exist (or the aggregate fails) so callers can fall back to a stored count.
+   * Registry row for a collection, by Weaviate class name alone.
+   *
+   * findCollectionMetadata() needs the tenant id up front, which is exactly the
+   * thing callers sometimes don't have (the Data Dashboard button knows the user,
+   * not the tenant). The row carries `tenant_id`/`owner_user_id`, so reading it
+   * here is how the owning tenant gets discovered.
    */
-  async countCollectionObjects(className: string): Promise<number | null> {
-    try {
+  async getCollectionRegistryEntry(weaviateCollectionName: string): Promise<any | null> {
+    return this.retryOperation(async () => {
       const result = await this.client.graphql
-        .aggregate()
-        .withClassName(className)
-        .withFields("meta { count }")
+        .get()
+        .withClassName("Collection")
+        .withWhere({
+          path: ["weaviate_collection_name"],
+          operator: "Equal",
+          valueString: weaviateCollectionName,
+        })
+        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status metadata_json created_at _additional { id }")
         .do();
-      const count = result?.data?.Aggregate?.[className]?.[0]?.meta?.count;
-      return typeof count === "number" ? count : null;
-    } catch {
-      return null;
-    }
+
+      const rows: any[] = result.data?.Get?.Collection || [];
+      if (rows.length === 0) return null;
+      rows.sort((a, b) =>
+        String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
+      );
+      return rows[0];
+    });
   }
 
   /**
-   * Register a collection, reusing the existing registry row when the same
-   * data class is imported again. Previously every import created a new row,
-   * which is how the Data page ended up with duplicates and stale counts.
-   *
-   * Returns the uuid of the registry row that was created or updated.
+   * Create collection metadata
    */
-  async upsertCollectionMetadata(collection: {
+  async createCollectionMetadata(collection: {
     id: string;
     tenant_id: string;
     name: string;
@@ -502,53 +370,38 @@ export class WeaviateService {
     embedder_model: string;
     vector_field: string;
     metadata_json?: string;
-    record_count?: number;
-  }): Promise<string> {
-    const existing = await this.findCollectionMetadata(
-      collection.weaviate_collection_name,
-      collection.tenant_id
-    );
-
-    if (!existing?._additional?.id) {
-      await this.createCollectionMetadata(collection);
-      return collection.id;
-    }
-
-    let prevMeta: Record<string, unknown> = {};
-    try { prevMeta = JSON.parse(existing.metadata_json ?? "{}"); } catch { /* keep empty */ }
-    let nextMeta: Record<string, unknown> = {};
-    try { nextMeta = JSON.parse(collection.metadata_json ?? "{}"); } catch { /* keep empty */ }
-
-    const prevSources = Array.isArray(prevMeta.source_files) ? (prevMeta.source_files as string[]) : [];
-    const nextSources = Array.isArray(nextMeta.source_files) ? (nextMeta.source_files as string[]) : [];
-    const mergedMeta: Record<string, unknown> = {
-      ...prevMeta,
-      ...nextMeta,
-      source_files: [...new Set([...prevSources, ...nextSources])],
-      updated_at: new Date().toISOString(),
-    };
-
-    // The live aggregate is the source of truth: a re-import appends objects to
-    // the same class, so summing the per-import counts would double-count.
-    const liveCount = await this.countCollectionObjects(collection.weaviate_collection_name);
-    const recordCount = liveCount ?? collection.record_count ?? 0;
-    mergedMeta.record_count = recordCount;
-
-    await this.client.data
-      .merger()
-      .withClassName("Collection")
-      .withId(existing._additional.id)
-      .withProperties({
-        record_count: recordCount,
-        embedder_provider: collection.embedder_provider || existing.embedder_provider || "",
-        embedder_model: collection.embedder_model || existing.embedder_model || "",
-        metadata_json: JSON.stringify(mergedMeta),
-        status: "analyzed",
-        updated_at: new Date().toISOString(),
-      })
-      .do();
-
-    return existing.uuid ?? collection.id;
+  }): Promise<void> {
+    return this.retryOperation(async () => {
+      console.log(`   [Weaviate] Creating Collection object:`);
+      console.log(`      ID: ${collection.id}`);
+      console.log(`      Name: ${collection.name}`);
+      console.log(`      Tenant: ${collection.tenant_id}`);
+      console.log(`      Owner: ${collection.owner_user_id}`);
+      console.log(`      Embedder: ${collection.embedder_provider}/${collection.embedder_model}`);
+      
+      const result = await this.client.data
+        .creator()
+        .withClassName("Collection")
+        .withProperties({
+          uuid: collection.id,
+          tenant_id: collection.tenant_id,
+          name: collection.name,
+          weaviate_collection_name: collection.weaviate_collection_name,
+          owner_user_id: collection.owner_user_id,
+          record_count: 0,
+          embedder_provider: collection.embedder_provider,
+          embedder_model: collection.embedder_model,
+          vector_field: collection.vector_field,
+          status: "analyzed",
+          ...(collection.metadata_json ? { metadata_json: collection.metadata_json } : {}),
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .do();
+      
+      console.log(`   [Weaviate] Collection object created with ID: ${result.id}`);
+      return result;
+    });
   }
 
   /**
@@ -602,17 +455,15 @@ export class WeaviateService {
           valueString: collectionName,
         })
         .withFields("_additional { id }")
+        .withLimit(1)
         .do();
 
-      // Patch every matching row — duplicate registry rows left behind by the
-      // old per-import insert would otherwise stay on the wrong status.
-      const rows: any[] = result.data?.Get?.Collection || [];
-      for (const row of rows) {
-        if (!row?._additional?.id) continue;
+      const obj = result.data?.Get?.Collection?.[0];
+      if (obj?._additional?.id) {
         await this.client.data
           .merger()
           .withClassName("Collection")
-          .withId(row._additional.id)
+          .withId(obj._additional.id)
           .withProperties({ status, updated_at: new Date().toISOString() })
           .do();
       }
@@ -725,114 +576,6 @@ export class WeaviateService {
   }
 
   /**
-   * Get collections for tenant
-   */
-  async getTenantCollections(tenantId: string): Promise<any[]> {
-    return this.retryOperation(async () => {
-      console.log(`   [Weaviate] Querying Collection class for tenant: ${tenantId}`);
-      
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          path: ["tenant_id"],
-          operator: "Equal",
-          valueString: tenantId,
-        })
-        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status embedder_provider embedder_model metadata_json created_at _additional { id }")
-        .do();
-
-      const collections = result.data?.Get?.Collection || [];
-      console.log(`   [Weaviate] Query result: ${collections.length} collections found`);
-
-      // Historical import paths created one registry row per upload, so the same
-      // data class can appear several times. Collapse those duplicates into the
-      // oldest row and keep every source file that was recorded.
-      const byCollectionName = new Map<string, any>();
-      for (const col of collections as any[]) {
-        const key = col.weaviate_collection_name || col.name || col.uuid;
-        const existing = byCollectionName.get(key);
-        if (!existing) {
-          byCollectionName.set(key, col);
-          continue;
-        }
-        const existingIsOlder =
-          String(existing.created_at ?? "").localeCompare(String(col.created_at ?? "")) <= 0;
-        const older = existingIsOlder ? existing : col;
-        const newer = existingIsOlder ? col : existing;
-
-        let olderMeta: Record<string, unknown> = {};
-        let newerMeta: Record<string, unknown> = {};
-        try { olderMeta = JSON.parse(older.metadata_json ?? "{}"); } catch { /* keep empty */ }
-        try { newerMeta = JSON.parse(newer.metadata_json ?? "{}"); } catch { /* keep empty */ }
-
-        const sourceFiles = [
-          ...new Set([
-            ...(Array.isArray(olderMeta.source_files) ? olderMeta.source_files as string[] : []),
-            ...(Array.isArray(newerMeta.source_files) ? newerMeta.source_files as string[] : []),
-          ]),
-        ];
-
-        byCollectionName.set(key, newer.metadata_json
-          ? { ...older, metadata_json: JSON.stringify({ ...olderMeta, ...newerMeta, source_files: sourceFiles }) }
-          : older);
-      }
-      const uniqueCollections = [...byCollectionName.values()];
-
-      console.log(`   [Weaviate] Collections:`, uniqueCollections.map((c: any) => ({
-        name: c.name,
-        tenant_id: c.tenant_id,
-        uuid: c.uuid
-      })));
-
-      // Enrich each collection with a live object count from the actual data class.
-      // The stored record_count is often 0 because the update-after-import silently
-      // fails (tokenization mismatch on the uuid field lookup in updateCollectionRecordCount).
-      // A live Aggregate query is the only reliable source of truth.
-      const enriched = await Promise.all(
-        uniqueCollections.map(async (col: any) => {
-          const dataClassName = col.weaviate_collection_name || col.name;
-          if (!dataClassName) return col;
-
-          try {
-            const aggResult = await this.client.graphql
-              .aggregate()
-              .withClassName(dataClassName)
-              .withFields("meta { count }")
-              .do();
-
-            const liveCount: number =
-              aggResult?.data?.Aggregate?.[dataClassName]?.[0]?.meta?.count ?? col.record_count ?? 0;
-
-            // Patch the stale stored count in the background (fire-and-forget)
-            if (liveCount !== (col.record_count ?? 0) && col._additional?.id) {
-              this.client.data
-                .merger()
-                .withClassName("Collection")
-                .withId(col._additional.id)
-                .withProperties({
-                  record_count: liveCount,
-                  updated_at: new Date().toISOString(),
-                })
-                .do()
-                .catch((e: unknown) =>
-                  console.warn(`[getTenantCollections] Failed to patch record_count for ${dataClassName}:`, e)
-                );
-            }
-
-            return { ...col, record_count: liveCount };
-          } catch {
-            // Data class not found or aggregate failed — keep stored count
-            return col;
-          }
-        })
-      );
-
-      return enriched;
-    });
-  }
-
-  /**
    * Resolve the tenant whose collections guest mode shows.
    *
    * `GUEST_TENANT_ID` wins when set; otherwise the tenant owning the most
@@ -891,6 +634,82 @@ export class WeaviateService {
     const tenants = await this.getUserTenants(userId);
     if (tenants && tenants.length > 0) return tenants[0].tenant_id;
     return this.getShowcaseTenantId();
+  }
+
+  /**
+   * Get collections for tenant
+   */
+  async getTenantCollections(tenantId: string): Promise<any[]> {
+    return this.retryOperation(async () => {
+      console.log(`   [Weaviate] Querying Collection class for tenant: ${tenantId}`);
+      
+      const result = await this.client.graphql
+        .get()
+        .withClassName("Collection")
+        .withWhere({
+          path: ["tenant_id"],
+          operator: "Equal",
+          valueString: tenantId,
+        })
+        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status embedder_provider embedder_model metadata_json created_at _additional { id }")
+        .do();
+
+      const collections = result.data?.Get?.Collection || [];
+      console.log(`   [Weaviate] Query result: ${collections.length} collections found`);
+      
+      if (collections.length > 0) {
+        console.log(`   [Weaviate] Collections:`, collections.map((c: any) => ({
+          name: c.name,
+          tenant_id: c.tenant_id,
+          uuid: c.uuid
+        })));
+      }
+
+      // Enrich each collection with a live object count from the actual data class.
+      // The stored record_count is often 0 because the update-after-import silently
+      // fails (tokenization mismatch on the uuid field lookup in updateCollectionRecordCount).
+      // A live Aggregate query is the only reliable source of truth.
+      const enriched = await Promise.all(
+        collections.map(async (col: any) => {
+          const dataClassName = col.weaviate_collection_name || col.name;
+          if (!dataClassName) return col;
+
+          try {
+            const aggResult = await this.client.graphql
+              .aggregate()
+              .withClassName(dataClassName)
+              .withFields("meta { count }")
+              .do();
+
+            const liveCount: number =
+              aggResult?.data?.Aggregate?.[dataClassName]?.[0]?.meta?.count ?? col.record_count ?? 0;
+
+            // Patch the stale stored count in the background (fire-and-forget)
+            if (liveCount !== (col.record_count ?? 0) && col._additional?.id) {
+              this.client.data
+                .merger()
+                .withClassName("Collection")
+                .withId(col._additional.id)
+                .withProperties({
+                  record_count: liveCount,
+                  updated_at: new Date().toISOString(),
+                })
+                .do()
+                .catch((e: unknown) =>
+                  console.warn(`[getTenantCollections] Failed to patch record_count for ${dataClassName}:`, e)
+                );
+            }
+
+            return { ...col, record_count: liveCount };
+          } catch {
+            // Data class not found or aggregate failed — keep stored count
+            return col;
+          }
+        })
+      );
+
+      return enriched;
+    });
   }
 
   /**
@@ -1118,6 +937,77 @@ export class WeaviateService {
   }
 
   /**
+   * List stored conversations for diagnostics (all tenants by default).
+   *
+   * Unlike getSavedTrees (which is scoped to one user and returns metadata
+   * only), this returns the raw transcripts so the audit can tell whether a
+   * turn still carries the metadata the flow view rebuilds from.
+   */
+  async listConversations(opts: {
+    tenantId?: string;
+    userId?: string;
+    limit?: number;
+  } = {}): Promise<any[]> {
+    const operands: any[] = [];
+    if (opts.tenantId) {
+      operands.push({ path: ["tenant_id"], operator: "Equal", valueString: opts.tenantId });
+    }
+    if (opts.userId) {
+      operands.push({ path: ["user_id"], operator: "Equal", valueString: opts.userId });
+    }
+
+    let query = this.client.graphql.get().withClassName("Conversation");
+    if (operands.length === 1) query = query.withWhere(operands[0]);
+    else if (operands.length > 1) query = query.withWhere({ operator: "And", operands });
+
+    const result = await query
+      .withFields("uuid user_id tenant_id title last_update_time tree_data")
+      .withLimit(Math.min(opts.limit ?? 200, 5000))
+      .do();
+
+    return result.data?.Get?.Conversation ?? [];
+  }
+
+  /**
+   * Title + transcript in one round-trip.
+   *
+   * The chat pipeline needs both before it can write a turn: the title to keep
+   * it stable across turns (rather than renaming the conversation after every
+   * message) and the transcript to append to.
+   */
+  async loadConversationMeta(
+    userId: string,
+    conversationId: string
+  ): Promise<{ title: string; rebuild: any[] }> {
+    return this.retryOperation(async () => {
+      const result = await this.client.graphql
+        .get()
+        .withClassName("Conversation")
+        .withWhere({
+          operator: "And",
+          operands: [
+            { path: ["uuid"], operator: "Equal", valueString: conversationId },
+            { path: ["user_id"], operator: "Equal", valueString: userId },
+          ],
+        })
+        .withFields("title tree_data")
+        .do();
+
+      const conv = result.data?.Get?.Conversation?.[0];
+      if (!conv) return { title: "", rebuild: [] };
+
+      let rebuild: any[] = [];
+      try {
+        const parsed = JSON.parse(conv.tree_data || "[]");
+        rebuild = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        rebuild = [];
+      }
+      return { title: conv.title || "", rebuild };
+    });
+  }
+
+  /**
    * Load a single conversation tree by conversation ID
    * Returns the rebuild data (array of messages)
    */
@@ -1148,6 +1038,33 @@ export class WeaviateService {
   }
 
   /**
+   * Load a conversation transcript by conversation id alone.
+   *
+   * A conversation can be rated from a second identity — a guest asks, then
+   * signs in in the same browser and votes — but the transcript is stored under
+   * the identity that asked. Matching on the uuid (unique, generated by the
+   * client) recovers the turns in that case.
+   */
+  private async loadTreeById(conversationId: string): Promise<any[]> {
+    try {
+      const result = await this.client.graphql
+        .get()
+        .withClassName("Conversation")
+        .withWhere({ path: ["uuid"], operator: "Equal", valueString: conversationId })
+        .withFields("tree_data")
+        .withLimit(1)
+        .do();
+
+      const conv = result.data?.Get?.Conversation?.[0];
+      if (!conv?.tree_data) return [];
+      const parsed = JSON.parse(conv.tree_data);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
    * Save (create or update) a conversation tree
    */
   async saveTree(
@@ -1167,10 +1084,23 @@ export class WeaviateService {
           operator: "Equal",
           valueString: conversationId,
         })
-        .withFields("_additional { id }")
+        .withFields("tree_data _additional { id }")
         .do();
 
       const existingConv = existing.data?.Get?.Conversation?.[0];
+
+      // A title-only save (the inline rename sends an empty rebuild array) must
+      // not wipe the transcript: the evaluation view joins every vote back to
+      // these turns to show the prompt and the answer that was rated.
+      let nextTreeData = Array.isArray(treeData) ? treeData : [];
+      if (nextTreeData.length === 0 && existingConv?.tree_data) {
+        try {
+          const previous = JSON.parse(existingConv.tree_data);
+          if (Array.isArray(previous)) nextTreeData = previous;
+        } catch {
+          // Unreadable transcript — fall back to the empty array below
+        }
+      }
 
       if (existingConv?._additional?.id) {
         // Update: delete and recreate
@@ -1191,7 +1121,7 @@ export class WeaviateService {
           user_id: userId,
           tenant_id: tenantId,
           title: title,
-          tree_data: JSON.stringify(treeData),
+          tree_data: JSON.stringify(nextTreeData),
           last_update_time: new Date().toISOString(),
           created_at: existingConv ? undefined : new Date().toISOString(),
         })
@@ -1254,8 +1184,10 @@ export class WeaviateService {
       return { operator, operands };
     }
 
-    // Leaf filter: { property, operator, value }
-    const { property, operator: op, value } = filterConfig;
+    // Leaf filter: { property, operator, value }. The frontend's Filter type
+    // spells the target `field`, so accept both names.
+    const { property: rawProperty, field, operator: op, value } = filterConfig;
+    const property = rawProperty ?? field;
     if (!property || !op) return null;
 
     const isNumeric = typeof value === "number";
@@ -1309,81 +1241,50 @@ export class WeaviateService {
     sort_on?: string;
     ascending?: boolean;
     filter_config?: any;
-    /**
-     * Unpack the JSON records of legacy collections into extra typed columns.
-     * Off by default: the report and the analysis want those columns, while RAG
-     * retrieval already reads `content` and would only pay for them twice.
-     */
-    include_payload_columns?: boolean;
-  }): Promise<{ properties: Record<string, string>; items: any[] }> {
+  }): Promise<{ properties: any[]; items: any[] }> {
     return this.retryOperation(async () => {
-      const {
-        collection_name,
-        page_size = 20,
-        page_number = 1,
-        query = "",
-        sort_on,
-        ascending = true,
-        filter_config,
-      } = opts;
-      const includePayloadColumns = opts.include_payload_columns === true;
+      const { collection_name, page_size = 20, page_number = 1, query = "", filter_config } = opts;
       const offset = (page_number - 1) * page_size;
 
-      // The class schema is the report's source of truth: it fixes the column order
-      // and the type each column renders as (the explorer draws a different icon per
-      // type and refuses to sort uuids).
-      let schemaFields: { name: string; dataType: string[] }[] = [];
-      try {
-        const schema = await this.client.schema.classGetter().withClassName(collection_name).do();
-        schemaFields = ((schema.properties || []) as any[]).map((p) => ({
-          name: p.name as string,
-          dataType: (Array.isArray(p.dataType) ? p.dataType : [p.dataType]) as string[],
-        }));
-      } catch {
-        schemaFields = [];
-      }
-      const schemaProps = schemaFields.map((p) => p.name);
+      // Get schema to know field names and their types
+      let schemaProps: string[] = [];
       // Only single-value text properties are valid for BM25 keyword search.
       // Including non-text fields (numbers, text[], int[]) causes Weaviate to
       // return a query error that is silently caught, resulting in 0 records
       // and the LLM receiving no context to answer questions from the collection.
-      const textOnlyProps = schemaFields
-        .filter((p) => p.dataType[0] === "text" || p.dataType[0] === "string")
-        .map((p) => p.name);
+      let textOnlyProps: string[] = [];
+      try {
+        const schema = await this.client.schema.classGetter().withClassName(collection_name).do();
+        const allProps: any[] = schema.properties || [];
+        schemaProps = allProps.map((p: any) => p.name);
+        textOnlyProps = allProps
+          .filter((p: any) => {
+            const dt = Array.isArray(p.dataType) ? p.dataType[0] : p.dataType;
+            return dt === "text" || dt === "string";
+          })
+          .map((p: any) => p.name as string);
+      } catch {
+        schemaProps = [];
+        textOnlyProps = [];
+      }
 
-      // Canonical columns first (primary_value, category, keywords…), then the rest
-      // of the class — so every report reads the same way whatever wrote it.
-      const canonicalOrder = COLLECTION_PROPERTIES.map((p) => p.name);
-      const orderedProps = [
-        ...canonicalOrder.filter((name) => schemaProps.includes(name)),
-        ...schemaProps.filter((name) => !canonicalOrder.includes(name)),
-      ];
-
-      const fieldsStr = orderedProps.length > 0 ? orderedProps.join(" ") + " _additional { id }" : "_additional { id }";
-
-      // A column unpacked from a payload is not a schema property, so Weaviate
-      // cannot order by it: pull a bounded window and sort it ourselves. Before
-      // this, clicking such a header did nothing at all.
-      const sortIsVirtual = includePayloadColumns && !!sort_on && !schemaProps.includes(sort_on) && !query.trim();
-      const fetchLimit = sortIsVirtual ? MAX_SORT_SCAN : page_size;
-      const fetchOffset = sortIsVirtual ? 0 : offset;
+      // Build a flat { fieldName: displayLabel } map — matches CollectionDataPayload on the frontend
+      const propertiesMap: Record<string, string> = {};
+      for (const p of schemaProps) propertiesMap[p] = p;
+      const fieldsStr = schemaProps.length > 0 ? schemaProps.join(" ") + " _additional { id }" : "_additional { id }";
 
       let gqlQuery = this.client.graphql
         .get()
         .withClassName(collection_name)
         .withFields(fieldsStr)
-        .withLimit(fetchLimit)
-        .withOffset(fetchOffset);
+        .withLimit(page_size)
+        .withOffset(offset);
 
       if (query && query.trim()) {
         const bm25Props = textOnlyProps.filter((p) => p !== "uuid");
         if (bm25Props.length > 0) {
           gqlQuery = gqlQuery.withBm25({ query, properties: bm25Props });
         }
-      } else if (sort_on && schemaProps.includes(sort_on)) {
-        // Sorting used to be accepted and then dropped, so clicking a column header
-        // changed nothing. Only declared properties can be sorted server-side.
-        gqlQuery = gqlQuery.withSort([{ path: [sort_on], order: ascending ? "asc" : "desc" }]);
       }
 
       // Apply filter_config if provided
@@ -1392,52 +1293,28 @@ export class WeaviateService {
         gqlQuery = gqlQuery.withWhere(whereClause);
       }
 
+      // Apply sorting — the Data page's column headers send sort_on/ascending.
+      //
+      // These were accepted by this method (and forwarded by the route) but never
+      // used, so clicking a header only flipped the arrow: the rows came back in
+      // Weaviate's default order every time. Weaviate sorts indexed properties
+      // only, so an unknown or nested name is ignored instead of failing the
+      // whole query.
+      const sortProp =
+        opts.sort_on && schemaProps.includes(opts.sort_on) ? opts.sort_on : null;
+      if (sortProp) {
+        gqlQuery = gqlQuery.withSort([
+          { path: [sortProp], order: opts.ascending === false ? "desc" : "asc" },
+        ]);
+      }
+
       const result = await gqlQuery.do();
       const items = (result.data?.Get?.[collection_name] || []).map((obj: any) => {
         const { _additional, ...rest } = obj;
-        const item: Record<string, any> = { ...rest, _uuid: _additional?.id };
-        // Legacy rows were written without a record_id; the object id is the only
-        // stable identifier they have, and an empty key column looks broken.
-        if (!item.record_id) item.record_id = item._uuid;
-        return item;
+        return { ...rest, _uuid: _additional?.id };
       });
 
-      // { fieldName: displayType } — matches CollectionDataPayload on the frontend
-      const fieldTypes: Record<string, string> = {};
-      for (const field of schemaFields) fieldTypes[field.name] = toDisplayType(field.dataType);
-
-      // Legacy rows keep the payload as JSON inside `content`; promote those keys to
-      // typed columns so the report shows the business fields, not one opaque blob.
-      const flattened = includePayloadColumns ? flattenPayloadColumns(items, schemaProps) : {};
-
-      // Column order: canonical fields first, then the rest of the class, then columns
-      // that only exist inside a payload — every report reads the same way whatever
-      // wrote the collection.
-      const properties: Record<string, string> = {};
-      const addColumn = (name: string) => {
-        if (name in properties) return;
-        const type = fieldTypes[name] ?? flattened[name];
-        if (type) properties[name] = type;
-      };
-      for (const name of canonicalOrder) addColumn(name);
-      for (const name of schemaProps) addColumn(name);
-      for (const name of Object.keys(flattened)) addColumn(name);
-
-      if (!sortIsVirtual) return { properties, items };
-
-      // Virtual sort: the values only exist after unpacking, and empties sink to the
-      // end either way so a blank cell never takes the top spot.
-      const direction = ascending ? 1 : -1;
-      const sorted = [...items].sort((a, b) => {
-        const av = a[sort_on!];
-        const bv = b[sort_on!];
-        const aEmpty = av === null || av === undefined || av === "";
-        const bEmpty = bv === null || bv === undefined || bv === "";
-        if (aEmpty || bEmpty) return aEmpty && bEmpty ? 0 : aEmpty ? 1 : -1;
-        return compareReportValues(av, bv) * direction;
-      });
-
-      return { properties, items: sorted.slice(offset, offset + page_size) };
+      return { properties: propertiesMap as any, items };
     });
   }
 
@@ -1502,7 +1379,7 @@ export class WeaviateService {
   /**
    * Get a single object by UUID from any Weaviate collection
    */
-  async getObjectById(collectionName: string, uuid: string): Promise<{ properties: Record<string, string>; item: any } | null> {
+  async getObjectById(collectionName: string, uuid: string): Promise<{ properties: any[]; item: any } | null> {
     return this.retryOperation(async () => {
       try {
         const obj = await this.client.data
@@ -1513,29 +1390,8 @@ export class WeaviateService {
 
         if (!obj) return null;
 
-        const item: Record<string, any> = { ...obj.properties, _uuid: obj.id };
-
-        // Same column vocabulary the paginated report uses, so the row detail view
-        // and the table agree on names and types.
-        const properties: Record<string, string> = {};
-        try {
-          const schema = await this.client.schema.classGetter().withClassName(collectionName).do();
-          for (const p of (schema?.properties || []) as any[]) {
-            properties[p.name as string] = toDisplayType(p.dataType);
-          }
-        } catch {
-          // Schema lookup is cosmetic — fall back to the object's own keys below.
-        }
-        for (const [name, type] of Object.entries(flattenPayloadColumns([item], Object.keys(properties)))) {
-          if (!(name in properties)) properties[name] = type;
-        }
-        if (Object.keys(properties).length === 0) {
-          for (const name of Object.keys(item)) {
-            properties[name] = toDisplayType(undefined);
-          }
-        }
-
-        return { properties, item };
+        const properties = Object.keys(obj.properties || {}).map((name: string) => ({ name, dataType: "text" }));
+        return { properties, item: { ...obj.properties, _uuid: obj.id } };
       } catch {
         return null;
       }
@@ -1797,8 +1653,21 @@ export class WeaviateService {
     conversation_id: string;
     query_id: string;
     feedback: number;
+    tenant_id?: string | null;
   }): Promise<void> {
     const { user_id, conversation_id, query_id, feedback } = params;
+
+    // Tag the vote with a tenant so the evaluation board can isolate it.
+    // Guests resolve to the showcase tenant (resolveTenantForUser's fallback),
+    // which keeps their votes visible instead of orphaning them.
+    let tenantId = params.tenant_id ?? null;
+    if (!tenantId) {
+      try {
+        tenantId = await this.resolveTenantForUser(user_id);
+      } catch {
+        tenantId = null; // list-time backfill will repair the row
+      }
+    }
 
     // Check if feedback already exists for this query — delete it first to avoid duplicates
     try {
@@ -1830,6 +1699,7 @@ export class WeaviateService {
       .withProperties({
         uuid: `${user_id}-${conversation_id}-${query_id}`,
         user_id,
+        tenant_id: tenantId ?? "",
         conversation_id,
         query_id,
         feedback,
@@ -1927,6 +1797,196 @@ export class WeaviateService {
       total_feedback: items.length,
       feedback_by_value,
       feedback_by_date: cleaned,
+    };
+  }
+
+  /**
+   * List feedback with the query snapshot the evaluation UI renders.
+   *
+   * Unlike the generic collections viewer, this reads the Feedback class
+   * directly: Feedback is not a tenant data collection, so routing it through
+   * /collections/:user_id/view/... hits the membership gate and returns an
+   * empty page for anyone without a tenant (guests vote with their device
+   * fingerprint, which owns no tenant).
+   *
+   * Prompt, transcript, timing and models are recovered by joining each vote to
+   * the Conversation transcript it was cast on. Turns store query_id +
+   * timestamp, and newer turns also carry tool/model/duration, so votes cast
+   * before those fields existed still render what can be recovered.
+   */
+  async listFeedback(opts: {
+    page_size?: number;
+    page_number?: number;
+    sort_on?: string;
+    ascending?: boolean;
+    filter?: string;
+    /** When set (even to ""), only votes belonging to this tenant are returned; null/undefined = no scope. */
+    tenant_id?: string | null;
+  } = {}): Promise<{ properties: Record<string, string>; items: any[]; total: number }> {
+    const pageSize = Math.min(Math.max(Math.trunc(opts.page_size ?? 20), 1), 200);
+    const pageNumber = Math.max(Math.trunc(opts.page_number ?? 1), 1);
+    const feedbackFilter = opts.filter ?? "all";
+    const sortOn = opts.sort_on === "time_taken_seconds" ? "time_taken_seconds" : "feedback_date";
+    const ascending = opts.ascending === true;
+    // "" is a valid scope meaning "matches nothing" — only null/undefined
+    // leaves the list unscoped (admin cross-tenant view).
+    const tenantScoped = opts.tenant_id !== null && opts.tenant_id !== undefined;
+    const tenantFilter = opts.tenant_id ?? "";
+
+    const result = await this.retryOperation(async () =>
+      this.client.graphql
+        .get()
+        .withClassName("Feedback")
+        .withFields("user_id tenant_id conversation_id query_id feedback created_at _additional { id }")
+        .withLimit(10_000)
+        .do()
+    );
+
+    const rows: any[] = result?.data?.Get?.Feedback || [];
+
+    // Votes written before the Feedback class had tenant_id carry none. Resolve
+    // them from the voter (cached per user), and patch the row in the
+    // background so the backfill completes the first time each row is seen.
+    const tenantByVoter = new Map<string, string | null>();
+    const tenantOf = async (row: any): Promise<string | null> => {
+      if (row.tenant_id) return String(row.tenant_id);
+      if (!tenantByVoter.has(row.user_id)) {
+        let resolved: string | null = null;
+        try {
+          resolved = await this.resolveTenantForUser(row.user_id);
+        } catch {
+          resolved = null;
+        }
+        tenantByVoter.set(row.user_id, resolved);
+        if (resolved && row._additional?.id) {
+          this.client.data
+            .merger()
+            .withClassName("Feedback")
+            .withId(row._additional.id)
+            .withProperties({ tenant_id: resolved })
+            .do()
+            .catch(() => {}); // fire-and-forget repair
+        }
+      }
+      return tenantByVoter.get(row.user_id) ?? null;
+    };
+
+    // Feedback values: 2 = very positive, 1 = positive, 0 (or less) = negative.
+    const matchesFilter = (value: number): boolean => {
+      if (feedbackFilter === "positive") return value === 1;
+      if (feedbackFilter === "negative") return value <= 0;
+      if (feedbackFilter === "very_positive") return value === 2;
+      return true;
+    };
+
+    // Several votes usually share one conversation — load each transcript once.
+    const transcripts = new Map<string, any[]>();
+    const transcriptFor = async (userId: string, conversationId: string): Promise<any[]> => {
+      const key = `${userId}:${conversationId}`;
+      if (!transcripts.has(key)) {
+        let turns: any[] = [];
+        try {
+          const loaded = await this.loadTree(userId, conversationId);
+          turns = Array.isArray(loaded) ? loaded : [];
+        } catch {
+          turns = [];
+        }
+        // The voter may not be the identity that owns the transcript.
+        if (turns.length === 0) {
+          turns = await this.loadTreeById(conversationId);
+        }
+        transcripts.set(key, turns);
+      }
+      return transcripts.get(key)!;
+    };
+
+    const items: any[] = [];
+
+    for (const row of rows) {
+      const value = Number(row.feedback ?? 0);
+      if (!matchesFilter(value)) continue;
+
+      // Tenant isolation happens before the expensive transcript join, so
+      // other tenants' conversations are never even loaded.
+      if (tenantScoped) {
+        const rowTenant = await tenantOf(row);
+        if (rowTenant !== tenantFilter) continue;
+      }
+
+      const turns = await transcriptFor(row.user_id, row.conversation_id);
+      const userIndex = turns.findIndex(
+        (turn: any) => turn?.query_id === row.query_id && turn?.role === "user"
+      );
+      const userTurn = userIndex >= 0 ? turns[userIndex] : null;
+      const assistantIndex = turns.findIndex(
+        (turn: any) => turn?.query_id === row.query_id && turn?.role === "assistant"
+      );
+      const assistantTurn = assistantIndex >= 0 ? turns[assistantIndex] : null;
+
+      // Everything up to and including the rated answer — the evaluator needs
+      // the exchange itself, not just the turns that preceded it.
+      const historyEnd = assistantIndex >= 0 ? assistantIndex + 1 : turns.length;
+      const conversationHistory = turns
+        .slice(0, historyEnd)
+        .filter((turn: any) => turn?.role === "user" || turn?.role === "assistant")
+        .map((turn: any) => ({ role: turn.role, content: String(turn.content ?? "") }));
+
+      // duration_ms is recorded by the query pipeline; older turns stored both
+      // halves with the same timestamp, so there is no duration to recover.
+      let seconds: number | null = null;
+      if (assistantTurn?.duration_ms != null) {
+        seconds = Math.round(Number(assistantTurn.duration_ms) / 100) / 10;
+      } else if (userTurn?.timestamp && assistantTurn?.timestamp) {
+        const delta = new Date(assistantTurn.timestamp).getTime() - new Date(userTurn.timestamp).getTime();
+        if (delta > 0) seconds = Math.round(delta / 1000);
+      }
+
+      items.push({
+        _uuid: row._additional?.id,
+        user_id: row.user_id,
+        conversation_id: row.conversation_id,
+        query_id: row.query_id,
+        feedback: value,
+        feedback_date: row.created_at ?? "",
+        user_prompt: userTurn?.content ?? "",
+        assistant_response: assistantTurn?.content ?? "",
+        conversation_history: conversationHistory,
+        time_taken_seconds: seconds,
+        base_lm_used: assistantTurn?.base_model ?? null,
+        complex_lm_used: assistantTurn?.complex_model ?? null,
+        route: assistantTurn?.tool ? [String(assistantTurn.tool)] : [],
+        reasoning: assistantTurn?.reasoning ?? "",
+        collections: assistantTurn?.collections ?? [],
+        tasks_completed: [],
+        action_information: [],
+      });
+    }
+
+    items.sort((a: any, b: any) => {
+      const aValue =
+        sortOn === "time_taken_seconds"
+          ? a.time_taken_seconds ?? 0
+          : new Date(a.feedback_date).getTime() || 0;
+      const bValue =
+        sortOn === "time_taken_seconds"
+          ? b.time_taken_seconds ?? 0
+          : new Date(b.feedback_date).getTime() || 0;
+      return ascending ? aValue - bValue : bValue - aValue;
+    });
+
+    const start = (pageNumber - 1) * pageSize;
+
+    return {
+      properties: {
+        user_prompt: "Prompt",
+        feedback_date: "Date",
+        time_taken_seconds: "Time",
+        feedback: "Feedback",
+        user_id: "User",
+        query_id: "Query",
+      },
+      items: items.slice(start, start + pageSize),
+      total: items.length,
     };
   }
 

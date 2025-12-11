@@ -119,6 +119,10 @@ export const WEAVIATE_CLASSES = {
     properties: [
       { name: "uuid",            dataType: ["text"], tokenization: "field" },
       { name: "user_id",         dataType: ["text"], tokenization: "field" },
+      // Tenant isolation for the evaluation board: votes are tagged at write
+      // time with resolveTenantForUser(voter) — guests resolve to the showcase
+      // tenant, so their votes stay visible on that tenant's page.
+      { name: "tenant_id",       dataType: ["text"], tokenization: "field" },
       { name: "conversation_id", dataType: ["text"], tokenization: "field" },
       { name: "query_id",        dataType: ["text"], tokenization: "field" },
       { name: "feedback",        dataType: ["int"],  description: "1=positive, -1=negative" },

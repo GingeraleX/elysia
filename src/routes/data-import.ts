@@ -19,11 +19,6 @@ import { AuditLogger } from "../audit/AuditLogger";
 import prisma from "../services/prisma";
 import { WeaviateService } from "../weaviate/service";
 import { toWeaviateClassName } from "../services/collectionNameUtils";
-import {
-  COLLECTION_PROPERTIES,
-  buildRecordProperties,
-  ensureCollectionSchema,
-} from "../weaviate/collectionSchema";
 import weaviate from "weaviate-ts-client";
 
 const router = new EmbeddingRouter();
@@ -276,9 +271,32 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
                   description: `Collection for ${collectionName}`,
                   vectorizer: "none", // We're providing vectors
                   vectorIndexType: "hnsw", // Required for Weaviate v4+
-                  // The full canonical list — same one the websocket pipeline uses,
-                  // so a collection reports the same columns whoever imported it.
-                  properties: COLLECTION_PROPERTIES,
+                  properties: [
+                    {
+                      name: "content",
+                      dataType: ["text"],
+                    },
+                    {
+                      name: "record_id",
+                      dataType: ["text"],
+                    },
+                    {
+                      name: "tenant_id",
+                      dataType: ["text"],
+                    },
+                    {
+                      name: "chunk_index",
+                      dataType: ["int"],
+                    },
+                    {
+                      name: "source_type",
+                      dataType: ["text"],
+                    },
+                    {
+                      name: "file_name",
+                      dataType: ["text"],
+                    },
+                  ],
                 })
                 .do();
               console.log(`   ✅ Collection created`);
@@ -304,28 +322,6 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
               `Failed to create Weaviate collection: ${errorMsg}`
             );
           }
-        }
-
-        // Grow an existing class to the canonical schema. The block above only runs
-        // when the class is missing, and a collection imported before the rich
-        // columns existed still declares six properties — Weaviate rejects the whole
-        // object when it carries an undeclared one, which silently dropped every
-        // business field on re-import.
-        let schemaProperties: Set<string>;
-        try {
-          const state = await ensureCollectionSchema(
-            client,
-            collectionName,
-            `Collection for ${collectionName}`
-          );
-          schemaProperties = new Set(state.properties);
-          if (!state.created && state.added.length > 0) {
-            console.log(`   ➕ Added ${state.added.length} missing properties to existing collection`);
-          }
-        } catch (error) {
-          const errorMsg = error instanceof Error ? error.message : String(error);
-          console.error(`❌ Failed to extend Weaviate collection schema: ${errorMsg}`);
-          throw new Error(`Failed to extend Weaviate collection schema: ${errorMsg}`);
         }
 
         const recordsJson = JSON.stringify(dataRecords);
@@ -359,29 +355,18 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
 
         // Use batch API endpoint for efficiency
         try {
-          // Build batch objects array. Each chunk is one record of the source
-          // array (JsonHandler keeps the record's index), so the original object is
-          // still addressable and can be mapped onto the canonical property bag.
-          const batchObjects = embeddedObjects.map((obj, i) => {
-            const chunkIndex = obj.properties.chunkIndex ?? i;
-            const properties: Record<string, unknown> = buildRecordProperties({
-              record: dataRecords[chunkIndex],
+          // Build batch objects array
+          const batchObjects = embeddedObjects.map((obj, i) => ({
+            class: collectionName,
+            properties: {
               content: obj.properties.content,
-              tenantId: actualTenantId,
-              chunkIndex,
-              sourceType: obj.properties.sourceType,
-              fileName: obj.properties.fileName,
-            });
-            // Send only what the class declares — one unknown property fails the object.
-            for (const key of Object.keys(properties)) {
-              if (!schemaProperties.has(key)) delete properties[key];
-            }
-            return {
-              class: collectionName,
-              properties,
-              vector: obj.vector
-            };
-          });
+              chunk_index: obj.properties.chunkIndex || i,
+              tenant_id: actualTenantId,
+              source_type: obj.properties.sourceType || 'imported',
+              file_name: obj.properties.fileName || 'unknown'
+            },
+            vector: obj.vector
+          }));
 
           // Insert via batch REST API - wrap in proper format
           const response = await fetch(`${weaviateUrl}/v1/batch/objects`, {
@@ -430,9 +415,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
           throw new Error("Failed to add any records to Weaviate");
         }
 
-        // Register Collection metadata for tracking.
-        // The upsert reuses an existing registry row for this data class — one
-        // Collection object per class, not one per upload.
+        // Create Collection metadata for tracking
         console.log(`\n📝 Creating collection metadata...`);
         const collectionId = `collection-${Date.now()}-${collectionName}`;
 
@@ -451,20 +434,17 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
             ),
           ],
           record_count: successCount,
-          // Read the enrichment from the source records: the embedded objects only
-          // carry the six bookkeeping fields, so deriving it from them labelled every
-          // record "Unknown" and dropped all keywords.
           category_breakdown: Object.fromEntries(
             Object.entries(
-              dataRecords.reduce((acc: Record<string, number>, rec: any) => {
-                const cat = rec?.category || "Unknown";
+              embeddedObjects.reduce((acc: Record<string, number>, o: any) => {
+                const cat = o.properties?.category || o.category || "Unknown";
                 acc[cat] = (acc[cat] || 0) + 1;
                 return acc;
               }, {})
             )
           ),
-          top_keywords: getTopKeywords(dataRecords, 20),
-          field_names: [...schemaProperties],
+          top_keywords: getTopKeywords(embeddedObjects, 20),
+          field_names: Object.keys(embeddedObjects[0]?.properties || {}),
           display_mappings: validatedDisplayMappings,
           embedder_model: embedderConfig.model || "unknown",
           extraction_model: bodyData.extraction_model || "unknown",
@@ -473,7 +453,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         };
 
         try {
-          await weaviateService.upsertCollectionMetadata({
+          await weaviateService.createCollectionMetadata({
             id: collectionId,
             tenant_id: actualTenantId,
             name: collectionName,
@@ -483,13 +463,12 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
             embedder_model: embedderConfig.model,
             vector_field: "vector",
             metadata_json: JSON.stringify(richMetadata),
-            record_count: successCount,
           });
-          console.log(`✅ Collection metadata upserted (tenant: ${actualTenantId})`);
+          console.log(`✅ Collection metadata created (tenant: ${actualTenantId})`);
 
           // Ensure status is "analyzed" so it appears in Available Sources immediately.
-          // The upsert already sets status="analyzed", but call again as a safeguard
-          // in case the object was partially written.
+          // createCollectionMetadata already sets status="analyzed", but call again
+          // as a safeguard in case the object was partially written.
           await weaviateService.updateCollectionStatus(collectionName, "analyzed");
           console.log(`✅ Collection status set to "analyzed"`);
         } catch (metaError) {
