@@ -3336,6 +3336,6 @@ const PORT = process.env.PORT || 3000;
 console.log("\n============================================================");
 console.log("✅ BACKEND READY");
 console.log(`✅ Server is running at http://localhost:${PORT}`);
-console.log(`📚 API Documentation: http://localhost:${PORT}/swagger`);
+console.log(`🗺️  Route index: http://localhost:${PORT}/api/routes`);
 console.log("🔐 Multi-tenancy enabled with automatic tenant filtering");
 console.log("============================================================\n");
