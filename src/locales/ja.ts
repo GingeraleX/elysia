@@ -1,4 +1,4 @@
-﻿import type { Messages } from "./types";
+import type { Messages } from "./types";
 
 const ja: Messages = {
   auth: {
@@ -11,6 +11,9 @@ const ja: Messages = {
     invalidEmailOrPassword: "メールアドレスまたはパスワードが無効です",
     loginFailed: "ログインに失敗しました。再度お試しください。",
     userHasNoTenants: "ユーザーにテナントがありません",
+    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    accountPending: "This account is awaiting super-admin approval.",
+    accountRejected: "このアカウントは承認されませんでした。誤りだと思われる場合は管理者に連絡してください。",
   },
   validation: {
     missingRequiredFields: "必須フィールドが不足しています",
@@ -26,6 +29,8 @@ const ja: Messages = {
   apiKeys: {
     geminiRequired:
       "クラウドモードにはGemini APIキーが必要です。設定 → APIキーにgemini_api_keyを追加するか、ローカルモードに切り替えてください。",
+    cloudKeysRequired:
+      "クラウドモードには次のAPIキーが必要です：{keys}。設定 → APIキーに追加するか、ローカルモードに切り替えてください。",
   },
   ocr: {
     visionModelNotRunning:
@@ -33,6 +38,52 @@ const ja: Messages = {
   },
   collections: {
     collectionNameRequired: "collection_name は必須です",
+  },
+  // NOTE: chat section intentionally untranslated (frontend picker exposes
+  // en/it/de/fr/es/pt only) — falls back to English until translated.
+  chat: {
+    statusThinking: "Thinking…",
+    statusWritingResponse: "Writing response…",
+    statusAggregating: "Aggregating…",
+    statusVisualizing: "Visualizing…",
+    statusRetrieving: "Retrieving…",
+    statusQuerying: "Querying…",
+    statusSearchingWeb: "Searching the web…",
+    userIdQueryRequired: "user_id and query are required",
+    missingApiKey:
+      "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
+    searchFailed: "⚠ Search failed for collection \"{collection}\": {error}",
+    reasoningAggregated: "Aggregated {records} record(s).",
+    reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
+    reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
+    reasoningRetrieved: "Retrieved {records} record(s) from {collections} collection(s).",
+    reasoningWebSearched: "Found {results} web result(s) for “{query}”.",
+    reasoningWebNone: "No web results found for “{query}”.",
+    webSearchFailed: "⚠ Web search failed: {error}",
+    suggestionInsights: "What are the key insights from {collections}?",
+    suggestionSummarize: "Can you summarize the most important data points?",
+    suggestionTrends: "What trends can you identify in this dataset?",
+    suggestionHelp: "What can you help me with?",
+    suggestionOverview: "Can you show me an overview of the available data?",
+    suggestionAnalysis: "What kind of analysis can you perform?",
+    respondInLanguage: "Respond in {language}.",
+    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelTimedOut: "モデルが時間内に応答しませんでした。もう一度お試しください。",
+    streamCutShort: "モデルが時間内に応答を打ち切ったため、この回答は不完全な可能性があります。",
+  },
+  users: {
+    ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
+    userNotFound: "User not found.",
+    invalidRole: "Invalid role. Allowed roles: USER, ADMIN, OWNER.",
+    ownerAllowlistOnly:
+      "The OWNER role can only be assigned to super-admin allowlisted accounts (OWNER_EMAILS).",
+    superAdminRoleFixed:
+      "This account is on the super-admin allowlist — its OWNER role cannot be changed.",
+    selfRoleChange: "You cannot change your own role.",
+    roleUpdated: "Role updated.",
+    statusUpdated: "Account status updated.",
+    invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
   },
 };
 

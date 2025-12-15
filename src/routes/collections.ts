@@ -280,9 +280,20 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         console.log(`\n📄 VIEW COLLECTION: ${collection_name} (user=${user_id}, page=${page_number})`);
 
         // Get user's Weaviate connection settings from their config
+        //
+        // Membership gate: a guest has no tenant (device fingerprint), so the
+        // tenant lookup is empty. Guests may still browse the showcase tenant's
+        // collections — anything outside that registry stays off limits.
         const userTenants = await weaviateService.getUserTenants(user_id);
         if (!userTenants || userTenants.length === 0) {
-          return { properties: [], items: [], error: "User has no tenants" };
+          const showcaseTenantId = await weaviateService.getShowcaseTenantId();
+          const showcaseEntry = showcaseTenantId
+            ? await weaviateService.findCollectionMetadata(collection_name, showcaseTenantId)
+            : null;
+          if (!showcaseEntry) {
+            return { properties: [], items: [], error: "User has no tenants" };
+          }
+          console.log(`[collections/view] Guest read on showcase collection: ${collection_name}`);
         }
 
         // Fetch paginated data from the named Weaviate collection
@@ -490,17 +501,41 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         if (!tenant_id) { set.status = 400; return { success: false, error: "Missing tenant_id" }; }
 
         // ── Load tenant settings for LLM model resolution ────────────────────
-        let tenantSettings: Record<string, unknown> | undefined;
-        try {
-          const configs = await weaviateService.getTenantConfigs(tenant_id);
-          const defaultCfg = configs.find((c: any) => c.is_default) ?? configs[0];
-          if (defaultCfg?.uuid) {
+        // The Data Dashboard's re-analyze button sends the signed-in *user* id here,
+        // and a user id has no tenant config. Falling through to defaults then means
+        // mode=cloud with whatever ARCANODE_API_KEY is in env — empty on our
+        // deployment — so every LLM call returned 401 and the analysis degraded to
+        // the generic "Dataset containing N records" summary with no field
+        // descriptions. Resolve the owning tenant from the collection registry as a
+        // second chance, and keep track of which tenant actually answered.
+        const loadTenantSettings = async (id: string): Promise<Record<string, unknown> | undefined> => {
+          try {
+            const configs = await weaviateService.getTenantConfigs(id);
+            const defaultCfg = configs.find((c: any) => c.is_default) ?? configs[0];
+            if (!defaultCfg?.uuid) return undefined;
             const full = await weaviateService.getTenantConfig(defaultCfg.uuid);
-            if (full?.backend?.settings) {
-              tenantSettings = full.backend.settings as Record<string, unknown>;
-            }
+            return (full?.backend?.settings as unknown as Record<string, unknown>) ?? undefined;
+          } catch {
+            return undefined;
           }
-        } catch { /* non-fatal — fall back to defaults */ }
+        };
+
+        let analysisTenantId = tenant_id;
+        let tenantSettings = await loadTenantSettings(tenant_id);
+        if (!tenantSettings && collection_name) {
+          try {
+            const entry = await weaviateService.getCollectionRegistryEntry(collection_name);
+            if (entry?.tenant_id) {
+              const owned = await loadTenantSettings(entry.tenant_id);
+              if (owned) {
+                tenantSettings = owned;
+                analysisTenantId = entry.tenant_id;
+                console.log(`[analyze] ${collection_name}: settings taken from owning tenant ${entry.tenant_id} (request carried ${tenant_id})`);
+              }
+            }
+          } catch { /* non-fatal — fall back to defaults */ }
+        }
+        console.log(`[analyze] ${collection_name ?? upload_id}: mode=${tenantSettings?.PROCESSING_MODE ?? "cloud (default)"} tenant=${analysisTenantId}`);
 
         let parsedData: any[] = [];
         let fields: string[] = [];
@@ -620,7 +655,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
             await weaviateService.storeAnalysis({
               id: analysisId,
               collection_id: analysisCollectionId,
-              tenant_id,
+              tenant_id: analysisTenantId,
               field_metadata: result.fields.map(f => ({
                 name: f.name,
                 type: f.inferred_type as string,

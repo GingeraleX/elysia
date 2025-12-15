@@ -1,4 +1,4 @@
-﻿/**
+/**
  * ResourcePlanner.test.ts — Unit tests for VRAM budget planner.
  *
  * Covers 5 edge cases from plan_model_aliases §12 Step 4:

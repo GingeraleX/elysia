@@ -17,7 +17,7 @@ import { injectTenantConfig } from "../services/config";
 /**
  * JWT payload structure
  */
-interface JWTPayload {
+export interface JWTPayload {
   userId: string;
   email: string;
   tenantId?: string;
@@ -38,7 +38,7 @@ export interface TenantContext {
 /**
  * Extract and validate JWT token
  */
-function extractToken(authHeader?: string): string | null {
+export function extractToken(authHeader?: string): string | null {
   if (!authHeader?.startsWith("Bearer ")) {
     return null;
   }
@@ -49,7 +49,7 @@ function extractToken(authHeader?: string): string | null {
  * Verify JWT using HMAC-SHA256 (same secret as index.ts jwt plugin).
  * Returns decoded payload or null if invalid/expired.
  */
-async function verifyToken(token: string): Promise<JWTPayload | null> {
+export async function verifyToken(token: string): Promise<JWTPayload | null> {
   const secret = process.env.JWT_SECRET;
   if (!secret) return null;
   try {

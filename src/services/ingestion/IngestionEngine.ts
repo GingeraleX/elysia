@@ -14,8 +14,21 @@
  *   Local: Qwen 3 via temp_router   (markdown text pre-extracted by DeepSeek-OCR-2)
  */
 
-import { ProcessingMode, LOCAL_ROUTER_BASE_URL, LOCAL_VISION_URL, LOCAL_ROUTER_PORTS, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens } from "../modelRegistry";
+import { ProcessingMode, LOCAL_ROUTER_BASE_URL, LOCAL_VISION_URL, LOCAL_ROUTER_PORTS, LOCAL_CONFIG, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens } from "../modelRegistry";
 import { plog, fmtBytes, b64Bytes } from "../PipelineLogger";
+
+/**
+ * Headers for a call to the local endpoint (router or a slot port).
+ *
+ * llama.cpp is started with --api-key and answers 401 to anything else; the legacy
+ * temp_router ignored auth, which is why these fetches used to send no credentials.
+ * Resolution order matches resolveModelEndpoint: tenant key → env → dummy fallback.
+ */
+function localAuthHeaders(settings?: Record<string, unknown>): Record<string, string> {
+  const keys = (settings?.API_KEYS as Record<string, string>) || {};
+  const key = keys.local_api_key || (settings?.LOCAL_API_KEY as string) || LOCAL_CONFIG.API_KEY;
+  return { "Content-Type": "application/json", Authorization: `Bearer ${key}` };
+}
 
 // ─── Settings-aware URL helpers ───────────────────────────────────────────────
 // NEVER use LOCAL_ROUTER_BASE_URL / LOCAL_VISION_URL directly inside
@@ -251,7 +264,7 @@ export async function detectLocalContext(
   try {
     const res = await fetch(visionUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: localAuthHeaders(settings),
       body: JSON.stringify({
         model: visionModel,
         messages: [
@@ -436,10 +449,12 @@ CONTENT EXAMPLES by document type:
 ═══════════════════════════════════════════════════════
 SECTION 6 — MANDATORY OUTPUT SCHEMA
 ═══════════════════════════════════════════════════════
-Return ONLY a valid JSON array. No markdown fences, no explanation, no trailing commas.
+Return JSON Lines: ONE complete record object per line. NO enclosing array, no markdown
+fences, no explanation, no trailing commas. Never truncate an object mid-way — emit fewer
+complete lines instead. Each line is parsed independently, so a complete line is a usable
+record even if the whole answer is cut off.
 
-[
-  {
+{
     "content": "Full natural language sentence in source language. MUST start with '[${context}]'. Include all details.",
     "category": "Exactly one of the 7 English category strings",
     "keywords": ["keyword1", "keyword2", "every list item", "every entity name"],
@@ -472,8 +487,8 @@ Return ONLY a valid JSON array. No markdown fences, no explanation, no trailing 
     "doc_author": "author or empty string",
     "doc_date": "YYYY-MM-DD or empty string",
     "doc_collection_name": "collection name or empty string"
-  }
-]`;
+}
+`;
 }
 
 /**
@@ -482,11 +497,11 @@ Return ONLY a valid JSON array. No markdown fences, no explanation, no trailing 
  * rather than the full schema. Small models can't follow complex multi-section prompts.
  */
 export function buildSimpleExtractionPrompt(context: string): string {
-  return `You are a data extraction assistant. Read the document and output a JSON array of records.
+  return `You are a data extraction assistant. Read the document and output JSON Lines.
 
 RULES:
-1. Output ONLY a valid JSON array — no markdown, no explanation, no trailing text.
-2. Each person, item, transaction, or section = one object in the array.
+1. Output JSON Lines: ONE complete record object per line. NO enclosing array, no markdown, no explanation, no trailing text. Emit only lines you can finish.
+2. Each person, item, transaction, or section = one object, on its own line.
 3. "content": write a complete natural language sentence summarising this record.
    It MUST begin with "[${context}]". Do NOT copy the document text verbatim — paraphrase it.
 4. "category": pick EXACTLY ONE from this list (copy the exact string):
@@ -498,16 +513,14 @@ RULES:
 8. "raw_details": object with original key→value pairs from the source text.
 
 EXAMPLE OUTPUT (replace all values with real data from the document — do not copy this):
-[
-  {
+{
     "content": "[${context}] Mario Rossi è il responsabile marketing con competenze in SEO, advertising e gestione clienti.",
     "category": "Staff Profile",
     "keywords": ["Mario Rossi", "marketing", "SEO", "advertising"],
     "primary_date": null,
     "primary_value": 0,
     "raw_details": { "nome": "Mario Rossi", "ruolo": "Responsabile Marketing" }
-  }
-]`;
+}`;
 }
 
 // ─────────────────────────────────────────────────
@@ -553,31 +566,87 @@ export function stripThinkingBlocks(text: string): string {
 // ─────────────────────────────────────────────────
 
 export function parseExtractionJson(text: string): ExtractedRecord[] {
-  try {
-    let clean = text
-      .replace(/```json/g, "")
-      .replace(/```/g, "")
-      .trim();
+  const body = text.replace(/```json/gi, "").replace(/```/g, "").trim();
+  if (!body) return [];
 
-    if (clean.includes("[")) {
-      const start = clean.indexOf("[");
-      const end = clean.lastIndexOf("]") + 1;
-      clean = clean.slice(start, end);
-      const parsed = JSON.parse(clean);
-      const arr: ExtractedRecord[] = Array.isArray(parsed) ? parsed : [parsed];
-      return arr.map(normalizeRecord);
-    }
+  // 1. Whole payload — array or single object, the shape the prompt documents.
+  const openBracket = body.indexOf("[");
+  const openBrace = body.indexOf("{");
+  if (openBracket !== -1 && (openBrace === -1 || openBracket < openBrace)) {
+    const recs = recordsFromJson(body.slice(openBracket, body.lastIndexOf("]") + 1));
+    if (recs.length) return recs;
+  }
+  if (openBrace !== -1) {
+    const recs = recordsFromJson(body.slice(openBrace, body.lastIndexOf("}") + 1));
+    if (recs.length) return recs;
+  }
 
-    if (clean.includes("{")) {
-      const start = clean.indexOf("{");
-      const end = clean.lastIndexOf("}") + 1;
-      clean = clean.slice(start, end);
-      return [normalizeRecord(JSON.parse(clean))];
+  // 2. Salvage — one balanced object at a time.
+  // Local models commonly emit NDJSON, or get cut off at max_tokens inside a big
+  // array. Both used to yield 0 records (one bad blob = whole file dropped); this
+  // keeps every record that was actually completed.
+  const salvaged: ExtractedRecord[] = [];
+  for (const chunk of scanObjects(body)) salvaged.push(...recordsFromJson(chunk));
+  if (salvaged.length === 0 && body) {
+    console.warn("[IngestionEngine] JSON parse failed — no complete object in response");
+  }
+  return salvaged;
+}
+
+/** Parses a candidate JSON string into records, tolerating the two defects that
+ *  actually show up in local-model output: trailing commas and raw newlines inside
+ *  string literals. Also unwraps {"records": [...]}-style envelopes. */
+function recordsFromJson(s: string): ExtractedRecord[] {
+  if (!s) return [];
+  for (const attempt of [s, repairJson(s)]) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(attempt); } catch { continue; }
+    if (Array.isArray(parsed)) return toRecords(parsed);
+    if (parsed && typeof parsed === "object") {
+      const nested = Object.values(parsed as Record<string, unknown>)
+        .find((v) => Array.isArray(v) && v.length > 0 && typeof v[0] === "object");
+      if (Array.isArray(nested)) return toRecords(nested as unknown[]);
+      return toRecords([parsed]);
     }
-  } catch (e) {
-    console.warn("[IngestionEngine] JSON parse failed:", (e as Error).message);
   }
   return [];
+}
+
+function toRecords(items: unknown[]): ExtractedRecord[] {
+  const out: ExtractedRecord[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    try { out.push(normalizeRecord(item as Partial<ExtractedRecord>)); } catch { /* skip malformed record */ }
+  }
+  return out;
+}
+
+function repairJson(s: string): string {
+  return s
+    .replace(/,\s*([}\]])/g, "$1")
+    .replace(/"((?:[^"\\]|\\.)*)"/gs, (_m, inner: string) => `"${inner.replace(/\r?\n/g, "\\n")}"`);
+}
+
+/** Every balanced {...} block, ignoring braces inside string literals. */
+function scanObjects(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0, start = -1, inStr = false, esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; continue; }
+    if (c === "{") { if (depth === 0) start = i; depth++; }
+    else if (c === "}") {
+      if (depth > 0) depth--;
+      if (depth === 0 && start >= 0) { out.push(s.slice(start, i + 1)); start = -1; }
+    }
+  }
+  return out;
 }
 
 function normalizeRecord(r: Partial<ExtractedRecord>): ExtractedRecord {
@@ -945,8 +1014,20 @@ export async function extractLocal(
   // The payload is always base64 from the frontend. We must decode text-based
   // formats and route images/PDFs to the vision model.
 
-  const isText = mimeType === "text/plain" || mimeType === "text/markdown" || mimeType === "text/csv";
-  const isJson = mimeType === "application/json";
+  // Every text-ish MIME must land in the text branch. JSON Lines ships as
+  // application/x-ndjson (or application/jsonl) and used to match nothing here —
+  // the file was silently dropped after preprocessing and produced 0 records.
+  const isText =
+    mimeType.startsWith("text/") ||
+    mimeType === "application/json" ||
+    mimeType === "application/x-ndjson" ||
+    mimeType === "application/jsonl" ||
+    mimeType === "application/json-lines";
+  const isJson =
+    mimeType === "application/json" ||
+    mimeType === "application/x-ndjson" ||
+    mimeType === "application/jsonl" ||
+    mimeType === "application/json-lines";
   const isImage = mimeType.startsWith("image/");
   const isPdf = mimeType === "application/pdf";
 
@@ -1013,16 +1094,17 @@ export async function extractLocal(
       textContent = csvToText(textContent, filename);
     }
 
-    // ── Conversation-mode chunking for large text files ──────────────────────
+    // ── Chunking for long text files ─────────────────────────────────────────
     // Small models (0.8B–2B) can't reliably produce structured JSON from long text.
-    // Split into ~3K char chunks (≈750 tokens), extract each, then merge results.
-    // This dramatically improves extraction success rate for text files in chat mode.
+    // Splitting also protects big models: a 73 KB JSONL export in one call always hit
+    // finish_reason=length, so most records were never emitted at all.
+    // Chunk size scales with the model class — flash gets small chunks, brain gets big ones.
     const isSmallModel = stackMode === "flash";
-    const CHUNK_THRESHOLD = 4000; // chars — above this, chunk the text
-    const CHUNK_SIZE = 3000;      // chars per chunk (with overlap)
-    const CHUNK_OVERLAP = 200;    // overlap to preserve context across boundaries
+    const CHUNK_THRESHOLD = isSmallModel ? 4000 : 20_000; // chars — above this, chunk
+    const CHUNK_SIZE = isSmallModel ? 3000 : 12_000;      // chars per chunk (with overlap)
+    const CHUNK_OVERLAP = isSmallModel ? 200 : 500;       // overlap to preserve context
 
-    if (isSmallModel && textContent.length > CHUNK_THRESHOLD) {
+    if (textContent.length > CHUNK_THRESHOLD) {
       plog("TXT_CHUNKING", {
         file: filename, totalLen: textContent.length,
         chunkSize: CHUNK_SIZE, estimatedChunks: Math.ceil(textContent.length / (CHUNK_SIZE - CHUNK_OVERLAP)),
@@ -1042,18 +1124,18 @@ export async function extractLocal(
         const chunkPayload = {
           model: textModel,
           messages: [
-            { role: "system", content: buildSimpleExtractionPrompt(context) },
+            { role: "system", content: isSmallModel ? buildSimpleExtractionPrompt(context) : buildExtractionPrompt(context) },
             { role: "user", content: `/no_think\nFile: ${filename} (chunk ${ci + 1}/${chunks.length})\n\n${chunks[ci]}` },
           ],
           temperature: 0.1,
-          max_tokens: Math.min(2048, getMaxOutputTokens(textModel, "ingestion", 2048, chunks[ci].length)),
+          max_tokens: getMaxOutputTokens(textModel, "ingestion", 4096, chunks[ci].length),
           chat_template_kwargs: { enable_thinking: false },
         };
         try {
           plog("EXTRACT_CHUNK", { file: filename, chunk: ci + 1, total: chunks.length, model: textModel });
           const chunkRes = await fetch(routerUrl, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: localAuthHeaders(settings),
             body: JSON.stringify(chunkPayload),
             signal: AbortSignal.timeout(60_000),
           });
@@ -1103,7 +1185,7 @@ export async function extractLocal(
       const extractTextTs = Date.now();
       const res = await fetch(routerUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: localAuthHeaders(settings),
         body: JSON.stringify(requestPayload),
         signal: AbortSignal.timeout(180_000),
       });
@@ -1182,7 +1264,7 @@ export async function extractLocal(
           try {
             const brainRes = await fetch(routerUrl, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: localAuthHeaders(settings),
               body: JSON.stringify(brainPayload),
               signal: AbortSignal.timeout(180_000),
             });
@@ -1282,7 +1364,7 @@ export async function extractLocal(
         try {
           const fallbackRes = await fetch(routerUrl, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: localAuthHeaders(settings),
             body: JSON.stringify(fallbackPayload),
             signal: AbortSignal.timeout(60_000),
           });
@@ -1327,7 +1409,7 @@ export async function extractLocal(
       const extractVisionTs = Date.now();
       const res = await fetch(visionUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: localAuthHeaders(settings),
         body: JSON.stringify(visionPayload),
         signal: AbortSignal.timeout(180_000), // vision models need more time
       });
@@ -1427,7 +1509,7 @@ export async function extractLocal(
   try {
     const res = await fetch(routerUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: localAuthHeaders(settings),
       body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(180_000),
     });
@@ -1560,7 +1642,7 @@ async function extractLocalPdfTextFallback(
   try {
     const res = await fetch(routerUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: localAuthHeaders(settings),
       body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(180_000),
     });

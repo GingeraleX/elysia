@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Unit tests for detectFieldDisplayTypes() heuristic
  * and updateCollectionMetadata() field_display_types merge behaviour.
  *

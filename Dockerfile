@@ -1,4 +1,4 @@
-﻿# =============================================================================
+# =============================================================================
 # backend/Dockerfile — Multi-stage production build
 #
 # Stage 1 (builder): full install → Prisma generate → bun build --minify

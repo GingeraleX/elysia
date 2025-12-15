@@ -1,4 +1,4 @@
-﻿/**
+/**
  * slotState.ts — Shared ingestion/slot state for cross-module access.
  *
  * Extracted from index.ts and api.ts to avoid circular imports.

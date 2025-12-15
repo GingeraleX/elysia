@@ -14,9 +14,32 @@ import {
   Settings,
 } from "../config/defaults";
 
+/**
+ * Owner of the nightly showcase fixtures.
+ *
+ * tools/enviria/showcase-seed.mjs rewrites three demo conversations under this
+ * synthetic guest id after the nightly wipe. History is keyed by device
+ * fingerprint, so those rows belong to nobody in particular and no visitor would
+ * ever see them: each guest receives a copy on their first load
+ * (seedShowcaseForGuest), which is also what puts an empty "New Conversation"
+ * at the top of their sidebar. Non-UUID on purpose — the nightly reset treats it
+ * as a guest and removes it, so stale fixtures never accumulate.
+ */
+const SHOWCASE_FIXTURE_USER_ID = process.env.SHOWCASE_SEED_USER_ID?.trim() || "7b41d9c2f0a84e63b5d1c8a2e9f47036";
+
+const UUID_USER_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Real accounts have UUID ids; guests and the fixture owner are 32-hex device ids. */
+function isGuestIdentity(userId: string): boolean {
+  const id = String(userId ?? "").trim();
+  return id.length > 0 && !UUID_USER_RE.test(id) && id !== SHOWCASE_FIXTURE_USER_ID;
+}
+
 export class WeaviateService {
   private client: any;
   private weaviateUrl: string;
+  /** Guests whose showcase rows are being written right now (two tabs, one seed). */
+  private showcaseSeeding = new Set<string>();
 
   constructor(weaviateUrl?: string) {
     // Prefer explicit arg, then WEAVIATE_URL env, then WEAVIATE_HOST env, then fallback
@@ -296,6 +319,68 @@ export class WeaviateService {
   }
 
   /**
+   * Look up the registry row for a data class inside one tenant.
+   * Returns the oldest row when history left duplicates behind, or null.
+   */
+  async findCollectionMetadata(
+    weaviateCollectionName: string,
+    tenantId: string
+  ): Promise<any | null> {
+    return this.retryOperation(async () => {
+      const result = await this.client.graphql
+        .get()
+        .withClassName("Collection")
+        .withWhere({
+          operator: "And",
+          operands: [
+            { path: ["weaviate_collection_name"], operator: "Equal", valueString: weaviateCollectionName },
+            { path: ["tenant_id"], operator: "Equal", valueString: tenantId },
+          ],
+        })
+        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status embedder_provider embedder_model metadata_json created_at _additional { id }")
+        .do();
+
+      const rows: any[] = result.data?.Get?.Collection || [];
+      if (rows.length === 0) return null;
+
+      rows.sort((a, b) =>
+        String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
+      );
+      return rows[0];
+    });
+  }
+
+  /**
+   * Registry row for a collection, by Weaviate class name alone.
+   *
+   * findCollectionMetadata() needs the tenant id up front, which is exactly the
+   * thing callers sometimes don't have (the Data Dashboard button knows the user,
+   * not the tenant). The row carries `tenant_id`/`owner_user_id`, so reading it
+   * here is how the owning tenant gets discovered.
+   */
+  async getCollectionRegistryEntry(weaviateCollectionName: string): Promise<any | null> {
+    return this.retryOperation(async () => {
+      const result = await this.client.graphql
+        .get()
+        .withClassName("Collection")
+        .withWhere({
+          path: ["weaviate_collection_name"],
+          operator: "Equal",
+          valueString: weaviateCollectionName,
+        })
+        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status metadata_json created_at _additional { id }")
+        .do();
+
+      const rows: any[] = result.data?.Get?.Collection || [];
+      if (rows.length === 0) return null;
+      rows.sort((a, b) =>
+        String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
+      );
+      return rows[0];
+    });
+  }
+
+  /**
    * Create collection metadata
    */
   async createCollectionMetadata(collection: {
@@ -511,6 +596,67 @@ export class WeaviateService {
 
       return result.data?.Get?.UserTenantRole || [];
     });
+  }
+
+  /**
+   * Resolve the tenant whose collections guest mode shows.
+   *
+   * `GUEST_TENANT_ID` wins when set; otherwise the tenant owning the most
+   * registered collections is used, falling back to the first tenant. This lets
+   * the demo corpus be picked automatically without touching the frontend.
+   */
+  async getShowcaseTenantId(): Promise<string | null> {
+    const configured = process.env.GUEST_TENANT_ID?.trim();
+    if (configured) return configured;
+
+    return this.retryOperation(async () => {
+      const result = await this.client.graphql
+        .get()
+        .withClassName("Collection")
+        .withFields("tenant_id")
+        .withLimit(10_000)
+        .do();
+
+      const counts = new Map<string, number>();
+      for (const row of (result.data?.Get?.Collection || []) as any[]) {
+        const tenantId = row.tenant_id;
+        if (!tenantId) continue;
+        counts.set(tenantId, (counts.get(tenantId) ?? 0) + 1);
+      }
+
+      let best: string | null = null;
+      let bestCount = 0;
+      for (const [tenantId, count] of counts) {
+        if (count > bestCount) {
+          best = tenantId;
+          bestCount = count;
+        }
+      }
+      if (best) return best;
+
+      const tenants = await this.client.graphql
+        .get()
+        .withClassName("Tenant")
+        .withFields("uuid")
+        .withLimit(1)
+        .do();
+      return (tenants.data?.Get?.Tenant?.[0]?.uuid as string) ?? null;
+    });
+  }
+
+  /**
+   * Resolve the tenant a request should read and write under.
+   *
+   * Members get their own tenant. A guest has only a device fingerprint, which
+   * is in no UserTenantRole, so it falls back to the showcase tenant — the same
+   * tenant whose collections guest mode browses. Guest writes stay scoped to
+   * that tenant and keyed by the fingerprint, so one visitor never sees another
+   * visitor's conversations.
+   */
+  async resolveTenantForUser(userId: string): Promise<string | null> {
+    const tenants = await this.getUserTenants(userId);
+    if (tenants && tenants.length > 0) return tenants[0].tenant_id;
+    return this.getShowcaseTenantId();
   }
 
   /**
@@ -785,6 +931,21 @@ export class WeaviateService {
    * Returns a map of conversation_id -> { title, last_update_time }
    */
   async getSavedTrees(userId: string, tenantId: string): Promise<Record<string, { title: string; last_update_time: string }>> {
+    const trees = await this.readSavedTrees(userId, tenantId);
+
+    // A visitor lands here with nothing of their own. Copy the nightly demo in
+    // rather than leaving the sidebar empty, and read the list back so the
+    // copies are returned by this same call.
+    if (Object.keys(trees).length > 0 || !isGuestIdentity(userId)) return trees;
+
+    const seeded = await this.seedShowcaseForGuest(userId, tenantId).catch((err) => {
+      console.warn("[showcase] seeding failed — guest sees an empty list:", err instanceof Error ? err.message : err);
+      return false;
+    });
+    return seeded ? this.readSavedTrees(userId, tenantId) : trees;
+  }
+
+  private async readSavedTrees(userId: string, tenantId: string): Promise<Record<string, { title: string; last_update_time: string }>> {
     return this.retryOperation(async () => {
       const result = await this.client.graphql
         .get()
@@ -810,6 +971,179 @@ export class WeaviateService {
       }
 
       return trees;
+    });
+  }
+
+  /**
+   * Copy the showcase fixtures into a guest's own history.
+   *
+   * Copies rather than shared rows: a shared row would be stolen by the first
+   * guest who keeps chatting (saveTree replaces by conversation id), and would
+   * show up as somebody else's history to everyone else. After copying, the
+   * guest owns normal rows — rename, delete, continue, and the nightly reset
+   * wipes them like any other guest conversation.
+   */
+  private async seedShowcaseForGuest(userId: string, tenantId: string): Promise<boolean> {
+    if (this.showcaseSeeding.has(userId)) return false;
+    this.showcaseSeeding.add(userId);
+
+    try {
+      const fixtures = (
+        await this.listConversations({ tenantId, userId: SHOWCASE_FIXTURE_USER_ID, limit: 50 })
+      ).filter((row) => Array.isArray(row?.tree_data) || String(row?.tree_data ?? "[]").trim() !== "[]");
+
+      if (fixtures.length === 0) return false;
+
+      for (const fixture of fixtures) {
+        const turns = this.cloneTurns(fixture.tree_data);
+        if (turns.length === 0) continue;
+        await this.createConversationRow({
+          conversationId: crypto.randomUUID(),
+          userId,
+          tenantId,
+          title: fixture.title || "Conversation",
+          turns,
+          // Keep the fixture's timestamps so the empty conversation below stays
+          // the most recent entry — the app opens the newest conversation.
+          createdAt: fixture.created_at || new Date().toISOString(),
+          lastUpdateTime: fixture.last_update_time || new Date().toISOString(),
+        });
+      }
+
+      const now = new Date().toISOString();
+      await this.createConversationRow({
+        conversationId: crypto.randomUUID(),
+        userId,
+        tenantId,
+        title: "New Conversation",
+        turns: [],
+        createdAt: now,
+        lastUpdateTime: now,
+      });
+
+      console.log(`[showcase] seeded ${fixtures.length} demo conversations + empty chat for guest ${userId.slice(0, 8)}…`);
+      return true;
+    } finally {
+      this.showcaseSeeding.delete(userId);
+    }
+  }
+
+  /** Deep-enough copy of a transcript: fresh query ids, everything else verbatim. */
+  private cloneTurns(raw: unknown): any[] {
+    let parsed: any = raw;
+    if (typeof raw === "string") {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return [];
+      }
+    }
+    if (!Array.isArray(parsed)) return [];
+
+    const ids = new Map<string, string>();
+    return parsed.map((turn) => {
+      if (!turn || typeof turn !== "object") return turn;
+      const oldId = String(turn.query_id ?? "");
+      if (!oldId) return { ...turn };
+      if (!ids.has(oldId)) ids.set(oldId, crypto.randomUUID());
+      // The prompt and its answer share one query id; a vote is joined on it.
+      return { ...turn, query_id: ids.get(oldId) };
+    });
+  }
+
+  /** Create a conversation row with explicit timestamps (saveTree stamps "now"). */
+  private async createConversationRow(row: {
+    conversationId: string;
+    userId: string;
+    tenantId: string;
+    title: string;
+    turns: any[];
+    createdAt: string;
+    lastUpdateTime: string;
+  }): Promise<void> {
+    await this.client.data
+      .creator()
+      .withClassName("Conversation")
+      .withProperties({
+        uuid: row.conversationId,
+        user_id: row.userId,
+        tenant_id: row.tenantId,
+        title: row.title,
+        tree_data: JSON.stringify(row.turns),
+        last_update_time: row.lastUpdateTime,
+        created_at: row.createdAt,
+      })
+      .do();
+  }
+
+  /**
+   * List stored conversations for diagnostics (all tenants by default).
+   *
+   * Unlike getSavedTrees (which is scoped to one user and returns metadata
+   * only), this returns the raw transcripts so the audit can tell whether a
+   * turn still carries the metadata the flow view rebuilds from.
+   */
+  async listConversations(opts: {
+    tenantId?: string;
+    userId?: string;
+    limit?: number;
+  } = {}): Promise<any[]> {
+    const operands: any[] = [];
+    if (opts.tenantId) {
+      operands.push({ path: ["tenant_id"], operator: "Equal", valueString: opts.tenantId });
+    }
+    if (opts.userId) {
+      operands.push({ path: ["user_id"], operator: "Equal", valueString: opts.userId });
+    }
+
+    let query = this.client.graphql.get().withClassName("Conversation");
+    if (operands.length === 1) query = query.withWhere(operands[0]);
+    else if (operands.length > 1) query = query.withWhere({ operator: "And", operands });
+
+    const result = await query
+      .withFields("uuid user_id tenant_id title last_update_time tree_data")
+      .withLimit(Math.min(opts.limit ?? 200, 5000))
+      .do();
+
+    return result.data?.Get?.Conversation ?? [];
+  }
+
+  /**
+   * Title + transcript in one round-trip.
+   *
+   * The chat pipeline needs both before it can write a turn: the title to keep
+   * it stable across turns (rather than renaming the conversation after every
+   * message) and the transcript to append to.
+   */
+  async loadConversationMeta(
+    userId: string,
+    conversationId: string
+  ): Promise<{ title: string; rebuild: any[] }> {
+    return this.retryOperation(async () => {
+      const result = await this.client.graphql
+        .get()
+        .withClassName("Conversation")
+        .withWhere({
+          operator: "And",
+          operands: [
+            { path: ["uuid"], operator: "Equal", valueString: conversationId },
+            { path: ["user_id"], operator: "Equal", valueString: userId },
+          ],
+        })
+        .withFields("title tree_data")
+        .do();
+
+      const conv = result.data?.Get?.Conversation?.[0];
+      if (!conv) return { title: "", rebuild: [] };
+
+      let rebuild: any[] = [];
+      try {
+        const parsed = JSON.parse(conv.tree_data || "[]");
+        rebuild = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        rebuild = [];
+      }
+      return { title: conv.title || "", rebuild };
     });
   }
 
@@ -844,6 +1178,33 @@ export class WeaviateService {
   }
 
   /**
+   * Load a conversation transcript by conversation id alone.
+   *
+   * A conversation can be rated from a second identity — a guest asks, then
+   * signs in in the same browser and votes — but the transcript is stored under
+   * the identity that asked. Matching on the uuid (unique, generated by the
+   * client) recovers the turns in that case.
+   */
+  private async loadTreeById(conversationId: string): Promise<any[]> {
+    try {
+      const result = await this.client.graphql
+        .get()
+        .withClassName("Conversation")
+        .withWhere({ path: ["uuid"], operator: "Equal", valueString: conversationId })
+        .withFields("tree_data")
+        .withLimit(1)
+        .do();
+
+      const conv = result.data?.Get?.Conversation?.[0];
+      if (!conv?.tree_data) return [];
+      const parsed = JSON.parse(conv.tree_data);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
    * Save (create or update) a conversation tree
    */
   async saveTree(
@@ -863,10 +1224,23 @@ export class WeaviateService {
           operator: "Equal",
           valueString: conversationId,
         })
-        .withFields("_additional { id }")
+        .withFields("tree_data _additional { id }")
         .do();
 
       const existingConv = existing.data?.Get?.Conversation?.[0];
+
+      // A title-only save (the inline rename sends an empty rebuild array) must
+      // not wipe the transcript: the evaluation view joins every vote back to
+      // these turns to show the prompt and the answer that was rated.
+      let nextTreeData = Array.isArray(treeData) ? treeData : [];
+      if (nextTreeData.length === 0 && existingConv?.tree_data) {
+        try {
+          const previous = JSON.parse(existingConv.tree_data);
+          if (Array.isArray(previous)) nextTreeData = previous;
+        } catch {
+          // Unreadable transcript — fall back to the empty array below
+        }
+      }
 
       if (existingConv?._additional?.id) {
         // Update: delete and recreate
@@ -887,7 +1261,7 @@ export class WeaviateService {
           user_id: userId,
           tenant_id: tenantId,
           title: title,
-          tree_data: JSON.stringify(treeData),
+          tree_data: JSON.stringify(nextTreeData),
           last_update_time: new Date().toISOString(),
           created_at: existingConv ? undefined : new Date().toISOString(),
         })
@@ -950,8 +1324,10 @@ export class WeaviateService {
       return { operator, operands };
     }
 
-    // Leaf filter: { property, operator, value }
-    const { property, operator: op, value } = filterConfig;
+    // Leaf filter: { property, operator, value }. The frontend's Filter type
+    // spells the target `field`, so accept both names.
+    const { property: rawProperty, field, operator: op, value } = filterConfig;
+    const property = rawProperty ?? field;
     if (!property || !op) return null;
 
     const isNumeric = typeof value === "number";
@@ -1055,6 +1431,21 @@ export class WeaviateService {
       const whereClause = this.buildFilterClause(filter_config);
       if (whereClause) {
         gqlQuery = gqlQuery.withWhere(whereClause);
+      }
+
+      // Apply sorting — the Data page's column headers send sort_on/ascending.
+      //
+      // These were accepted by this method (and forwarded by the route) but never
+      // used, so clicking a header only flipped the arrow: the rows came back in
+      // Weaviate's default order every time. Weaviate sorts indexed properties
+      // only, so an unknown or nested name is ignored instead of failing the
+      // whole query.
+      const sortProp =
+        opts.sort_on && schemaProps.includes(opts.sort_on) ? opts.sort_on : null;
+      if (sortProp) {
+        gqlQuery = gqlQuery.withSort([
+          { path: [sortProp], order: opts.ascending === false ? "desc" : "asc" },
+        ]);
       }
 
       const result = await gqlQuery.do();
@@ -1402,8 +1793,21 @@ export class WeaviateService {
     conversation_id: string;
     query_id: string;
     feedback: number;
+    tenant_id?: string | null;
   }): Promise<void> {
     const { user_id, conversation_id, query_id, feedback } = params;
+
+    // Tag the vote with a tenant so the evaluation board can isolate it.
+    // Guests resolve to the showcase tenant (resolveTenantForUser's fallback),
+    // which keeps their votes visible instead of orphaning them.
+    let tenantId = params.tenant_id ?? null;
+    if (!tenantId) {
+      try {
+        tenantId = await this.resolveTenantForUser(user_id);
+      } catch {
+        tenantId = null; // list-time backfill will repair the row
+      }
+    }
 
     // Check if feedback already exists for this query — delete it first to avoid duplicates
     try {
@@ -1435,6 +1839,7 @@ export class WeaviateService {
       .withProperties({
         uuid: `${user_id}-${conversation_id}-${query_id}`,
         user_id,
+        tenant_id: tenantId ?? "",
         conversation_id,
         query_id,
         feedback,
@@ -1532,6 +1937,196 @@ export class WeaviateService {
       total_feedback: items.length,
       feedback_by_value,
       feedback_by_date: cleaned,
+    };
+  }
+
+  /**
+   * List feedback with the query snapshot the evaluation UI renders.
+   *
+   * Unlike the generic collections viewer, this reads the Feedback class
+   * directly: Feedback is not a tenant data collection, so routing it through
+   * /collections/:user_id/view/... hits the membership gate and returns an
+   * empty page for anyone without a tenant (guests vote with their device
+   * fingerprint, which owns no tenant).
+   *
+   * Prompt, transcript, timing and models are recovered by joining each vote to
+   * the Conversation transcript it was cast on. Turns store query_id +
+   * timestamp, and newer turns also carry tool/model/duration, so votes cast
+   * before those fields existed still render what can be recovered.
+   */
+  async listFeedback(opts: {
+    page_size?: number;
+    page_number?: number;
+    sort_on?: string;
+    ascending?: boolean;
+    filter?: string;
+    /** When set (even to ""), only votes belonging to this tenant are returned; null/undefined = no scope. */
+    tenant_id?: string | null;
+  } = {}): Promise<{ properties: Record<string, string>; items: any[]; total: number }> {
+    const pageSize = Math.min(Math.max(Math.trunc(opts.page_size ?? 20), 1), 200);
+    const pageNumber = Math.max(Math.trunc(opts.page_number ?? 1), 1);
+    const feedbackFilter = opts.filter ?? "all";
+    const sortOn = opts.sort_on === "time_taken_seconds" ? "time_taken_seconds" : "feedback_date";
+    const ascending = opts.ascending === true;
+    // "" is a valid scope meaning "matches nothing" — only null/undefined
+    // leaves the list unscoped (admin cross-tenant view).
+    const tenantScoped = opts.tenant_id !== null && opts.tenant_id !== undefined;
+    const tenantFilter = opts.tenant_id ?? "";
+
+    const result = await this.retryOperation(async () =>
+      this.client.graphql
+        .get()
+        .withClassName("Feedback")
+        .withFields("user_id tenant_id conversation_id query_id feedback created_at _additional { id }")
+        .withLimit(10_000)
+        .do()
+    );
+
+    const rows: any[] = result?.data?.Get?.Feedback || [];
+
+    // Votes written before the Feedback class had tenant_id carry none. Resolve
+    // them from the voter (cached per user), and patch the row in the
+    // background so the backfill completes the first time each row is seen.
+    const tenantByVoter = new Map<string, string | null>();
+    const tenantOf = async (row: any): Promise<string | null> => {
+      if (row.tenant_id) return String(row.tenant_id);
+      if (!tenantByVoter.has(row.user_id)) {
+        let resolved: string | null = null;
+        try {
+          resolved = await this.resolveTenantForUser(row.user_id);
+        } catch {
+          resolved = null;
+        }
+        tenantByVoter.set(row.user_id, resolved);
+        if (resolved && row._additional?.id) {
+          this.client.data
+            .merger()
+            .withClassName("Feedback")
+            .withId(row._additional.id)
+            .withProperties({ tenant_id: resolved })
+            .do()
+            .catch(() => {}); // fire-and-forget repair
+        }
+      }
+      return tenantByVoter.get(row.user_id) ?? null;
+    };
+
+    // Feedback values: 2 = very positive, 1 = positive, 0 (or less) = negative.
+    const matchesFilter = (value: number): boolean => {
+      if (feedbackFilter === "positive") return value === 1;
+      if (feedbackFilter === "negative") return value <= 0;
+      if (feedbackFilter === "very_positive") return value === 2;
+      return true;
+    };
+
+    // Several votes usually share one conversation — load each transcript once.
+    const transcripts = new Map<string, any[]>();
+    const transcriptFor = async (userId: string, conversationId: string): Promise<any[]> => {
+      const key = `${userId}:${conversationId}`;
+      if (!transcripts.has(key)) {
+        let turns: any[] = [];
+        try {
+          const loaded = await this.loadTree(userId, conversationId);
+          turns = Array.isArray(loaded) ? loaded : [];
+        } catch {
+          turns = [];
+        }
+        // The voter may not be the identity that owns the transcript.
+        if (turns.length === 0) {
+          turns = await this.loadTreeById(conversationId);
+        }
+        transcripts.set(key, turns);
+      }
+      return transcripts.get(key)!;
+    };
+
+    const items: any[] = [];
+
+    for (const row of rows) {
+      const value = Number(row.feedback ?? 0);
+      if (!matchesFilter(value)) continue;
+
+      // Tenant isolation happens before the expensive transcript join, so
+      // other tenants' conversations are never even loaded.
+      if (tenantScoped) {
+        const rowTenant = await tenantOf(row);
+        if (rowTenant !== tenantFilter) continue;
+      }
+
+      const turns = await transcriptFor(row.user_id, row.conversation_id);
+      const userIndex = turns.findIndex(
+        (turn: any) => turn?.query_id === row.query_id && turn?.role === "user"
+      );
+      const userTurn = userIndex >= 0 ? turns[userIndex] : null;
+      const assistantIndex = turns.findIndex(
+        (turn: any) => turn?.query_id === row.query_id && turn?.role === "assistant"
+      );
+      const assistantTurn = assistantIndex >= 0 ? turns[assistantIndex] : null;
+
+      // Everything up to and including the rated answer — the evaluator needs
+      // the exchange itself, not just the turns that preceded it.
+      const historyEnd = assistantIndex >= 0 ? assistantIndex + 1 : turns.length;
+      const conversationHistory = turns
+        .slice(0, historyEnd)
+        .filter((turn: any) => turn?.role === "user" || turn?.role === "assistant")
+        .map((turn: any) => ({ role: turn.role, content: String(turn.content ?? "") }));
+
+      // duration_ms is recorded by the query pipeline; older turns stored both
+      // halves with the same timestamp, so there is no duration to recover.
+      let seconds: number | null = null;
+      if (assistantTurn?.duration_ms != null) {
+        seconds = Math.round(Number(assistantTurn.duration_ms) / 100) / 10;
+      } else if (userTurn?.timestamp && assistantTurn?.timestamp) {
+        const delta = new Date(assistantTurn.timestamp).getTime() - new Date(userTurn.timestamp).getTime();
+        if (delta > 0) seconds = Math.round(delta / 1000);
+      }
+
+      items.push({
+        _uuid: row._additional?.id,
+        user_id: row.user_id,
+        conversation_id: row.conversation_id,
+        query_id: row.query_id,
+        feedback: value,
+        feedback_date: row.created_at ?? "",
+        user_prompt: userTurn?.content ?? "",
+        assistant_response: assistantTurn?.content ?? "",
+        conversation_history: conversationHistory,
+        time_taken_seconds: seconds,
+        base_lm_used: assistantTurn?.base_model ?? null,
+        complex_lm_used: assistantTurn?.complex_model ?? null,
+        route: assistantTurn?.tool ? [String(assistantTurn.tool)] : [],
+        reasoning: assistantTurn?.reasoning ?? "",
+        collections: assistantTurn?.collections ?? [],
+        tasks_completed: [],
+        action_information: [],
+      });
+    }
+
+    items.sort((a: any, b: any) => {
+      const aValue =
+        sortOn === "time_taken_seconds"
+          ? a.time_taken_seconds ?? 0
+          : new Date(a.feedback_date).getTime() || 0;
+      const bValue =
+        sortOn === "time_taken_seconds"
+          ? b.time_taken_seconds ?? 0
+          : new Date(b.feedback_date).getTime() || 0;
+      return ascending ? aValue - bValue : bValue - aValue;
+    });
+
+    const start = (pageNumber - 1) * pageSize;
+
+    return {
+      properties: {
+        user_prompt: "Prompt",
+        feedback_date: "Date",
+        time_taken_seconds: "Time",
+        feedback: "Feedback",
+        user_id: "User",
+        query_id: "Query",
+      },
+      items: items.slice(start, start + pageSize),
+      total: items.length,
     };
   }
 

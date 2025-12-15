@@ -1,4 +1,4 @@
-﻿/**
+/**
  * ResourcePlanner — VRAM budget planner for the local AI stack.
  *
  * Given a set of slot model choices, GPU VRAM, and safety margin,

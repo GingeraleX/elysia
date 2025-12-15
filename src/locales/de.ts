@@ -1,4 +1,4 @@
-﻿import type { Messages } from "./types";
+import type { Messages } from "./types";
 
 const de: Messages = {
   auth: {
@@ -11,6 +11,9 @@ const de: Messages = {
     invalidEmailOrPassword: "Ungültige E-Mail-Adresse oder Passwort",
     loginFailed: "Anmeldung fehlgeschlagen. Bitte versuchen Sie es erneut.",
     userHasNoTenants: "Der Benutzer hat keine Mandanten",
+    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    accountPending: "This account is awaiting super-admin approval.",
+    accountRejected: "Dieses Konto wurde nicht freigegeben. Wenden Sie sich an den Administrator, wenn Sie dies für einen Fehler halten.",
   },
   validation: {
     missingRequiredFields: "Pflichtfelder fehlen",
@@ -26,6 +29,8 @@ const de: Messages = {
   apiKeys: {
     geminiRequired:
       "Der Cloud-Modus erfordert einen Gemini-API-Schlüssel. Bitte fügen Sie Ihren gemini_api_key in Einstellungen → API-Schlüssel hinzu oder wechseln Sie in den lokalen Modus.",
+    cloudKeysRequired:
+      "Der Cloud-Modus erfordert diese API-Schlüssel: {keys}. Bitte fügen Sie sie in Einstellungen → API-Schlüssel hinzu oder wechseln Sie in den lokalen Modus.",
   },
   ocr: {
     visionModelNotRunning:
@@ -33,6 +38,50 @@ const de: Messages = {
   },
   collections: {
     collectionNameRequired: "collection_name ist erforderlich",
+  },
+  chat: {
+    statusThinking: "Denke nach…",
+    statusWritingResponse: "Antwort wird geschrieben…",
+    statusAggregating: "Aggregiere…",
+    statusVisualizing: "Visualisiere…",
+    statusRetrieving: "Rufe Daten ab…",
+    statusQuerying: "Führe Abfrage aus…",
+    statusSearchingWeb: "Websuche läuft…",
+    userIdQueryRequired: "user_id und query sind erforderlich",
+    missingApiKey:
+      "Für den Anbieter **{provider}** ist kein API-Key konfiguriert.\n\nFüge deinen API-Key unter **Einstellungen → KI-Konfiguration** hinzu und versuche es erneut.",
+    searchFailed: "⚠ Suche in der Sammlung \"{collection}\" fehlgeschlagen: {error}",
+    reasoningAggregated: "{records} Datensatz(e) aggregiert.",
+    reasoningVisualized: "{records} Datensatz(e) aus {collections} Sammlung(en) visualisiert.",
+    reasoningRetrievedAs: "{records} Datensatz(e) als {type} abgerufen.",
+    reasoningRetrieved: "{records} Datensatz(e) aus {collections} Sammlung(en) abgerufen.",
+    reasoningWebSearched: "Websuche nach „{query}“ — {results} Ergebnis(se).",
+    reasoningWebNone: "Websuche nach „{query}“ — keine Ergebnisse.",
+    webSearchFailed: "⚠ Websuche fehlgeschlagen: {error}",
+    suggestionInsights: "Was sind die Kernaussagen aus {collections}?",
+    suggestionSummarize: "Kannst du die wichtigsten Datenpunkte zusammenfassen?",
+    suggestionTrends: "Welche Trends erkennst du in diesem Dataset?",
+    suggestionHelp: "Wobei kannst du mir helfen?",
+    suggestionOverview: "Kannst du eine Übersicht der verfügbaren Daten zeigen?",
+    suggestionAnalysis: "Welche Analysen kannst du durchführen?",
+    respondInLanguage: "Antworte auf {language}.",
+    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelTimedOut: "Das Modell hat nicht rechtzeitig geantwortet. Bitte versuche es erneut.",
+    streamCutShort: "Das Modell hat die Antwort zu früh abgebrochen, daher ist diese Antwort möglicherweise unvollständig.",
+  },
+  users: {
+    ownerOnly: "Zugriff verweigert — dieser Endpunkt erfordert die Rolle OWNER.",
+    userNotFound: "Benutzer nicht gefunden.",
+    invalidRole: "Ungültige Rolle. Erlaubte Rollen: USER, ADMIN, OWNER.",
+    ownerAllowlistOnly:
+      "Die Rolle OWNER kann nur Konten auf der Super-Admin-Allowlist (OWNER_EMAILS) zugewiesen werden.",
+    superAdminRoleFixed:
+      "Dieses Konto steht auf der Super-Admin-Allowlist — die Rolle OWNER kann nicht geändert werden.",
+    selfRoleChange: "Sie können Ihre eigene Rolle nicht ändern.",
+    roleUpdated: "Rolle aktualisiert.",
+    statusUpdated: "Account status updated.",
+    invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
   },
 };
 

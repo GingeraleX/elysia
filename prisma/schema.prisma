@@ -18,6 +18,11 @@ model User {
   name          String?
   tenantId      String?
   role          String    @default("USER")
+  /// Sign-in gate: PENDING registrations cannot authenticate until an OWNER
+  /// approves them. Existing rows are backfilled to APPROVED by the migration.
+  status        String    @default("PENDING")
+  approvedAt    DateTime?
+  approvedBy    String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   
@@ -25,6 +30,20 @@ model User {
   
   @@index([email])
   @@index([tenantId])
+  @@index([status])
+}
+
+/// Per-day message counter for unauthenticated guest demos.
+/// One row per (bucket, UTC day); bucket is "dev:<fingerprint>" or "ip:<addr>".
+model GuestQuota {
+  id        String   @id @default(uuid())
+  bucket    String
+  day       String
+  count     Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@unique([bucket, day])
+  @@index([day])
 }
 
 model Session {

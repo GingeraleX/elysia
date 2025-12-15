@@ -21,8 +21,51 @@ import {
 // Key: `${user_id}:${conversation_id}`
 const treeConfigCache = new Map<string, BackendConfig>();
 
+// Conversations whose agent config was explicitly saved in the chat panel —
+// the TS counterpart of Python's `tree._config_modified`. Only these supersede
+// the Settings config; a plain panel view (GET) seeds the cache but stays
+// inheriting. The frontend gates the Reset button on this flag being returned.
+const overriddenChats = new Set<string>();
+
 function treeKey(user_id: string, conversation_id: string) {
   return `${user_id}:${conversation_id}`;
+}
+
+/**
+ * Read the live per-conversation config from the same process cache the chat
+ * pipeline runs in. /ws/query uses this to apply style / agent_description /
+ * end_goal to the answering prompt — without it the panel would only ever
+ * round-trip values that nothing consumes. Returns null unless the
+ * conversation actually overrides Settings, so chats that merely had the
+ * panel opened keep following the live Settings config.
+ */
+export function peekTreeConfig(user_id: string, conversation_id: string): BackendConfig | null {
+  const key = treeKey(user_id, conversation_id);
+  if (!overriddenChats.has(key)) return null;
+  return treeConfigCache.get(key) ?? null;
+}
+
+/**
+ * Resolve the user's Settings config (the tenant default) as a tree config.
+ * New chats and Reset both start from this — not from the hardcoded factory
+ * defaults — so "any new chat starts from the settings one" holds.
+ */
+async function loadDefaultTreeConfig(weaviateService: WeaviateService, user_id: string): Promise<BackendConfig> {
+  const userTenants = await weaviateService.getUserTenants(user_id).catch(() => null);
+  if (userTenants && userTenants.length > 0) {
+    const tenantId = userTenants[0].tenant_id;
+    const configs = await weaviateService.getTenantConfigs(tenantId).catch(() => []);
+    const defaultMeta = configs.find((c: any) => c.is_default) || configs[0];
+    if (defaultMeta?.uuid) {
+      const loaded = await weaviateService.getTenantConfig(defaultMeta.uuid).catch(() => null);
+      if (loaded) {
+        return { ...loaded.backend, id: "tree_config", name: "Tree Config" };
+      }
+    }
+  }
+  const cfg = defaultBackendConfig("tree_config");
+  cfg.name = "Tree Config";
+  return cfg;
 }
 
 export default function createTreeConfigRoutes(app: Elysia, weaviateService: WeaviateService) {
@@ -38,30 +81,15 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
 
         // Check cache first
         if (treeConfigCache.has(key)) {
-          return { error: "", config: treeConfigCache.get(key) };
+          return { error: "", config: treeConfigCache.get(key), overridden: overriddenChats.has(key) };
         }
 
-        // Fall back to user's default config
-        const userTenants = await weaviateService.getUserTenants(user_id).catch(() => null);
-        if (userTenants && userTenants.length > 0) {
-          const tenantId = userTenants[0].tenant_id;
-          const configs = await weaviateService.getTenantConfigs(tenantId).catch(() => []);
-          const defaultMeta = configs.find((c: any) => c.is_default) || configs[0];
-          if (defaultMeta?.uuid) {
-            const loaded = await weaviateService.getTenantConfig(defaultMeta.uuid).catch(() => null);
-            if (loaded) {
-              const treeConfig: BackendConfig = { ...loaded.backend, id: "tree_config", name: "Tree Config" };
-              treeConfigCache.set(key, treeConfig);
-              return { error: "", config: treeConfig };
-            }
-          }
-        }
-
-        // Return bare default
-        const cfg = defaultBackendConfig("tree_config");
-        cfg.name = "Tree Config";
+        // Fall back to user's Settings config, and seed the cache so the chat
+        // pipeline sees the same values the panel shows. Seeding is not an
+        // override — the conversation still follows Settings.
+        const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
         treeConfigCache.set(key, cfg);
-        return { error: "", config: cfg };
+        return { error: "", config: cfg, overridden: false };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("❌ Error getting tree config:", msg);
@@ -70,16 +98,18 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
       }
     })
 
-    // POST /tree/config/:user_id/:conversation_id/new  — reset to defaults
+    // POST /tree/config/:user_id/:conversation_id/new  — reset to the user's Settings config
     .post("/tree/config/:user_id/:conversation_id/new", async ({ params, set }: any) => {
       try {
         const { user_id, conversation_id } = params;
         console.log(`\n✨ NEW TREE CONFIG: user=${user_id} conv=${conversation_id}`);
 
-        const cfg = defaultBackendConfig("tree_config");
-        cfg.name = "Tree Config";
+        // Drop the per-chat override so the conversation re-inherits the
+        // Settings config — the same semantics as reset_tree_config in Python.
+        const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
         treeConfigCache.set(treeKey(user_id, conversation_id), cfg);
-        return { error: "", config: cfg };
+        overriddenChats.delete(treeKey(user_id, conversation_id));
+        return { error: "", config: cfg, overridden: false };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         set.status = 500;
@@ -113,7 +143,10 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
         };
 
         treeConfigCache.set(key, merged);
-        return { error: "", config: merged };
+        // The conversation now supersedes the Settings agent config — this
+        // flag is what enables the Reset button in the panel.
+        overriddenChats.add(key);
+        return { error: "", config: merged, overridden: true };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         set.status = 500;
@@ -145,7 +178,8 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
         };
 
         treeConfigCache.set(treeKey(user_id, conversation_id), treeConfig);
-        return { error: "", config: treeConfig };
+        overriddenChats.add(treeKey(user_id, conversation_id));
+        return { error: "", config: treeConfig, overridden: true };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         set.status = 500;

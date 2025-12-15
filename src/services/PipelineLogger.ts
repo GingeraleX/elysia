@@ -1,4 +1,4 @@
-﻿/**
+/**
  * PipelineLogger — structured trace logger for the ingestion pipeline.
  *
  * All output goes to console.log / console.warn / console.error so it appears in:

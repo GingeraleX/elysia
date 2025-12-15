@@ -1,4 +1,4 @@
-﻿import type { Messages } from "./types";
+import type { Messages } from "./types";
 
 const pt: Messages = {
   auth: {
@@ -11,6 +11,9 @@ const pt: Messages = {
     invalidEmailOrPassword: "E-mail ou senha inválidos",
     loginFailed: "Falha no login. Por favor, tente novamente.",
     userHasNoTenants: "O usuário não tem inquilinos",
+    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    accountPending: "This account is awaiting super-admin approval.",
+    accountRejected: "Esta conta não foi aprovada. Contacte o administrador se achar que é um erro.",
   },
   validation: {
     missingRequiredFields: "Campos obrigatórios ausentes",
@@ -26,6 +29,8 @@ const pt: Messages = {
   apiKeys: {
     geminiRequired:
       "O modo Cloud requer uma chave de API Gemini. Adicione sua gemini_api_key em Configurações → Chaves de API ou mude para o modo Local.",
+    cloudKeysRequired:
+      "O modo Cloud requer estas chaves de API: {keys}. Adicione-as em Configurações → Chaves de API ou mude para o modo Local.",
   },
   ocr: {
     visionModelNotRunning:
@@ -33,6 +38,50 @@ const pt: Messages = {
   },
   collections: {
     collectionNameRequired: "collection_name é obrigatório",
+  },
+  chat: {
+    statusThinking: "Pensando…",
+    statusWritingResponse: "Escrevendo a resposta…",
+    statusAggregating: "Agregando dados…",
+    statusVisualizing: "Visualizando…",
+    statusRetrieving: "Recuperando dados…",
+    statusQuerying: "Consultando…",
+    statusSearchingWeb: "Pesquisando na web…",
+    userIdQueryRequired: "user_id e query são obrigatórios",
+    missingApiKey:
+      "Nenhuma chave de API configurada para o provedor **{provider}**.\n\nVai a **Definições → Configuração de IA** para adicionar a tua chave e tenta novamente.",
+    searchFailed: "⚠ Falha na pesquisa na coleção \"{collection}\": {error}",
+    reasoningAggregated: "{records} registo(s) agregado(s).",
+    reasoningVisualized: "{records} registo(s) visualizados de {collections} coleção(ões).",
+    reasoningRetrievedAs: "{records} registo(s) recuperados como {type}.",
+    reasoningRetrieved: "{records} registo(s) recuperados de {collections} coleção(ões).",
+    reasoningWebSearched: "Pesquisa na web por «{query}»: {results} resultado(s).",
+    reasoningWebNone: "Pesquisa na web por «{query}»: sem resultados.",
+    webSearchFailed: "⚠ A pesquisa na web falhou: {error}",
+    suggestionInsights: "Quais são as principais ideias de {collections}?",
+    suggestionSummarize: "Podes resumir os dados mais importantes?",
+    suggestionTrends: "Que tendências consegues identificar neste conjunto de dados?",
+    suggestionHelp: "Em que me podes ajudar?",
+    suggestionOverview: "Podes mostrar uma vista geral dos dados disponíveis?",
+    suggestionAnalysis: "Que tipo de análises podes fazer?",
+    respondInLanguage: "Responde em {language}.",
+    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelTimedOut: "O modelo não respondeu a tempo. Tente novamente.",
+    streamCutShort: "O modelo parou de responder a tempo, então esta resposta pode estar incompleta.",
+  },
+  users: {
+    ownerOnly: "Acesso negado — este endpoint exige a função OWNER.",
+    userNotFound: "Usuário não encontrado.",
+    invalidRole: "Função inválida. Funções permitidas: USER, ADMIN, OWNER.",
+    ownerAllowlistOnly:
+      "A função OWNER só pode ser atribuída a contas da lista de superadministradores (OWNER_EMAILS).",
+    superAdminRoleFixed:
+      "Esta conta está na lista de superadministradores — a função OWNER não pode ser alterada.",
+    selfRoleChange: "Você não pode alterar a própria função.",
+    roleUpdated: "Função atualizada.",
+    statusUpdated: "Account status updated.",
+    invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
   },
 };
 

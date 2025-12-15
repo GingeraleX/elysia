@@ -4,6 +4,8 @@
  */
 import { Elysia, t } from "elysia";
 import { WeaviateService } from "../weaviate/service";
+import { extractToken, verifyToken } from "../middleware/tenancy";
+import { isSuperAdminEmail } from "../middleware/super-admin";
 
 export default function createFeedbackRoutes(app: Elysia, weaviateService: WeaviateService) {
   return app
@@ -34,6 +36,72 @@ export default function createFeedbackRoutes(app: Elysia, weaviateService: Weavi
         console.error("❌ Error removing feedback:", message);
         set.status = 500;
         return { error: message };
+      }
+    })
+
+    /**
+     * List votes with the snapshot the evaluation page renders.
+     *
+     * Reads the Feedback class directly rather than through
+     * /collections/:user_id/view/... — that endpoint is gated on tenant
+     * membership, and guests vote with a device fingerprint that owns no
+     * tenant, so their feedback would never be listed.
+     *
+     * Scoped per tenant: the caller's own tenant comes from the JWT (guests
+     * and tokenless callers fall back to the showcase tenant, the same scope
+     * guest chat reads). Only OWNER may widen to every tenant via ?scope=all.
+     */
+    .get("/feedback/list", async ({ headers, query, set }) => {
+      try {
+        const params = (query ?? {}) as Record<string, string | undefined>;
+        const page_number = Number(params.page ?? 1) || 1;
+        const page_size = Number(params.page_size ?? 20) || 20;
+        const sort_on = String(params.sort_on ?? "feedback_date");
+        const ascending = String(params.ascending ?? "false") === "true";
+        const filter = String(params.filter ?? "all");
+
+        // Identify the caller from the bearer token the frontend attaches.
+        const token = extractToken(headers.authorization);
+        const caller = token ? await verifyToken(token) : null;
+        const isOwner =
+          caller?.role === "OWNER" || isSuperAdminEmail(caller?.email);
+        const crossTenant = params.scope === "all" && isOwner;
+
+        let tenant_id: string | null = null;
+        if (!crossTenant) {
+          try {
+            if (caller?.tenantId) {
+              tenant_id = caller.tenantId;
+            } else if (caller?.userId) {
+              tenant_id = await weaviateService.resolveTenantForUser(caller.userId);
+            } else {
+              tenant_id = await weaviateService.getShowcaseTenantId();
+            }
+          } catch {
+            tenant_id = ""; // unresolvable scope shows nothing, never everything
+          }
+          // A caller genuinely without a tenant still sees the showcase board.
+          if (tenant_id === null) tenant_id = await weaviateService.getShowcaseTenantId().catch(() => "");
+          if (tenant_id === null) tenant_id = "";
+        }
+
+        console.log(`\n📋 LIST FEEDBACK: page=${page_number} size=${page_size} sort=${sort_on} asc=${ascending} filter=${filter} tenant=${crossTenant ? "ALL" : tenant_id}`);
+
+        const { properties, items, total } = await weaviateService.listFeedback({
+          page_number,
+          page_size,
+          sort_on,
+          ascending,
+          filter,
+          tenant_id,
+        });
+
+        return { properties, items, total_feedback: total, error: "" };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Failed to list feedback";
+        console.error("❌ Error listing feedback:", message);
+        set.status = 500;
+        return { properties: {}, items: [], total_feedback: 0, error: message };
       }
     })
 

@@ -16,6 +16,7 @@ export type ProcessingMode = "cloud" | "local";
 // FROM config.py: api_key_to_provider
 // ─────────────────────────────────────────────────
 export const apiKeyToProvider: Record<string, string[]> = {
+  arcanode_api_key: ["arcanode"],
   openai_api_key: ["openai"],
   anthropic_api_key: ["anthropic"],
   openrouter_api_key: ["openrouter/openai", "openrouter/anthropic", "openrouter/google"],
@@ -28,6 +29,10 @@ export const apiKeyToProvider: Record<string, string[]> = {
 // FROM config.py: provider_to_models
 // ─────────────────────────────────────────────────
 export const providerToModels: Record<string, string[]> = {
+  // Arcanode — Enviria's own OpenAI-compatible gateway (FreeLLMAPI).
+  // "auto" is its routing alias: the gateway picks the upstream model, so this
+  // is the only model name that stays valid as upstreams change.
+  arcanode: ["auto"],
   openai: ["gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o-mini", "gpt-4o"],
   anthropic: [
     "claude-sonnet-4-20250514",
@@ -109,6 +114,7 @@ export const providerToModels: Record<string, string[]> = {
 // FROM config.py: provider_to_api_keys
 // ─────────────────────────────────────────────────
 export const providerToApiKeys: Record<string, string[]> = {
+  arcanode: ["arcanode_api_key"],
   openai: ["openai_api_key"],
   anthropic: ["anthropic_api_key"],
   "openrouter/openai": ["openrouter_api_key"],
@@ -121,7 +127,12 @@ export const providerToApiKeys: Record<string, string[]> = {
   bedrock: ["aws_access_key_id", "aws_secret_access_key", "aws_region_name"],
   snowflake: ["snowflake_jwt", "snowflake_account_id"],
   ollama: [],  // No key needed
-  local: [],   // No key needed
+  // Surfaced to the UI (GET /user/config/models → api_keys): llm.cpp verifies
+  // --api-key, so picking any local model in Settings → AI Configuration must
+  // prompt for it exactly like picking a Gemini model prompts for gemini_api_key.
+  // Stored per tenant in API_KEYS.local_api_key; LOCAL_API_KEY in the env is a
+  // fallback for headless deploys, not a substitute for the prompt.
+  local: ["local_api_key"],
 };
 
 // ─────────────────────────────────────────────────
@@ -132,15 +143,21 @@ export const LOCAL_CONFIG = {
   COMPLEX_MODEL:    "gemini-2.5-pro",     // → port 8081 → Qwen3.5-9B (new brain default)
   BASE_PROVIDER:    "local",
   COMPLEX_PROVIDER: "local",
-  MODEL_API_BASE:   "http://127.0.0.1:8090/v1",
-  API_KEY:          "sk-local-no-key",    // Dummy — router ignores auth
+  // Deployment truth first: LOCAL_MODEL_API_BASE is where this install's router /
+  // gatekeeper actually lives (:8090 in the dev stack, the gatekeeper door on a GPU box).
+  MODEL_API_BASE:   process.env.LOCAL_MODEL_API_BASE || "http://127.0.0.1:8090/v1",
+  // llama-server behind the gatekeeper verifies a real key; only the legacy
+  // temp_router ignored auth. Env/settings win, the dummy is a last resort.
+  API_KEY:          process.env.LOCAL_API_KEY || "sk-local-no-key",
 };
 
 export const ONLINE_CONFIG = {
-  BASE_MODEL:       "gemini-2.0-flash-001",
-  COMPLEX_MODEL:    "gemini-2.5-pro",
-  BASE_PROVIDER:    "gemini",
-  COMPLEX_PROVIDER: "gemini",
+  // Default cloud configuration — this is what a guest resolves to, so it points
+  // at our own gateway rather than at a provider that needs a tenant key.
+  BASE_MODEL:       "auto",
+  COMPLEX_MODEL:    "auto",
+  BASE_PROVIDER:    "arcanode",
+  COMPLEX_PROVIDER: "arcanode",
   MODEL_API_BASE:   null as string | null,
 };
 
@@ -265,6 +282,7 @@ export interface ModelEndpoint {
  * Local/custom providers override the URL via settings.LOCAL_MODEL_API_BASE or MODEL_API_BASE.
  */
 export const PROVIDER_URLS: Record<string, string> = {
+  arcanode:             "https://llm.arcanode.io/v1/chat/completions",
   openai:               "https://api.openai.com/v1/chat/completions",
   anthropic:            "https://api.anthropic.com/v1/messages",
   "openrouter/openai":  "https://openrouter.ai/api/v1/chat/completions",
@@ -282,6 +300,7 @@ export const PROVIDER_URLS: Record<string, string> = {
  * If a provider maps to multiple keys (azure), the first non-empty one wins.
  */
 const PROVIDER_KEY_FIELD: Record<string, string[]> = {
+  arcanode:             ["arcanode_api_key"],
   openai:               ["openai_api_key"],
   anthropic:            ["anthropic_api_key"],
   "openrouter/openai":  ["openrouter_api_key"],
@@ -291,7 +310,10 @@ const PROVIDER_KEY_FIELD: Record<string, string[]> = {
   groq:                 ["groq_api_key"],
   azure:                ["azure_api_key"],
   ollama:               [],  // no key required
-  local:                [],  // no key required (temp_router ignores auth)
+  // llama.cpp verifies --api-key, so a local deployment can require one. The UI
+  // stores it as API_KEYS.local_api_key; the env fallback resolves to LOCAL_API_KEY
+  // ("local_api_key".toUpperCase()). Empty/absent → LOCAL_CONFIG.API_KEY below.
+  local:                ["local_api_key"],
 };
 
 /**
@@ -369,18 +391,9 @@ export function resolveModelEndpoint(
     if (fromEnv) { apiKey = fromEnv; break; }
   }
 
-  // Local providers usually point at temp_router, which ignores auth — hence the
-  // dummy default. The default target is now a hosted OpenAI-compatible gateway
-  // (llm.arcanode.io), which does check the bearer, so a real key wins when set:
-  //   settings.LOCAL_API_KEY → MODEL_API_KEY (threaded in by callers) →
-  //   LOCAL_API_KEY / MODEL_API_KEY env → dummy.
+  // Local providers default to the dummy key the temp_router expects
   if (!apiKey && mode === "local") {
-    apiKey =
-      (settings?.LOCAL_API_KEY as string) ||
-      (settings?.MODEL_API_KEY as string) ||
-      process.env.LOCAL_API_KEY ||
-      process.env.MODEL_API_KEY ||
-      LOCAL_CONFIG.API_KEY;
+    apiKey = (settings?.LOCAL_API_KEY as string) || LOCAL_CONFIG.API_KEY;
   }
 
   return { url, apiKey, model, provider };
@@ -481,6 +494,8 @@ export function resolveOcrModel(
 // they are fully covered by LOCAL_MODEL_DISPLAY_NAMES which takes precedence
 // for the "local" provider in buildModelsResponse().
 export const MODEL_DISPLAY_NAMES: Record<string, string> = {
+  // Arcanode gateway — "auto" lets the gateway choose the upstream model.
+  "auto":                  "Auto",
   // OpenAI
   "gpt-4.1":               "GPT-4.1",
   "gpt-4.1-mini":          "GPT-4.1 Mini",
@@ -1143,7 +1158,10 @@ export function getMaxOutputTokens(
   let effectiveBudget = budget;
   if (task === "ingestion" && inputByteHint !== undefined) {
     if (inputByteHint < 5_120) {
-      effectiveBudget = Math.min(budget ?? 16384, 2048);    // < 5 KB    → 2K
+      // < 5 KB → 4K. A single dense page (price list, KPI table) can need more
+      // JSON than the page size suggests: at 2K the Piani/listino PDF was cut
+      // mid-array and every record was lost (finish_reason=length).
+      effectiveBudget = Math.min(budget ?? 16384, 4096);    // < 5 KB    → 4K
     } else if (inputByteHint < 20_480) {
       // 5–20 KB (e.g. a 13 KB staff-profile .txt):
       //   Brain (9B) at ~80 t/s: 6144 tokens ≈ 77s max wait.

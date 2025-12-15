@@ -16,6 +16,7 @@ from elysia.util.client import ClientManager
 from elysia.api.core.log import logger
 from elysia.api.utils.config import Config
 from elysia.api.utils.config import FrontendConfig
+from elysia.api.utils.default_config import get_default_config
 from elysia.tree.util import get_saved_trees_weaviate
 
 
@@ -200,6 +201,59 @@ class UserManager:
 
         return self.users[user_id]
 
+    async def ensure_user(self, user_id: str) -> bool:
+        """
+        Make sure a user exists in the UserManager.
+
+        A user that is not in memory is created with the default settings, and the
+        user's saved default config is loaded when one is available. This keeps
+        every entry point that needs a user (initialising a tree, reading or
+        writing a conversation config) working for callers that never go through
+        `/init/user`, such as guests identified by a device fingerprint, or users
+        whose in-memory session timed out.
+
+        Args:
+            user_id (str): Required. The unique identifier for the user.
+
+        Returns:
+            (bool): True if a new user was created, False if it already existed.
+        """
+        if self.user_exists(user_id):
+            return False
+
+        try:
+            await self.add_user_local(user_id)
+
+            # find any default configs
+            if self.users[user_id][
+                "frontend_config"
+            ].save_location_client_manager.is_client:
+                default_config = await get_default_config(
+                    self.users[user_id]["frontend_config"].save_location_client_manager,
+                    user_id,
+                )
+                if default_config is not None:
+                    await self.update_config(
+                        user_id,
+                        config_id=default_config.id,
+                        config_name=default_config.name,
+                        settings=default_config.settings.to_json(),
+                        style=default_config.style,
+                        agent_description=default_config.agent_description,
+                        end_goal=default_config.end_goal,
+                        branch_initialisation=default_config.branch_initialisation,
+                    )
+                    logger.debug("Using default config")
+
+        except Exception as e:
+            logger.exception(e)
+            logger.error("Error initialising user, removing user")
+            if user_id in self.users:
+                del self.users[user_id]
+            raise
+
+        return True
+
     async def get_tree(self, user_id: str, conversation_id: str):
         """
         Get a tree for a user.
@@ -285,8 +339,9 @@ class UserManager:
         low_memory: bool = False,
     ):
         """
-        Initialises a tree for a user for an existing user at user_id.
-        Requires a user to already exist in the UserManager, via `add_user_local`.
+        Initialises a tree for a user.
+        Creates the user first when it is not in the UserManager yet (guests and
+        timed-out sessions), then creates the tree when it does not exist.
         This is a wrapper for the TreeManager.add_tree() method.
 
         Args:
@@ -297,6 +352,7 @@ class UserManager:
                 Defaults to False.
         """
         # self.add_user_local(user_id)
+        await self.ensure_user(user_id)
         local_user = await self.get_user_local(user_id)
         tree_manager: TreeManager = local_user["tree_manager"]
         if not tree_manager.tree_exists(conversation_id):
@@ -304,6 +360,24 @@ class UserManager:
                 conversation_id,
                 low_memory,
             )
+        return tree_manager.get_tree(conversation_id)
+
+    async def reset_tree_config(self, user_id: str, conversation_id: str):
+        """
+        Drop the conversation-level override so the tree inherits the user's
+        config again. This is a wrapper for the TreeManager.reset_tree_config()
+        method.
+
+        Args:
+            user_id (str): Required. The unique identifier for the user.
+            conversation_id (str): Required. The conversation to reset.
+
+        Returns:
+            (Tree): The tree, now following the user's config.
+        """
+        local_user = await self.get_user_local(user_id)
+        tree_manager: TreeManager = local_user["tree_manager"]
+        tree_manager.reset_tree_config(conversation_id)
         return tree_manager.get_tree(conversation_id)
 
     async def save_tree(

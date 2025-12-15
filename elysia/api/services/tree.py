@@ -282,8 +282,46 @@ class TreeManager:
         if conversation_id is None:
             self.settings.configure(replace=replace, **kwargs)
             self.config.settings = self.settings
+            # Trees that only override the agent configuration still inherit the
+            # user's settings, so keep them pointed at the shared Settings object.
+            for tree_entry in self.trees.values():
+                tree: Tree = tree_entry["tree"]
+                if not tree._settings_modified:
+                    tree.settings = self.settings
+                    tree.tree_data.settings = self.settings
         else:
             self.get_tree(conversation_id).settings.configure(replace=replace, **kwargs)
+
+    def reset_tree_config(self, conversation_id: str):
+        """
+        Drop the conversation-level override so the tree follows the user's config.
+
+        The tree is re-pointed at the TreeManager's Settings object (so later
+        changes made in Settings reach it again), and the agent configuration is
+        copied from the user's config. Unlike the "new config" flow this does not
+        reset the tree to factory defaults: the user's configuration is the base
+        every conversation inherits from.
+
+        Args:
+            conversation_id (str): Required. The conversation whose override is
+                dropped.
+        """
+        tree: Tree = self.get_tree(conversation_id)
+
+        tree.settings = self.settings
+        tree.tree_data.settings = self.settings
+        tree._settings_modified = False
+
+        tree.change_style(self.config.style)
+        tree.change_agent_description(self.config.agent_description)
+        tree.change_end_goal(self.config.end_goal)
+        if (
+            self.config.branch_initialisation is not None
+            and tree.branch_initialisation != self.config.branch_initialisation
+        ):
+            tree.set_branch_initialisation(self.config.branch_initialisation)
+
+        tree._config_modified = False
 
     def change_style(self, style: str, conversation_id: str | None = None):
         """

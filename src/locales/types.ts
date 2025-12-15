@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Shared locale types for backend i18n.
  * Add new supported locales to the Locale union and ensure
  * a matching file exists in this folder (e.g. `fr.ts`).
@@ -17,6 +17,12 @@ export interface Messages {
     invalidEmailOrPassword: string;
     loginFailed: string;
     userHasNoTenants: string;
+    /** Shown after registering when the account still needs OWNER approval. */
+    registrationPending: string;
+    /** Shown at login while `User.status` is PENDING or REJECTED. */
+    accountPending: string;
+    /** Shown at login when `User.status` is REJECTED. */
+    accountRejected: string;
   };
   validation: {
     missingRequiredFields: string;
@@ -30,12 +36,75 @@ export interface Messages {
   };
   apiKeys: {
     geminiRequired: string;
+    /** Names the keys the selected cloud providers/embedder actually require. `{keys}` is filled by the caller. */
+    cloudKeysRequired: string;
   };
   ocr: {
     visionModelNotRunning: string;
   };
   collections: {
     collectionNameRequired: string;
+  };
+  /** Chat pipeline (/ws/query + suggestions) — statuses, errors and LLM prompts */
+  chat: {
+    statusThinking: string;
+    statusWritingResponse: string;
+    statusAggregating: string;
+    statusVisualizing: string;
+    statusRetrieving: string;
+    statusQuerying: string;
+    /** Web search tool running (globe toggle in the composer). */
+    statusSearchingWeb: string;
+    userIdQueryRequired: string;
+    /** `{provider}` is filled by the caller. */
+    missingApiKey: string;
+    /** `{collection}` and `{error}` are filled by the caller. */
+    searchFailed: string;
+    /** `{records}` is filled by the caller. */
+    reasoningAggregated: string;
+    /** `{records}` and `{collections}` are filled by the caller. */
+    reasoningVisualized: string;
+    /** `{records}` and `{type}` are filled by the caller. */
+    reasoningRetrievedAs: string;
+    /** `{records}` and `{collections}` are filled by the caller. */
+    reasoningRetrieved: string;
+    /** `{query}` and `{results}` are filled by the caller. */
+    reasoningWebSearched: string;
+    /** `{query}` is filled by the caller. */
+    reasoningWebNone: string;
+    /** `{error}` is filled by the caller. */
+    webSearchFailed: string;
+    /** `{collections}` is filled by the caller. */
+    suggestionInsights: string;
+    suggestionSummarize: string;
+    suggestionTrends: string;
+    suggestionHelp: string;
+    suggestionOverview: string;
+    suggestionAnalysis: string;
+    /** Appended to LLM prompts — `{language}` is the native language name. */
+    respondInLanguage: string;
+    /** Guest daily message cap reached — `{limit}` and `{resets}` are filled by the caller. */
+    guestLimitReached: string;
+    /** Guest tried to run the document-ingestion pipeline. */
+    guestIngestionBlocked: string;
+    /** LLM call hit the connect/idle timeout before producing anything. */
+    modelTimedOut: string;
+    /** Appended to the answer when the LLM stalled mid-stream. */
+    streamCutShort: string;
+  };
+  /** Super-admin user & role management (/admin/users*) */
+  users: {
+    ownerOnly: string;
+    userNotFound: string;
+    invalidRole: string;
+    /** Attempt to grant OWNER to an email outside the super-admin allowlist. */
+    ownerAllowlistOnly: string;
+    /** Attempt to change the role of an allowlisted super-admin account. */
+    superAdminRoleFixed: string;
+    selfRoleChange: string;
+    roleUpdated: string;
+    statusUpdated: string;
+    invalidStatus: string;
   };
 }
 

@@ -10,10 +10,21 @@ import { Elysia } from "elysia";
 import { spawn } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { WeaviateService } from "../weaviate/service";
-import { ProcessingMode, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, SlotType, LOCAL_ROUTER_PORTS, LOCAL_MODEL_DISPLAY_NAMES, getDisplayNameForGguf } from "../services/modelRegistry";
-import { defaultBackendConfig, defaultFrontendConfig } from "../config/defaults";
+import { ProcessingMode, ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, SlotType, LOCAL_ROUTER_PORTS, LOCAL_MODEL_DISPLAY_NAMES, getDisplayNameForGguf } from "../services/modelRegistry";
+import { defaultBackendConfig, defaultFrontendConfig, defaultSettings } from "../config/defaults";
 import { ingestionActive } from "../services/slotState";
 import { plan as planStack, type PlanResult } from "../services/ResourcePlanner";
+
+/** Host of a provider's endpoint — "" for providers without a fixed URL (azure). */
+function providerHost(provider: string): string {
+  const url = PROVIDER_URLS[provider];
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
 
 // ─────────────────────────────────────────────────
 // SHARED STATE
@@ -25,18 +36,6 @@ export type StackMode = "conversation" | "ingestion" | "ingestion-full" | "ocr-s
 let stackMode: StackMode = "conversation";
 
 export { processingMode, stackMode };
-
-/**
- * Bearer for the configured inference endpoint.
- *
- * The default endpoint is the llm.arcanode.io gateway, which rejects anonymous
- * requests — without this header every probe below reports "not reachable".
- * temp_router ignores auth, so an empty object is equally fine for the GPU stack.
- */
-function inferenceAuthHeaders(): Record<string, string> {
-  const key = process.env.LOCAL_API_KEY || process.env.MODEL_API_KEY;
-  return key ? { Authorization: `Bearer ${key}` } : {};
-}
 
 // ── Slot state: tracks which GGUF is currently loaded on each port. ──────────
 // Source of truth for "what's running now" — avoids unnecessary swaps when the
@@ -367,9 +366,14 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
 
   // GET /api/custom/mode-status
   app.get("/api/custom/mode-status", () => {
+    // The values the backend actually resolves for a tenant. Advertising a port
+    // or a model this process does not use is how the old :8090/temp_router
+    // stayed on the screen months after it stopped existing.
+    const localDefaults = defaultSettings();
+
     // Check whether any cloud API key env var is populated.
     const cloudKeyEnvVars = [
-      "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+      "ARCANODE_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
       "OPENROUTER_API_KEY", "GROQ_API_KEY", "AZURE_API_KEY",
     ];
     const hasCloudApiKeys = cloudKeyEnvVars.some((k) => {
@@ -379,26 +383,27 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
 
     return {
       mode: processingMode,
+      // Label follows the configured cloud provider instead of naming one.
       label:
         processingMode === "cloud"
-          ? "☁️ Online — Gemini 2.0 Flash + Gemini 2.5 Pro"
-          : "🖥️ Offline — Qwen 3.5 Flash + Qwen 3.5 Pro (local GPU)",
+          ? `☁️ Online — ${ONLINE_CONFIG.BASE_PROVIDER}/${ONLINE_CONFIG.BASE_MODEL}`
+          : `🖥️ Offline — ${localDefaults.LOCAL_BASE_MODEL} (local GPU)`,
       isOffline: processingMode === "local",
       has_cloud_api_keys: hasCloudApiKeys,
       cloud: {
-        base_model:      "gemini-2.0-flash-001",
-        complex_model:   "gemini-2.5-pro",
+        base_model:      ONLINE_CONFIG.BASE_MODEL,
+        complex_model:   ONLINE_CONFIG.COMPLEX_MODEL,
         embedding_model: "gemini-embedding-001",
-        provider:        "gemini",
-        requires_key:    "GOOGLE_API_KEY",
-        api_endpoint:    "generativelanguage.googleapis.com",
+        provider:        ONLINE_CONFIG.BASE_PROVIDER,
+        requires_key:    `${ONLINE_CONFIG.BASE_PROVIDER.split("/")[0].toUpperCase()}_API_KEY`,
+        api_endpoint:    providerHost(ONLINE_CONFIG.BASE_PROVIDER),
       },
       local: {
-        base_model:      "gemini-1.5-flash",
-        complex_model:   "gemini-1.5-pro",
+        base_model:      localDefaults.LOCAL_BASE_MODEL,
+        complex_model:   localDefaults.LOCAL_COMPLEX_MODEL,
         embedding_model: "EmbeddingService (sentence-transformers/all-mpnet-base-v2)",
         provider:        "local",
-        router_url:      "http://localhost:8090/v1",
+        router_url:      localDefaults.LOCAL_MODEL_API_BASE,
         requires_key:    null,
         gpu_required:    "RTX 3090 / 24GB VRAM",
         vram_agent_mode: "~18 GB",
@@ -692,10 +697,10 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
         scripts_configured: scriptsConfigured,
         swap_configured:    swapConfigured,
         slots: {
-          base:       { ready: true, model: process.env.CLOUD_BASE_MODEL    ?? "gemini-2.0-flash-001", provider: "gemini" },
-          complex:    { ready: true, model: process.env.CLOUD_COMPLEX_MODEL ?? "gemini-2.5-pro",       provider: "gemini" },
-          embedding:  { ready: true, model: process.env.CLOUD_EMBED_MODEL   ?? "gemini-embedding-001", provider: "gemini" },
-          extraction: { ready: true, model: process.env.CLOUD_OCR_MODEL ?? process.env.CLOUD_COMPLEX_MODEL ?? "gemini-2.5-pro", provider: "gemini" },
+          base:       { ready: true, model: process.env.CLOUD_BASE_MODEL    ?? ONLINE_CONFIG.BASE_MODEL,    provider: ONLINE_CONFIG.BASE_PROVIDER },
+          complex:    { ready: true, model: process.env.CLOUD_COMPLEX_MODEL ?? ONLINE_CONFIG.COMPLEX_MODEL, provider: ONLINE_CONFIG.COMPLEX_PROVIDER },
+          embedding:  { ready: true, model: process.env.CLOUD_EMBED_MODEL   ?? "gemini-embedding-001",      provider: "gemini" },
+          extraction: { ready: true, model: process.env.CLOUD_OCR_MODEL ?? process.env.CLOUD_COMPLEX_MODEL ?? ONLINE_CONFIG.COMPLEX_MODEL, provider: ONLINE_CONFIG.COMPLEX_PROVIDER },
         },
       };
     }
@@ -710,10 +715,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     let routerReady = false;
     let routerError: string | null = null;
     try {
-      const r = await fetch(`${localBase}/models`, {
-        headers: inferenceAuthHeaders(),
-        signal: AbortSignal.timeout(2000),
-      });
+      const r = await fetch(`${localBase}/models`, { signal: AbortSignal.timeout(2000) });
       if (r.ok) {
         routerReady = true;
         const data = await r.json();
@@ -843,10 +845,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     let routerReachable = false;
     let routerError: string | null = null;
     try {
-      const r = await fetch(`${localBase}/models`, {
-        headers: inferenceAuthHeaders(),
-        signal: AbortSignal.timeout(2000),
-      });
+      const r = await fetch(`${localBase}/models`, { signal: AbortSignal.timeout(2000) });
       routerReachable = r.ok;
       if (!r.ok) routerError = `HTTP ${r.status}`;
     } catch (e: unknown) {
@@ -1210,10 +1209,10 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     const defaults = {
       processing_mode: processingMode,
       cloud: {
-        model: "gemini-2.0-flash-001",
+        model: ONLINE_CONFIG.BASE_MODEL,
         embedding_model: "gemini-embedding-001",
-        generative_model: "gemini-1.5-flash-latest",
-        api_endpoint: "generativelanguage.googleapis.com",
+        generative_model: ONLINE_CONFIG.COMPLEX_MODEL,
+        api_endpoint: providerHost(ONLINE_CONFIG.BASE_PROVIDER),
       },
       local: {
         ocr_model: "unsloth/DeepSeek-OCR-2",
