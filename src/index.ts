@@ -24,6 +24,7 @@ import { decideIntent } from "./services/AgentService";
 import { searchWeb, buildWebSearchContext, toWebSourceCard, isWebSearchConfigured, type WebSearchResult } from "./services/SearxngService";
 import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/IngestionEngine";
 import { sanitizeTitle } from "./services/ConversationTitle";
+import { toolLabel, leafNodeId, type GraphNode, type GraphPayload, type EdgePayload } from "./services/turnGraph";
 import { retrievalQuery } from "./services/queryContext";
 import { preprocessFile } from "./services/ingestion/FilePreprocessor";
 import { analyseCollection } from "./services/CollectionAnalysisService";
@@ -1794,6 +1795,37 @@ const app = new Elysia()
         collections: collection_names.length,
       });
 
+      // ── Graph + thinking emission, for the 0.3 frontend ───────────────────
+      // `tree_update` (sent per tool below) stays the source our own flow view
+      // reads. These two additions let the 0.3 frontend draw the same turn: it
+      // dropped tree_update in favour of `graph` / `edge`, and fills its
+      // thinking panel from text messages flagged `metadata.reasoning`.
+      const turnNodes: Record<string, GraphNode> = {
+        root: { id: "root", name: toolLabel("root"), description: null,
+          instruction: null, is_branch: true, is_root: true },
+      };
+      const turnEdges: [string, string][] = [];
+      const sendEdge = (from: string, to: string, reasoning: string, resetTree: boolean) => {
+        turnEdges.push([from, to]);
+        send({ type: "edge", id: query_id, user_id, conversation_id, query_id,
+          payload: { from, to, reasoning, tree_index: treeIdx, reset_tree: resetTree } as EdgePayload });
+      };
+      const sendThinking = (text: string, tool: string) => {
+        if (!text) return;
+        // payload.type "text", not "response": our renderer only paints
+        // "response" payloads, so a thinking line cannot leak into the answer
+        // body while both frontends read this socket.
+        send({ type: "text", id: query_id, user_id, conversation_id, query_id,
+          payload: { type: "text", metadata: { reasoning: true, tool_name: tool, title: null },
+            objects: [{ text, ref_ids: [] }] } });
+      };
+      turnNodes[decision.tool] = { id: decision.tool, name: toolLabel(decision.tool),
+        description: decision.reasoning || null, instruction: null,
+        is_branch: decision.tool !== "text_response", is_root: false };
+      sendThinking(decision.reasoning, "decision");
+      // text_response answers on this same node, so its single hop is also its last.
+      sendEdge("root", decision.tool, decision.reasoning, decision.tool === "text_response");
+
       // ── Step 1: Tool execution — status → fetch/aggregate → tree_update ──
       // Mirrors: Tool.status sent before each tool runs, TreeUpdate sent after.
       const envRecords: EnvRecord[] = [];
@@ -2374,7 +2406,7 @@ const app = new Elysia()
       // this cannot land on a sibling the way the old shared "text_response" id
       // did (which marked Text Response as the chosen path on every turn).
       const answeredLeafId =
-        decision.tool === "text_response" ? "text_response" : `${decision.tool}_text_response`;
+        leafNodeId(decision.tool);
       send({
         type: "tree_update",
         id: query_id,
@@ -2389,6 +2421,24 @@ const app = new Elysia()
           reset: true,
         },
       });
+
+      // Leaf hop + the turn's graph. A text_response turn already closed on its
+      // single hop, so only the retrieval tools add `<tool>` → `<tool>_text_response`
+      // here, with the outcome text as the edge reasoning and as a thinking line.
+      if (decision.tool !== "text_response") {
+        turnNodes[answeredLeafId] = {
+          id: answeredLeafId,
+          name: `${toolLabel(decision.tool)} answer`,
+          description: toolMessage || null,
+          instruction: null,
+          is_branch: false,
+          is_root: false,
+        };
+        sendThinking(toolMessage, decision.tool);
+        sendEdge(decision.tool, answeredLeafId, toolMessage || decision.reasoning, true);
+      }
+      send({ type: "graph", id: query_id, user_id, conversation_id, query_id,
+        payload: { nodes: turnNodes, edges: turnEdges } as GraphPayload });
 
       // ── Title: generated once on the first turn, preserved afterwards ─────
       // Generated AFTER the answer so it can name the topic rather than echo the
