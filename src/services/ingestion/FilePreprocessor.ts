@@ -20,7 +20,7 @@ import { spawnSync } from "node:child_process";
 import { writeFileSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { plog, fmtBytes, b64Bytes } from "../PipelineLogger";
+import { plog, fmtBytes, b64Bytes, logInfo } from "../PipelineLogger";
 
 export interface RawFilePayload {
   filename:    string;
@@ -134,7 +134,19 @@ export async function preprocessFile(
 // PDFParse ends up as undefined. createRequire bypasses this and returns
 // the raw CJS exports { PDFParse, VerbosityLevel, … } directly.
 
-async function loadPdfParseV2(): Promise<{ PDFParse: any; VerbosityLevel: any } | null> {
+interface PdfPageText { text?: string }
+interface PdfTextResult { text?: string; total?: number; pages?: PdfPageText[] }
+interface PdfParserInstance {
+  getText(opts: { pageJoiner: string }): Promise<PdfTextResult>;
+  destroy(): Promise<void>;
+}
+type PdfParserCtor = new (opts: {
+  data: Buffer;
+  verbosity: number;
+  disableFontFace: boolean;
+}) => PdfParserInstance;
+
+async function loadPdfParseV2(): Promise<{ PDFParse: PdfParserCtor; VerbosityLevel: { ERRORS?: number } } | null> {
   try {
     const { createRequire } = await import("module");
     const _require = createRequire(import.meta.url);
@@ -215,7 +227,7 @@ async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local
             const reason = isLowDensity
               ? `low text density (${charDensity.toFixed(0)} chars/page)`
               : "no text layer";
-            console.log(`[FilePreprocessor] ${file.filename}: ${reason} — converted to ${images.length} image(s) via pdftoppm`);
+            logInfo(`[FilePreprocessor] ${file.filename}: ${reason} — converted to ${images.length} image(s) via pdftoppm`);
             plog("PDF_IMAGES", { file: file.filename, images: images.length, reason });
             return images;
           }
@@ -254,7 +266,7 @@ async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local
 
     // Use per-page text from result.pages when available (preserves page boundaries)
     const pageTexts: string[] = (result.pages ?? [])
-      .map((p: any) => (typeof p.text === "string" ? p.text.trim() : ""))
+      .map((p) => (typeof p.text === "string" ? p.text.trim() : ""))
       .filter((t: string) => t.length > 0);
 
     if (pageTexts.length > 0) {

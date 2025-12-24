@@ -4,11 +4,17 @@
  */
 
 import { pipeline } from "@xenova/transformers";
-import { ModelProvider } from "../types";
+import type { ModelProvider } from "../types";
+import { logInfo } from "../../services/PipelineLogger";
+
+type FeatureExtractor = (
+  text: string,
+  options: { pooling: string; normalize: boolean }
+) => Promise<{ data: ArrayLike<number> }>;
 
 export class HuggingFaceProvider implements ModelProvider {
   private modelName: string;
-  private extractor: any = null;
+  private extractor: FeatureExtractor | null = null;
   private isLoading = false;
 
   constructor(modelName: string) {
@@ -31,10 +37,15 @@ export class HuggingFaceProvider implements ModelProvider {
       await this.initialize();
     }
 
+    const extractor = this.extractor;
+    if (!extractor) {
+      throw new Error("Embedding extractor failed to initialize");
+    }
+
     try {
       const results = await Promise.all(
         texts.map(async (text) => {
-          const result = await this.extractor(text, {
+          const result = await extractor(text, {
             pooling: "mean",
             normalize: true,
           });
@@ -63,12 +74,12 @@ export class HuggingFaceProvider implements ModelProvider {
 
     this.isLoading = true;
     try {
-      console.log(`⏳ Loading model: ${this.modelName}`);
-      this.extractor = await pipeline(
+      logInfo(`⏳ Loading model: ${this.modelName}`);
+      this.extractor = (await pipeline(
         "feature-extraction",
         this.modelName
-      );
-      console.log(`✓ Model loaded: ${this.modelName}`);
+      )) as unknown as FeatureExtractor;
+      logInfo(`✓ Model loaded: ${this.modelName}`);
     } catch (error) {
       console.error(`❌ Failed to load model ${this.modelName}:`, error);
       throw error;

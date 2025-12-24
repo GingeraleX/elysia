@@ -14,8 +14,9 @@
  * No circular imports: service → weaviate/service, services/modelRegistry
  */
 
-import { WeaviateService } from "../weaviate/service";
+import type { WeaviateService } from "../weaviate/service";
 import { resolveModelEndpoint, LOCAL_BRAIN_URL, LOCAL_VISION_URL, LOCAL_FLASH_URL } from "./modelRegistry";
+import { logInfo } from "../services/PipelineLogger";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -163,7 +164,7 @@ async function resolveAvailableLocalEndpoint(
 
   for (const slot of slots) {
     if (await probeLocalPort(slot.url)) {
-      console.info(`[CollectionAnalysis] resolveAvailableLocalEndpoint → ${slot.label} is live, using it`);
+      logInfo(`[CollectionAnalysis] resolveAvailableLocalEndpoint → ${slot.label} is live, using it`);
       return { ...configuredEndpoint, url: slot.url };
     }
   }
@@ -199,7 +200,7 @@ async function callLLM(
     endpoint = await resolveAvailableLocalEndpoint(endpoint);
   }
 
-  console.info(`[CollectionAnalysis] callLLM → provider=${endpoint.provider} model=${endpoint.model} url=${endpoint.url} mode=${effectiveSettings.PROCESSING_MODE}`);
+  logInfo(`[CollectionAnalysis] callLLM → provider=${endpoint.provider} model=${endpoint.model} url=${endpoint.url} mode=${effectiveSettings.PROCESSING_MODE}`);
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (endpoint.apiKey) headers["Authorization"] = `Bearer ${endpoint.apiKey}`;
@@ -243,9 +244,9 @@ async function callLLM(
   // when /no_think is not honoured — fall back to that field if content is empty.
   if (!content && choice?.reasoning_content) {
     content = choice.reasoning_content.trim();
-    console.info(`[CollectionAnalysis] callLLM — content empty, using reasoning_content (${content.length} chars)`);
+    logInfo(`[CollectionAnalysis] callLLM — content empty, using reasoning_content (${content.length} chars)`);
   }
-  console.info(`[CollectionAnalysis] callLLM — raw content (${content.length} chars): ${content.slice(0, 300).replace(/\n/g, "↵")}`);
+  logInfo(`[CollectionAnalysis] callLLM — raw content (${content.length} chars): ${content.slice(0, 300).replace(/\n/g, "↵")}`);
   // Strip any residual thinking content (XML blocks + plain-text headings)
   const stripped = stripThinkingFromLLMText(content);
   // If stripping removed everything (entire response was a thinking chain),
@@ -254,7 +255,7 @@ async function callLLM(
     console.warn(`[CollectionAnalysis] callLLM — stripping removed all content (${content.length} chars), returning empty`);
   }
   content = stripped;
-  console.info(`[CollectionAnalysis] callLLM ← ${content.length} chars`);
+  logInfo(`[CollectionAnalysis] callLLM ← ${content.length} chars`);
   return content;
 }
 
@@ -309,7 +310,7 @@ function stripThinkingFromLLMText(text: string): string {
   // 3. If the response started with thinking headings and the remaining content
   //    looks like structured analysis data (not prose), fall back to last paragraph.
   //    Also handle the colon-heavy case.
-  const ANALYSIS_DATA_RE = /^[\s\*]*(Collection Name:|Fields?:|[a-z_][\w]*:\s+[a-z]|\*\s|Role:|Task:|Content Requirements?:|Constraints?:)/im;
+  const ANALYSIS_DATA_RE = /^[\s*]*(Collection Name:|Fields?:|[a-z_][\w]*:\s+[a-z]|\*\s|Role:|Task:|Content Requirements?:|Constraints?:)/im;
   const isStillAnalysisData = out.length > 0 && ANALYSIS_DATA_RE.test(out.slice(0, 300));
 
   if (startsWithThinking || isStillAnalysisData) {
@@ -336,7 +337,7 @@ function stripThinkingFromLLMText(text: string): string {
   //    (prompt-echo pattern), it's still thinking — return empty for heuristic fallback.
   {
     const lines = out.split("\n").map(l => l.trim()).filter(Boolean);
-    const labelValueLines = lines.filter(l => /^[\*\s]*[A-Za-z][^:]{0,40}:\s+\S/.test(l)).length;
+    const labelValueLines = lines.filter(l => /^[*\s]*[A-Za-z][^:]{0,40}:\s+\S/.test(l)).length;
     if (lines.length > 0 && labelValueLines / lines.length > 0.35) {
       console.warn(`[CollectionAnalysis] stripThinkingFromLLMText — still looks like thinking (${labelValueLines}/${lines.length} label:value lines), returning empty`);
       return "";
@@ -391,7 +392,7 @@ export async function analyseCollection({
   send,
 }: AnalyseCollectionOptions): Promise<AnalysisResult> {
   const t0 = Date.now();
-  console.info(`[CollectionAnalysis] ▶ START collection="${collectionName}" processingMode=${settings?.PROCESSING_MODE ?? process.env.PROCESSING_MODE ?? "cloud"}`);
+  logInfo(`[CollectionAnalysis] ▶ START collection="${collectionName}" processingMode=${settings?.PROCESSING_MODE ?? process.env.PROCESSING_MODE ?? "cloud"}`);
   send({ type: "progress", percent: 2, label: "Fetching collection data…" });
 
   // ── 1. Fetch sample objects ──────────────────────────────────────────────
@@ -403,7 +404,7 @@ export async function analyseCollection({
       page_number: 1,
     });
     items = (result.items ?? []) as Record<string, unknown>[];
-    console.info(`[CollectionAnalysis] fetched ${items.length} items in ${Date.now()-t0}ms`);
+    logInfo(`[CollectionAnalysis] fetched ${items.length} items in ${Date.now()-t0}ms`);
   } catch (err) {
     console.error(`[CollectionAnalysis] fetch error:`, (err as Error).message);
     send({ type: "error", message: `Failed to fetch data: ${(err as Error).message}` });
@@ -468,9 +469,9 @@ export async function analyseCollection({
       const recordCount = items.length;
       const topFields = fields.slice(0, 5).map(f => f.name).join(", ");
       summary = `The "${collectionName}" dataset contains ${recordCount} records with ${fields.length} fields including ${topFields}. ${fields.filter(f=>f.inferred_type==="number").length} numeric fields and ${fields.filter(f=>f.inferred_type==="date").length} date fields were detected.`;
-      console.info(`[CollectionAnalysis] summary was empty after stripping — used heuristic fallback`);
+      logInfo(`[CollectionAnalysis] summary was empty after stripping — used heuristic fallback`);
     }
-    console.info(`[CollectionAnalysis] summary generated (${summary.length} chars)`);
+    logInfo(`[CollectionAnalysis] summary generated (${summary.length} chars)`);
   } catch (err) {
     console.warn(`[CollectionAnalysis] summary LLM failed — using fallback:`, (err as Error).message);
     summary = `Dataset containing ${items.length} records with ${fields.length} fields.`;
@@ -510,7 +511,7 @@ export async function analyseCollection({
         const desc = (parsed as Record<string, unknown>)[f.name];
         if (typeof desc === "string") f.description = desc;
       }
-      console.info(`[CollectionAnalysis] field descriptions applied to ${fields.filter(f=>f.description).length}/${fields.length} fields`);
+      logInfo(`[CollectionAnalysis] field descriptions applied to ${fields.filter(f=>f.description).length}/${fields.length} fields`);
     } else {
       console.warn(`[CollectionAnalysis] field description JSON parse failed — raw: ${descRaw.slice(0,200)}`);
     }
@@ -548,7 +549,7 @@ export async function analyseCollection({
           mappings[k] = v as MappingType;
         }
       }
-      console.info(`[CollectionAnalysis] ${Object.keys(mappings).length} mapping types resolved`);
+      logInfo(`[CollectionAnalysis] ${Object.keys(mappings).length} mapping types resolved`);
     } else {
       console.warn(`[CollectionAnalysis] mappings JSON parse failed — raw: ${raw.slice(0,200)}`);
     }
@@ -564,14 +565,14 @@ export async function analyseCollection({
   const result: AnalysisResult = { fields, summary, mappings };
   try {
     await weaviateService.updateCollectionMetadata(collectionName, result);
-    console.info(`[CollectionAnalysis] metadata persisted for "${collectionName}"`);
+    logInfo(`[CollectionAnalysis] metadata persisted for "${collectionName}"`);
   } catch (err) {
     console.warn(`[CollectionAnalysis] metadata persist failed (non-fatal):`, (err as Error).message);
     // Non-fatal — the result is still returned to the caller (sent over WS)
   }
 
   send({ type: "progress", percent: 99, label: "Analysis complete." });
-  console.info(`[CollectionAnalysis] ✓ DONE collection="${collectionName}" fields=${fields.length} elapsed=${Date.now()-t0}ms`);
+  logInfo(`[CollectionAnalysis] ✓ DONE collection="${collectionName}" fields=${fields.length} elapsed=${Date.now()-t0}ms`);
 
   return result;
 }

@@ -3,7 +3,8 @@
  * Handles embedding batching with retry logic
  */
 
-import { EmbeddedObject, ModelProvider, RetryOptions } from "./types";
+import type { EmbeddedObject, ModelProvider, RetryOptions } from "./types";
+import { logInfo } from "../services/PipelineLogger";
 
 export class BatchProcessor {
   constructor(
@@ -15,7 +16,7 @@ export class BatchProcessor {
   async embedObjects(pending: EmbeddedObject[]): Promise<EmbeddedObject[]> {
     const result: EmbeddedObject[] = [];
 
-    console.log(
+    logInfo(
       `📦 Processing ${pending.length} objects in batches of ${this.batchSize}`
     );
 
@@ -25,7 +26,7 @@ export class BatchProcessor {
 
       const batchNum = Math.floor(i / this.batchSize) + 1;
       const totalBatches = Math.ceil(pending.length / this.batchSize);
-      console.log(`⏳ Batch ${batchNum}/${totalBatches}`);
+      logInfo(`⏳ Batch ${batchNum}/${totalBatches}`);
 
       try {
         const vectors = await this.withRetry(() => this.provider.embed(texts));
@@ -35,7 +36,7 @@ export class BatchProcessor {
         });
 
         result.push(...slice);
-        console.log(`✓ Batch processed: ${slice.length} objects`);
+        logInfo(`✓ Batch processed: ${slice.length} objects`);
       } catch (error) {
         console.error(`❌ Batch failed after retries: ${error}`);
         throw error;
@@ -54,7 +55,7 @@ export class BatchProcessor {
     } catch (error) {
       if (attempt < this.retries.maxAttempts) {
         const delay = this.retries.baseDelayMs * Math.pow(2, attempt - 1);
-        console.log(`⚠️  Retry attempt ${attempt + 1}/${this.retries.maxAttempts} after ${delay}ms`);
+        logInfo(`⚠️  Retry attempt ${attempt + 1}/${this.retries.maxAttempts} after ${delay}ms`);
         await new Promise((resolve) => setTimeout(resolve, delay));
         return this.withRetry(fn, attempt + 1);
       }

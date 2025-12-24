@@ -3,10 +3,11 @@
  * Handles PDF files
  */
 
-import { EmbeddingHandler, RawChunk } from "../types";
+import type { EmbeddingHandler, RawChunk } from "../types";
 import { PdfChunker } from "../chunkers/PdfChunker";
 
-let pdfParse: any = null;
+type PdfParseFn = (buffer: ArrayBuffer) => Promise<{ text: string }>;
+let pdfParse: PdfParseFn | null = null;
 
 export class PdfHandler implements EmbeddingHandler {
   private chunker = new PdfChunker();
@@ -22,8 +23,8 @@ export class PdfHandler implements EmbeddingHandler {
   async extractChunks(file: File): Promise<RawChunk[]> {
     if (!pdfParse) {
       try {
-        pdfParse = (await import("pdf-parse")).default;
-      } catch (error) {
+        pdfParse = (await import("pdf-parse")).default as unknown as PdfParseFn;
+      } catch {
         throw new Error("pdf-parse not available");
       }
     }

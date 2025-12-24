@@ -8,14 +8,15 @@
  * in the Conversation Weaviate class (alongside saved tree data).
  */
 
-import { Elysia } from "elysia";
-import { WeaviateService } from "../weaviate/service";
-import {
-  defaultBackendConfig,
-  defaultSettings,
+import type { Elysia } from "elysia";
+import type { WeaviateService } from "../weaviate/service";
+import type {
   BackendConfig,
-  Settings,
+  Settings} from "../config/defaults";
+import {
+  defaultBackendConfig
 } from "../config/defaults";
+import { logInfo } from "../services/PipelineLogger";
 
 // In-memory tree config store (mirrors Python's in-memory UserManager.trees)
 // Key: `${user_id}:${conversation_id}`
@@ -55,7 +56,7 @@ async function loadDefaultTreeConfig(weaviateService: WeaviateService, user_id: 
   if (userTenants && userTenants.length > 0) {
     const tenantId = userTenants[0].tenant_id;
     const configs = await weaviateService.getTenantConfigs(tenantId).catch(() => []);
-    const defaultMeta = configs.find((c: any) => c.is_default) || configs[0];
+    const defaultMeta = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
     if (defaultMeta?.uuid) {
       const loaded = await weaviateService.getTenantConfig(defaultMeta.uuid).catch(() => null);
       if (loaded) {
@@ -72,10 +73,10 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
   return app
 
     // GET /tree/config/:user_id/:conversation_id
-    .get("/tree/config/:user_id/:conversation_id", async ({ params, set }: any) => {
+    .get("/tree/config/:user_id/:conversation_id", async ({ params, set }) => {
       try {
         const { user_id, conversation_id } = params;
-        console.log(`\n🌳 GET TREE CONFIG: user=${user_id} conv=${conversation_id}`);
+        logInfo(`\n🌳 GET TREE CONFIG: user=${user_id} conv=${conversation_id}`);
 
         const key = treeKey(user_id, conversation_id);
 
@@ -99,10 +100,10 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
     })
 
     // POST /tree/config/:user_id/:conversation_id/new  — reset to the user's Settings config
-    .post("/tree/config/:user_id/:conversation_id/new", async ({ params, set }: any) => {
+    .post("/tree/config/:user_id/:conversation_id/new", async ({ params, set }) => {
       try {
         const { user_id, conversation_id } = params;
-        console.log(`\n✨ NEW TREE CONFIG: user=${user_id} conv=${conversation_id}`);
+        logInfo(`\n✨ NEW TREE CONFIG: user=${user_id} conv=${conversation_id}`);
 
         // Drop the per-chat override so the conversation re-inherits the
         // Settings config — the same semantics as reset_tree_config in Python.
@@ -118,20 +119,26 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
     })
 
     // POST /tree/config/:user_id/:conversation_id  — save / update tree config
-    .post("/tree/config/:user_id/:conversation_id", async ({ params, body, set }: any) => {
+    .post("/tree/config/:user_id/:conversation_id", async ({ params, body, set }) => {
       try {
         const { user_id, conversation_id } = params;
-        const data = (body as any) || {};
-        console.log(`\n💾 SAVE TREE CONFIG: user=${user_id} conv=${conversation_id}`);
+        const data = (body ?? {}) as {
+          style?: BackendConfig["style"];
+          agent_description?: BackendConfig["agent_description"];
+          end_goal?: BackendConfig["end_goal"];
+          branch_initialisation?: BackendConfig["branch_initialisation"];
+          settings?: Partial<Settings>;
+        };
+        logInfo(`\n💾 SAVE TREE CONFIG: user=${user_id} conv=${conversation_id}`);
 
         const key = treeKey(user_id, conversation_id);
         const existing: BackendConfig = treeConfigCache.get(key) || defaultBackendConfig("tree_config");
 
         // Merge incoming settings (strip API keys per reference — tree configs don't allow key changes)
         const incomingSettings: Partial<Settings> = { ...(data.settings || {}) };
-        delete (incomingSettings as any).API_KEYS;
-        delete (incomingSettings as any).WCD_URL;
-        delete (incomingSettings as any).WCD_API_KEY;
+        delete incomingSettings.API_KEYS;
+        delete incomingSettings.WCD_URL;
+        delete incomingSettings.WCD_API_KEY;
 
         const merged: BackendConfig = {
           ...existing,
@@ -155,10 +162,10 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
     })
 
     // POST /tree/config/:user_id/:conversation_id/:config_id/load  — load a saved config into tree
-    .post("/tree/config/:user_id/:conversation_id/:config_id/load", async ({ params, set }: any) => {
+    .post("/tree/config/:user_id/:conversation_id/:config_id/load", async ({ params, set }) => {
       try {
         const { user_id, conversation_id, config_id } = params;
-        console.log(`\n📂 LOAD CONFIG INTO TREE: user=${user_id} conv=${conversation_id} cfg=${config_id}`);
+        logInfo(`\n📂 LOAD CONFIG INTO TREE: user=${user_id} conv=${conversation_id} cfg=${config_id}`);
 
         const loaded = await weaviateService.getTenantConfig(config_id);
         if (!loaded) {

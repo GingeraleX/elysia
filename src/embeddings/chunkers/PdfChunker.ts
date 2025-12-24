@@ -3,7 +3,7 @@
  * Section-aware PDF chunking
  */
 
-import { RawChunk } from "../types";
+import type { RawChunk } from "../types";
 
 export class PdfChunker {
   constructor(private maxChunkSize: number = 1000) {}

@@ -8,9 +8,8 @@
  * - All requests include tenant context
  */
 
-import { Elysia, Context } from "elysia";
+import type { Elysia} from "elysia";
 import { jwtVerify } from "jose";
-import prisma from "../services/prisma";
 import { injectTenantConfig } from "../services/config";
 
 
@@ -32,7 +31,7 @@ export interface TenantContext {
   tenantId?: string;
   role: string;
   isGuest: boolean;
-  config: any;
+  config?: Awaited<ReturnType<typeof injectTenantConfig>>;
 }
 
 /**

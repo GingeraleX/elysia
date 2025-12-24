@@ -12,7 +12,32 @@
 
 import { PrismaClient } from "@prisma/client";
 
-const prisma = new PrismaClient() as any;
+/**
+ * TenantConfig is not a generated Prisma model — it is read/written through the
+ * client's dynamic delegate. Describe only the shape this module relies on so the
+ * rest of the file stays strongly typed without an `any` escape hatch.
+ */
+export interface TenantConfigRecord {
+  tenantId: string;
+  weaviateUrl?: string | null;
+  weaviateApiKey?: string | null;
+  modelApiKey?: string | null;
+  weaviateTenancyField?: string | null;
+  [key: string]: unknown;
+}
+
+const prisma = new PrismaClient() as PrismaClient & {
+  tenantConfig: {
+    findUnique(args: { where: { tenantId: string } }): Promise<TenantConfigRecord | null>;
+    create(args: { data: Record<string, unknown> }): Promise<TenantConfigRecord>;
+    upsert(args: {
+      where: { tenantId: string };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }): Promise<TenantConfigRecord>;
+    findMany(): Promise<TenantConfigRecord[]>;
+  };
+};
 
 /**
  * Default configuration for guests (non-authenticated users)
@@ -73,7 +98,7 @@ export async function updateTenantConfig(
   tenantId: string,
   userRole: string,
   userTenantId: string,
-  updates: any
+  updates: Record<string, unknown>
 ) {
   // Authorization check
   if (userRole !== "OWNER" && (userRole !== "ADMIN" || userTenantId !== tenantId)) {
@@ -92,11 +117,11 @@ export async function updateTenantConfig(
  * Ensures queries are restricted to tenant's data only
  */
 export function buildWeaviateTenancyFilter(
-  config: any,
+  config: { weaviateTenancyField?: string | null },
   tenantId: string
 ) {
   return {
-    path: [config.weaviateTenancyField], // e.g., "tenant_id"
+    path: [config.weaviateTenancyField || "tenant_id"], // e.g., "tenant_id"
     operator: "Equal",
     valueString: tenantId,
   };

@@ -3,7 +3,8 @@
  * All queries include mandatory tenancy filter — no cross-tenant reads.
  */
 
-import { WeaviateService } from "../weaviate/service";
+import type { WeaviateService } from "../weaviate/service";
+import type { WeaviateClient } from "weaviate-ts-client";
 
 // Minimal TenantTheme shape mirrored from frontend/app/types/theme.ts
 // (kept in sync manually — no shared package yet)
@@ -55,7 +56,7 @@ export class ThemeService {
 
   private get client() {
     // Access the weaviate client via the service's internal client getter
-    return (this.weaviate as any).client as import("weaviate-ts-client").WeaviateClient;
+    return (this.weaviate as unknown as { client: WeaviateClient }).client;
   }
 
   private tenancyFilter(tenantId: string) {
@@ -318,5 +319,3 @@ export class ThemeService {
     }
   }
 }
-
-[]

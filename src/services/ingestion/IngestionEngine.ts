@@ -14,8 +14,18 @@
  *   Local: Qwen 3 via temp_router   (markdown text pre-extracted by DeepSeek-OCR-2)
  */
 
-import { ProcessingMode, LOCAL_ROUTER_BASE_URL, LOCAL_VISION_URL, LOCAL_ROUTER_PORTS, LOCAL_CONFIG, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens } from "../modelRegistry";
-import { plog, fmtBytes, b64Bytes } from "../PipelineLogger";
+import type { ProcessingMode} from "../modelRegistry";
+import { LOCAL_ROUTER_PORTS, LOCAL_CONFIG, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens } from "../modelRegistry";
+import { plog, fmtBytes, logInfo } from "../PipelineLogger";
+import type { GoogleGenerativeAI } from "@google/generative-ai";
+
+/**
+ * Structural alias for the dynamically-imported @google/generative-ai client.
+ * The package is an optional (cloud-mode) dependency loaded via dynamic import
+ * inside try/catch, so we reference its constructor type instead of importing
+ * the value statically.
+ */
+type GenAIConstructor = typeof GoogleGenerativeAI;
 
 /**
  * Headers for a call to the local endpoint (router or a slot port).
@@ -219,7 +229,7 @@ export async function detectGlobalContext(
   googleApiKey: string,
   settings?: Record<string, unknown>
 ): Promise<string> {
-  let GoogleGenerativeAI: any;
+  let GoogleGenerativeAI: GenAIConstructor;
   try {
     const mod = await import("@google/generative-ai");
     GoogleGenerativeAI = mod.GoogleGenerativeAI;
@@ -284,7 +294,7 @@ export async function detectLocalContext(
 
     if (!res.ok) return "";
     const data = await res.json() as Record<string, unknown>;
-    const label = ((data as any)?.choices?.[0]?.message?.content ?? "").trim();
+    const label = ((data as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message?.content ?? "").trim();
     return label.length > 0 && label.length < 80 ? label : "";
   } catch {
     return "";
@@ -555,7 +565,7 @@ export function stripThinkingBlocks(text: string): string {
   if (stripped.length < text.trim().length) {
     const removedChars = text.trim().length - stripped.length;
     if (process.env.NODE_ENV !== "production") {
-      console.info(`[IngestionEngine] stripThinkingBlocks: removed ${removedChars} chars`);
+      logInfo(`[IngestionEngine] stripThinkingBlocks: removed ${removedChars} chars`);
     }
   }
   return stripped;
@@ -776,7 +786,7 @@ export async function extractCloud(
   cloudModel?: string,
   settings?: Record<string, unknown>
 ): Promise<ExtractedRecord[]> {
-  let GoogleGenerativeAI: any;
+  let GoogleGenerativeAI: GenAIConstructor;
   try {
     const mod = await import("@google/generative-ai");
     GoogleGenerativeAI = mod.GoogleGenerativeAI;
@@ -792,7 +802,7 @@ export async function extractCloud(
     const model = genAI.getGenerativeModel({ model: modelId });
     const prompt = buildExtractionPrompt(context);
 
-    let result: any;
+    let result: Awaited<ReturnType<typeof model.generateContent>>;
 
     // Text-based MIME types: send as text part, not inline data
     if (mimeType === "text/plain" || mimeType === "text/markdown" || mimeType === "text/csv") {
@@ -1190,8 +1200,8 @@ export async function extractLocal(
         signal: AbortSignal.timeout(180_000),
       });
       if (res.status === 503) {
-        const errBody = await res.json().catch(() => ({})) as Record<string, any>;
-        throw new RouterConnectionError(routerUrl, errBody?.error?.message, settings?.STACK_MODE as string);
+        const errBody = await res.json().catch(() => ({})) as Record<string, unknown>;
+        throw new RouterConnectionError(routerUrl, (errBody?.error as { message?: string })?.message, settings?.STACK_MODE as string);
       }
       if (!res.ok) {
         console.error(`[IngestionEngine][Local] Text extraction HTTP ${res.status} from router`);
@@ -1370,7 +1380,7 @@ export async function extractLocal(
           });
           if (fallbackRes.ok) {
             const fallbackData = await fallbackRes.json() as Record<string, unknown>;
-            const text = ((fallbackData as any)?.choices?.[0]?.message?.content ?? "") as string;
+            const text = ((fallbackData as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message?.content ?? "") as string;
             return parseExtractionJson(stripThinkingBlocks(text));
           }
         } catch {
@@ -1514,8 +1524,8 @@ export async function extractLocal(
       signal: AbortSignal.timeout(180_000),
     });
     if (res.status === 503) {
-      const errBody = await res.json().catch(() => ({})) as Record<string, any>;
-      throw new RouterConnectionError(routerUrl, errBody?.error?.message, settings?.STACK_MODE as string);
+      const errBody = await res.json().catch(() => ({})) as Record<string, unknown>;
+      throw new RouterConnectionError(routerUrl, (errBody?.error as { message?: string })?.message, settings?.STACK_MODE as string);
     }
     if (!res.ok) {
       console.error(`[IngestionEngine][Local] Fallback extraction HTTP ${res.status} from router`);
@@ -1580,8 +1590,14 @@ async function extractLocalPdfTextFallback(
     const pdfBuf = Buffer.from(base64Payload, "base64");
 
     // Load pdf-parse v2 via createRequire
-    let PDFParse: any = null;
-    let VerbosityLevel: any = { ERRORS: 0 };
+    type PdfTextResult = { text?: string };
+    type PdfParserInstance = {
+      getText(opts?: { pageJoiner?: string }): Promise<PdfTextResult>;
+      destroy(): Promise<void>;
+    };
+    type PdfParseConstructor = new (opts: { data: Buffer; verbosity?: number; disableFontFace?: boolean }) => PdfParserInstance;
+    let PDFParse: PdfParseConstructor | null = null;
+    let VerbosityLevel: { ERRORS?: number } = { ERRORS: 0 };
     try {
       const { createRequire } = await import("module");
       const _require = createRequire(import.meta.url);
@@ -1647,8 +1663,8 @@ async function extractLocalPdfTextFallback(
       signal: AbortSignal.timeout(180_000),
     });
     if (res.status === 503) {
-      const errBody = await res.json().catch(() => ({})) as Record<string, any>;
-      throw new RouterConnectionError(routerUrl, errBody?.error?.message, settings?.STACK_MODE as string);
+      const errBody = await res.json().catch(() => ({})) as Record<string, unknown>;
+      throw new RouterConnectionError(routerUrl, (errBody?.error as { message?: string })?.message, settings?.STACK_MODE as string);
     }
     if (!res.ok) {
       console.error(`[IngestionEngine][Local] PDF text fallback HTTP ${res.status}`);

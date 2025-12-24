@@ -2,11 +2,13 @@
  * Utility Routes
  * Mirrors: elysia/api/routes/utils.py
  */
-import { Elysia, t } from "elysia";
+import type { Elysia} from "elysia";
+import { t } from "elysia";
 import { resolveModelEndpoint, LOCAL_ROUTER_BASE_URL } from "../services/modelRegistry";
-import { WeaviateService } from "../weaviate/service";
+import type { WeaviateService } from "../weaviate/service";
 import { stripThinkingBlocks } from "../services/ingestion/IngestionEngine";
 import { detectLocale, getMessages, type Locale } from "../locales";
+import { logInfo } from "../services/PipelineLogger";
 
 /**
  * Native language names for the "Respond in <Language>" LLM instruction.
@@ -86,7 +88,7 @@ function stripAllThinking(text: string): string {
   let out = stripThinkingBlocks(text);
 
   // 2. Plain-text reasoning headings (Qwen3 / DeepSeek without /no_think)
-  const THINK_HEADING_RE = /^[\s\*#]*(Thinking(?: Process)?:|Analyze the Request:|Analyze the Input(?: Data)?:|Chain of Thought:|Reasoning:|Observations?:|Step \d+:|Now,? let(?:'s| me)|Let(?:'s| me) (?:analyze|think|break)|Consider(?:ing)?:|Given the above|Based on the|Summary of [Tt]hinking:|Final [Aa]nswer:|Role:|Task:|Content Requirements?:|Constraints?:|Input Data:|Output Format:|Instructions?:)/im;
+  const THINK_HEADING_RE = /^[\s*#]*(Thinking(?: Process)?:|Analyze the Request:|Analyze the Input(?: Data)?:|Chain of Thought:|Reasoning:|Observations?:|Step \d+:|Now,? let(?:'s| me)|Let(?:'s| me) (?:analyze|think|break)|Consider(?:ing)?:|Given the above|Based on the|Summary of [Tt]hinking:|Final [Aa]nswer:|Role:|Task:|Content Requirements?:|Constraints?:|Input Data:|Output Format:|Instructions?:)/im;
 
   let iterations = 0;
   let m = THINK_HEADING_RE.exec(out);
@@ -122,7 +124,7 @@ async function callLLM(
   // Base (fast/cheap) model — suggestions and titles are cheap tasks
   const ep = resolveModelEndpoint("base", effectiveSettings);
 
-  console.info(`[callLLM] url=${ep.url} model=${ep.model} provider=${ep.provider} mode=${effectiveSettings.PROCESSING_MODE}`);
+  logInfo(`[callLLM] url=${ep.url} model=${ep.model} provider=${ep.provider} mode=${effectiveSettings.PROCESSING_MODE}`);
 
   const isLocalProvider = ep.provider === "local" || ep.provider === "ollama";
   const res = await fetch(ep.url, {
@@ -161,12 +163,12 @@ async function callLLM(
   let text: string = choice?.content?.trim() ?? "";
   if (!text && choice?.reasoning_content) {
     text = choice.reasoning_content.trim();
-    console.info(`[callLLM] content was empty, using reasoning_content (${text.length} chars)`);
+    logInfo(`[callLLM] content was empty, using reasoning_content (${text.length} chars)`);
   }
 
-  console.info(`[callLLM] raw response (${text.length} chars): ${text.slice(0, 200).replace(/\n/g, "↵")}`);
+  logInfo(`[callLLM] raw response (${text.length} chars): ${text.slice(0, 200).replace(/\n/g, "↵")}`);
   const stripped = stripAllThinking(text);
-  console.info(`[callLLM] after stripping (${stripped.length} chars): ${stripped.slice(0, 200).replace(/\n/g, "↵")}`);
+  logInfo(`[callLLM] after stripping (${stripped.length} chars): ${stripped.slice(0, 200).replace(/\n/g, "↵")}`);
   return stripped;
 }
 
@@ -187,7 +189,7 @@ async function loadSettingsForUser(
     const tenantId = await weaviateService.resolveTenantForUser(user_id);
     if (!tenantId) return undefined;
     const configs = await weaviateService.getTenantConfigs(tenantId);
-    const defaultCfg = configs.find((c: any) => c.is_default) || configs[0];
+    const defaultCfg = configs.find((c: { is_default?: boolean; uuid?: string }) => c.is_default) || configs[0];
     if (defaultCfg?.uuid) {
       const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
       return loaded?.backend?.settings as Record<string, unknown> | undefined;
@@ -400,7 +402,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
           starterCache.set(cacheKey, { at: Date.now(), starters });
         }
 
-        console.info(
+        logInfo(
           `[starters] ${starters.length}/${usable.length} usable (${broad.length} cross-collection) from ${context.length} collection(s)`
         );
         return { starters, error: "" };
@@ -442,7 +444,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
             const turns = await weaviateService.loadTree(user_id, conversation_id);
             const recent = (Array.isArray(turns) ? turns : []).slice(-6);
             historyText = recent
-              .map((t: any) => {
+              .map((t: { role?: string; type?: string; content?: string; text?: string }) => {
                 const role = t?.role ?? t?.type ?? "user";
                 const content = t?.content ?? t?.text ?? "";
                 return `${role}: ${content}`;
@@ -474,7 +476,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
           30_000  // 30s — local models may need warm-up time
         );
 
-        console.info(`[follow_up_suggestions] raw output (${raw.length} chars): ${raw.slice(0, 300)}`);
+        logInfo(`[follow_up_suggestions] raw output (${raw.length} chars): ${raw.slice(0, 300)}`);
 
         const suggestions = raw
           .split(/\n/)
@@ -482,7 +484,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
           .filter((s) => s.length > 5)
           .slice(0, 3);
 
-        console.info(`[follow_up_suggestions] parsed ${suggestions.length} suggestions`);
+        logInfo(`[follow_up_suggestions] parsed ${suggestions.length} suggestions`);
 
         // Fallback: if the LLM returned empty (e.g. thinking model used all tokens),
         // generate generic collection-aware follow-ups so the UI always shows something.
@@ -558,9 +560,6 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
           return { title: "New Chat", error: "messages array required" };
         }
 
-        const firstUserMsg = messages.find((m) => m.role === "user")?.content ?? "";
-        const truncated = firstUserMsg.slice(0, 300);
-
         // Load user settings for correct endpoint resolution (guests fall
         // back to the showcase tenant's config)
         const userSettings = await loadSettingsForUser(weaviateService, user_id);
@@ -613,7 +612,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
           return { error: "Unauthorized", timestamp: new Date().toISOString() };
         }
 
-        const context = (body as any)?.context ?? null;
+        const context = (body as { context?: unknown })?.context ?? null;
         return {
           timestamp: new Date().toISOString(),
           env: {

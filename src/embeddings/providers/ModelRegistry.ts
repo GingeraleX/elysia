@@ -3,7 +3,7 @@
  * Best models per document type
  */
 
-import { ModelConfig, ModelProvider } from "../types";
+import type { ModelConfig, ModelProvider } from "../types";
 import { HuggingFaceProvider } from "./HuggingFaceProvider";
 
 const MODEL_CONFIGS: Record<string, ModelConfig> = {

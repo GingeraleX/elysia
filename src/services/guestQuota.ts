@@ -15,6 +15,8 @@
  * hard-fails is worse than an unenforced cap.
  */
 
+import type { PrismaClient } from "@prisma/client";
+
 export interface QuotaDecision {
   allowed: boolean;
   /** Limit in force for this deployment. */
@@ -62,7 +64,7 @@ function bumpMemory(bucket: string, day: string): number {
   return cur.count;
 }
 
-async function bumpDb(prisma: any, bucket: string, day: string): Promise<number> {
+async function bumpDb(prisma: PrismaClient, bucket: string, day: string): Promise<number> {
   const row = await prisma.guestQuota.upsert({
     where: { bucket_day: { bucket, day } },
     create: { bucket, day, count: 1 },
@@ -72,7 +74,7 @@ async function bumpDb(prisma: any, bucket: string, day: string): Promise<number>
   return row?.count ?? 1;
 }
 
-async function bump(prisma: any, bucket: string, day: string): Promise<number> {
+async function bump(prisma: PrismaClient | undefined, bucket: string, day: string): Promise<number> {
   if (prisma?.guestQuota) {
     try {
       return await bumpDb(prisma, bucket, day);
@@ -85,7 +87,7 @@ async function bump(prisma: any, bucket: string, day: string): Promise<number> {
 }
 
 /** Cheap housekeeping: drop rows from previous days. Best-effort, never throws. */
-async function prune(prisma: any, day: string): Promise<void> {
+async function prune(prisma: PrismaClient | undefined, day: string): Promise<void> {
   if (!prisma?.guestQuota) return;
   try {
     await prisma.guestQuota.deleteMany({ where: { day: { not: day } } });
@@ -113,7 +115,7 @@ let callsSincePrune = 0;
  * @param opts.ip          Real client IP (see {@link headersToIp})
  */
 export async function consumeGuestMessage(opts: {
-  prisma?: any;
+  prisma?: PrismaClient;
   fingerprint?: string;
   ip?: string;
 }): Promise<QuotaDecision> {
@@ -151,10 +153,11 @@ export async function consumeGuestMessage(opts: {
 }
 
 /** Extract the client IP from any Headers-like object (Elysia request headers). */
-export function clientIp(headers: any): string {
+export function clientIp(headers: unknown): string {
   try {
     if (!headers) return "";
-    if (typeof headers.get === "function") return clientIpFrom(headers as Headers);
+    const maybe = headers as { get?: (key: string) => string | null };
+    if (typeof maybe.get === "function") return clientIpFrom(headers as Headers);
     const h = headers as Record<string, string | undefined>;
     return (h["cf-connecting-ip"] || h["x-real-ip"] || (h["x-forwarded-for"] || "").split(",")[0] || "").trim();
   } catch {

@@ -1,5 +1,5 @@
 {
-  "name": "backend",
+  "name": "@enviria/backend",
   "version": "0.4.0",
   "scripts": {
     "test": "bun test",
@@ -7,9 +7,11 @@
     "test:security": "bun test --grep 'CRITICAL'",
     "test:watch": "bun test --watch",
     "dev": "bun run --watch src/index.ts",
+    "build": "bun build src/index.ts --target bun --outdir dist --minify --external bcrypt --external @prisma/client --external @xenova/transformers --external pdf-parse",
     "start": "bun run src/index.ts",
-    "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit",
-    "lint": "node ./node_modules/typescript/bin/tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests --ext .ts --max-warnings=0",
+    "lint:fix": "eslint src tests --ext .ts --fix"
   },
   "dependencies": {
     "@elysiajs/cors": "^1.4.0",

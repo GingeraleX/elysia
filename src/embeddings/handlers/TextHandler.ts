@@ -3,7 +3,7 @@
  * Handles plain text files (.txt)
  */
 
-import { EmbeddingHandler, RawChunk } from "../types";
+import type { EmbeddingHandler, RawChunk } from "../types";
 import { TextChunker } from "../chunkers/TextChunker";
 
 export class TextHandler implements EmbeddingHandler {

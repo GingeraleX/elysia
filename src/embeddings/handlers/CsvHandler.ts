@@ -3,7 +3,7 @@
  * Handles CSV files
  */
 
-import { EmbeddingHandler, RawChunk } from "../types";
+import type { EmbeddingHandler, RawChunk } from "../types";
 import { CsvChunker } from "../chunkers/CsvChunker";
 import { parse } from "csv-parse/sync";
 
@@ -26,7 +26,7 @@ export class CsvHandler implements EmbeddingHandler {
         columns: true,
         skip_empty_lines: true,
       });
-      return this.chunker.chunk(records as Record<string, any>[]);
+      return this.chunker.chunk(records as Record<string, unknown>[]);
     } catch (error) {
       console.error("❌ CSV parsing error:", error);
       throw new Error(

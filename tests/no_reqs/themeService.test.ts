@@ -4,11 +4,13 @@
  */
 
 import { describe, it, expect, mock, beforeEach } from "bun:test";
+import type { ThemeService as ThemeServiceClass } from "../../src/services/themeService";
+import type { WeaviateService } from "../../src/weaviate/service";
 
 // ── Mock Weaviate client ────────────────────────────────────────────────────
 // The generic keeps every mockImplementationOnce() able to return a populated
 // TenantTheme row, not just the empty first response.
-const mockDo = mock<() => Promise<{ data: { Get: { TenantTheme: any[] } } }>>(
+const mockDo = mock<() => Promise<{ data: { Get: { TenantTheme: unknown[] } } }>>(
   () =>
     Promise.resolve({
       data: {
@@ -66,7 +68,7 @@ const mockWeaviateService = {
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 describe("ThemeService", () => {
-  let ThemeService: typeof import("../../src/services/themeService").ThemeService;
+  let ThemeService: typeof ThemeServiceClass;
 
   beforeEach(async () => {
     // Reset mocks
@@ -78,14 +80,14 @@ describe("ThemeService", () => {
 
   describe("listThemes", () => {
     it("should return an empty array when no themes exist", async () => {
-      const service = new ThemeService(mockWeaviateService as any);
+      const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       const result = await service.listThemes("tenant-123");
       expect(Array.isArray(result)).toBe(true);
       expect(result.length).toBe(0);
     });
 
     it("🔒 CRITICAL: should not return themes from another tenant", async () => {
-      const service = new ThemeService(mockWeaviateService as any);
+      const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       // Both calls should apply tenancy filter — listThemes for "tenant-A"
       // must not see data belonging to "tenant-B"
       const resultA = await service.listThemes("tenant-A");
@@ -99,14 +101,14 @@ describe("ThemeService", () => {
       // Verify tenant filter was applied in both calls
       const [filterA] = lastCall[lastCall.length - 2];
       const [filterB] = lastCall[lastCall.length - 1];
-      expect((filterA as any).valueText).toBe("tenant-A");
-      expect((filterB as any).valueText).toBe("tenant-B");
+      expect((filterA as { valueText?: string }).valueText).toBe("tenant-A");
+      expect((filterB as { valueText?: string }).valueText).toBe("tenant-B");
     });
   });
 
   describe("getActiveTheme", () => {
     it("should return null when no default theme exists", async () => {
-      const service = new ThemeService(mockWeaviateService as any);
+      const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       const result = await service.getActiveTheme("tenant-123");
       expect(result).toBeNull();
     });
@@ -124,7 +126,7 @@ describe("ThemeService", () => {
       mockDo.mockImplementationOnce(() => Promise.resolve({
         data: { Get: { TenantTheme: [fakeTheme] } },
       }));
-      const service = new ThemeService(mockWeaviateService as any);
+      const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       const result = await service.getActiveTheme("tenant-123");
       expect(result).not.toBeNull();
       expect(result?.uuid).toBe("theme-1");
@@ -133,7 +135,7 @@ describe("ThemeService", () => {
 
   describe("createTheme", () => {
     it("should create a theme with valid payload", async () => {
-      const service = new ThemeService(mockWeaviateService as any);
+      const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       const result = await service.createTheme("tenant-123", "user-1", {
         name: "My Theme",
         is_default: false,
@@ -147,7 +149,7 @@ describe("ThemeService", () => {
 
   describe("resolveThemeToCssVars", () => {
     it("should return empty map when no theme exists", async () => {
-      const service = new ThemeService(mockWeaviateService as any);
+      const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       const result = await service.resolveThemeToCssVars("tenant-123");
       expect(result).toEqual({});
     });
@@ -173,7 +175,7 @@ describe("ThemeService", () => {
           theme_json: themeJson, created_at: "", updated_at: "",
         }] } },
       }));
-      const service = new ThemeService(mockWeaviateService as any);
+      const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       const vars = await service.resolveThemeToCssVars("tenant-123");
       expect(vars["--color-brand"]).toBe("#7eff86");
       expect(vars["--font-base-size"]).toBe("14px");

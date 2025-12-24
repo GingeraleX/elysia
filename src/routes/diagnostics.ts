@@ -16,8 +16,9 @@
  *   POST /admin/conversations/wipe     { conversation_ids?, tenant_id?, only_unrepairable?, dry_run? }
  */
 
-import { Elysia } from "elysia";
+import type { Elysia } from "elysia";
 import { requireOwner } from "./admin-users";
+import type { WeaviateService } from "../weaviate/service";
 import { isBrokenTitle, sanitizeTitle } from "../services/ConversationTitle";
 import { TOOL_SPECS, primaryOutcome, type ToolName } from "../services/ToolRegistry";
 
@@ -41,13 +42,43 @@ interface AuditedConversation {
   first_question?: string;
 }
 
+/** A stored Conversation row as returned by WeaviateService.listConversations. */
+interface ConversationRow {
+  uuid: string;
+  user_id: string;
+  tenant_id?: string | null;
+  title?: string | null;
+  tree_data?: unknown;
+  last_update_time?: string;
+  [key: string]: unknown;
+}
+
+/** One turn of a stored transcript. */
+interface TranscriptTurn {
+  role?: string;
+  content?: unknown;
+  tool?: unknown;
+  tool_node?: unknown;
+  tool_message?: unknown;
+  reasoning?: unknown;
+  query_id?: unknown;
+  [key: string]: unknown;
+}
+
+/** Minimal Elysia context shape the OWNER guard needs. */
+interface DiagContext {
+  set: { status?: number | string };
+  headers?: Record<string, string | undefined>;
+  request?: Request;
+}
+
 function isValidToolName(tool: unknown): tool is ToolName {
   return typeof tool === "string" && tool in TOOL_SPECS;
 }
 
 /** Structural check + problem list for one stored transcript. */
-function auditConversation(row: any): AuditedConversation {
-  const rebuild: any[] = Array.isArray(row.tree_data) ? row.tree_data : safeParse(row.tree_data);
+function auditConversation(row: ConversationRow): AuditedConversation {
+  const rebuild: TranscriptTurn[] = Array.isArray(row.tree_data) ? row.tree_data : safeParse(row.tree_data);
   const issues: AuditIssue[] = [];
 
   const assistantTurns = rebuild.filter((t) => t?.role === "assistant");
@@ -109,7 +140,7 @@ function auditConversation(row: any): AuditedConversation {
   };
 }
 
-function safeParse(raw: unknown): any[] {
+function safeParse(raw: unknown): TranscriptTurn[] {
   if (typeof raw !== "string") return [];
   try {
     const parsed = JSON.parse(raw);
@@ -120,7 +151,7 @@ function safeParse(raw: unknown): any[] {
 }
 
 /** Rewrite a transcript so the flow view can rebuild every turn. */
-function repairTranscript(rebuild: any[], conversationTitle: string, firstQuestion?: string) {
+function repairTranscript(rebuild: TranscriptTurn[], conversationTitle: string, firstQuestion?: string) {
   const repaired = rebuild.map((turn) => {
     if (turn?.role !== "assistant") return turn;
 
@@ -161,9 +192,9 @@ function repairTranscript(rebuild: any[], conversationTitle: string, firstQuesti
   };
 }
 
-export function createDiagnosticsRoutes(app: Elysia, weaviateService: any): Elysia {
+export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateService): Elysia {
   /** Resolve the OWNER caller, mirroring /admin/users. */
-  const guardOwner = async (ctx: any) => {
+  const guardOwner = async (ctx: DiagContext) => {
     const guard = await requireOwner(ctx);
     if (!guard) {
       ctx.set.status = 401;
@@ -174,15 +205,16 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: any): Elys
   };
 
   // GET /admin/conversations/audit
-  app.get("/admin/conversations/audit", async (ctx: any) => {
+  app.get("/admin/conversations/audit", async (ctx) => {
     const guard = await guardOwner(ctx);
     if (!guard.ok) return guard.response;
 
-    const tenantId: string | undefined = ctx.query?.tenant_id || undefined;
-    const userId: string | undefined = ctx.query?.user_id || undefined;
-    const limit = Math.min(Number(ctx.query?.limit) || 200, 1000);
+    const query = ctx.query as { tenant_id?: string; user_id?: string; limit?: string };
+    const tenantId: string | undefined = query?.tenant_id || undefined;
+    const userId: string | undefined = query?.user_id || undefined;
+    const limit = Math.min(Number(query?.limit) || 200, 1000);
 
-    let rows: any[] = [];
+    let rows: ConversationRow[] = [];
     try {
       rows = await weaviateService.listConversations({ tenantId, userId, limit });
     } catch (err) {
@@ -210,7 +242,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: any): Elys
   });
 
   // POST /admin/conversations/repair
-  app.post("/admin/conversations/repair", async (ctx: any) => {
+  app.post("/admin/conversations/repair", async (ctx) => {
     const guard = await guardOwner(ctx);
     if (!guard.ok) return guard.response;
 
@@ -221,10 +253,10 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: any): Elys
     };
     const dryRun = body.dry_run !== false;
 
-    let rows: any[] = [];
+    let rows: ConversationRow[] = [];
     try {
       rows = body.conversation_ids?.length
-        ? await weaviateService.listConversations({ limit: 1000 }).then((all: any[]) =>
+        ? await weaviateService.listConversations({ limit: 1000 }).then((all) =>
             all.filter((r) => body.conversation_ids!.includes(r.uuid))
           )
         : await weaviateService.listConversations({ tenantId: body.tenant_id, limit: 1000 });
@@ -233,8 +265,8 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: any): Elys
       return { success: false, message: (err as Error).message, repaired: [] };
     }
 
-    const repaired: any[] = [];
-    const skipped: any[] = [];
+    const repaired: Record<string, unknown>[] = [];
+    const skipped: Record<string, unknown>[] = [];
 
     for (const row of rows) {
       const audit = auditConversation(row);
@@ -244,15 +276,15 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: any): Elys
         continue;
       }
 
-      const rebuild = Array.isArray(row.tree_data) ? row.tree_data : safeParse(row.tree_data);
-      const fixed = repairTranscript(rebuild, row.title, audit.first_question);
+      const rebuild: TranscriptTurn[] = Array.isArray(row.tree_data) ? row.tree_data : safeParse(row.tree_data);
+      const fixed = repairTranscript(rebuild, row.title ?? "", audit.first_question);
 
       if (!dryRun) {
         try {
           await weaviateService.saveTree(
             row.uuid,
             row.user_id,
-            row.tenant_id,
+            row.tenant_id ?? "",
             fixed.title,
             fixed.rebuild
           );
@@ -276,7 +308,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: any): Elys
   });
 
   // POST /admin/conversations/wipe
-  app.post("/admin/conversations/wipe", async (ctx: any) => {
+  app.post("/admin/conversations/wipe", async (ctx) => {
     const guard = await guardOwner(ctx);
     if (!guard.ok) return guard.response;
 
@@ -288,7 +320,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: any): Elys
     };
     const dryRun = body.dry_run !== false;
 
-    let rows: any[] = [];
+    let rows: ConversationRow[] = [];
     try {
       rows = await weaviateService.listConversations({ tenantId: body.tenant_id, limit: 5000 });
     } catch (err) {
@@ -303,8 +335,8 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: any): Elys
       return !auditConversation(row).repairable;
     });
 
-    const wiped: any[] = [];
-    const failed: any[] = [];
+    const wiped: Record<string, unknown>[] = [];
+    const failed: Record<string, unknown>[] = [];
     for (const row of selected) {
       if (!dryRun) {
         try {

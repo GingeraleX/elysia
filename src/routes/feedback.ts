@@ -2,17 +2,23 @@
  * Feedback Routes
  * Mirrors: elysia/api/routes/feedback.py
  */
-import { Elysia, t } from "elysia";
-import { WeaviateService } from "../weaviate/service";
+import type { Elysia} from "elysia";
+import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { isSuperAdminEmail } from "../middleware/super-admin";
+import { logInfo } from "../services/PipelineLogger";
 
 export default function createFeedbackRoutes(app: Elysia, weaviateService: WeaviateService) {
   return app
     .post("/feedback/add", async ({ body, set }) => {
       try {
-        const { user_id, conversation_id, query_id, feedback } = body as any;
-        console.log(`\n👍 ADD FEEDBACK: user=${user_id} conv=${conversation_id} query=${query_id}`);
+        const { user_id, conversation_id, query_id, feedback } = body as {
+          user_id: string;
+          conversation_id: string;
+          query_id: string;
+          feedback: number;
+        };
+        logInfo(`\n👍 ADD FEEDBACK: user=${user_id} conv=${conversation_id} query=${query_id}`);
 
         await weaviateService.saveFeedback({ user_id, conversation_id, query_id, feedback });
         return { error: "" };
@@ -26,8 +32,12 @@ export default function createFeedbackRoutes(app: Elysia, weaviateService: Weavi
 
     .post("/feedback/remove", async ({ body, set }) => {
       try {
-        const { user_id, conversation_id, query_id } = body as any;
-        console.log(`\n👎 REMOVE FEEDBACK: user=${user_id} conv=${conversation_id} query=${query_id}`);
+        const { user_id, conversation_id, query_id } = body as {
+          user_id: string;
+          conversation_id: string;
+          query_id: string;
+        };
+        logInfo(`\n👎 REMOVE FEEDBACK: user=${user_id} conv=${conversation_id} query=${query_id}`);
 
         await weaviateService.deleteFeedback({ user_id, conversation_id, query_id });
         return { error: "" };
@@ -85,7 +95,7 @@ export default function createFeedbackRoutes(app: Elysia, weaviateService: Weavi
           if (tenant_id === null) tenant_id = "";
         }
 
-        console.log(`\n📋 LIST FEEDBACK: page=${page_number} size=${page_size} sort=${sort_on} asc=${ascending} filter=${filter} tenant=${crossTenant ? "ALL" : tenant_id}`);
+        logInfo(`\n📋 LIST FEEDBACK: page=${page_number} size=${page_size} sort=${sort_on} asc=${ascending} filter=${filter} tenant=${crossTenant ? "ALL" : tenant_id}`);
 
         const { properties, items, total } = await weaviateService.listFeedback({
           page_number,
@@ -108,7 +118,7 @@ export default function createFeedbackRoutes(app: Elysia, weaviateService: Weavi
     .get("/feedback/metadata/:user_id", async ({ params, set }) => {
       try {
         const { user_id } = params;
-        console.log(`\n📊 GET FEEDBACK METADATA: user=${user_id}`);
+        logInfo(`\n📊 GET FEEDBACK METADATA: user=${user_id}`);
 
         const metadata = await weaviateService.getFeedbackMetadata(user_id);
         return { error: "", ...metadata };

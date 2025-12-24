@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { plan, parseVramGb, DEFAULT_SAFETY_MARGIN_PCT } from "../../src/services/ResourcePlanner";
+import { plan, parseVramGb } from "../../src/services/ResourcePlanner";
 
 describe("ResourcePlanner", () => {
   describe("parseVramGb", () => {
@@ -86,7 +86,7 @@ describe("ResourcePlanner", () => {
     });
 
     it("should fit big-brain 32B solo in 24 GB but not in 16 GB", () => {
-      const resultFits = plan({
+      const _resultFits = plan({
         brain: { model: "big-brain", ctx: 32768 },
         gpuGb: 24,
         safetyPct: 15,
