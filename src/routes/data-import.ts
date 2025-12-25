@@ -12,18 +12,19 @@
  * - Complete audit trail
  */
 
-import { Elysia, t } from "elysia";
+import type { Elysia} from "elysia";
 import { IngestionManager } from "../embeddings/IngestionManager";
 import { EmbeddingRouter } from "../embeddings/EmbeddingRouter";
 import { AuditLogger } from "../audit/AuditLogger";
 import prisma from "../services/prisma";
-import { WeaviateService } from "../weaviate/service";
+import type { WeaviateService } from "../weaviate/service";
 import { toWeaviateClassName } from "../services/collectionNameUtils";
 import weaviate from "weaviate-ts-client";
+import { logInfo } from "../services/PipelineLogger";
 
 const router = new EmbeddingRouter();
 const auditLogger = new AuditLogger(async (record) => {
-  console.log("[AUDIT]", record);
+  logInfo("[AUDIT]", record);
 });
 const ingestionManager = new IngestionManager(router, auditLogger);
 
@@ -42,10 +43,11 @@ function validateDisplayMappings(raw: Record<string, string>): Record<string, st
   return out;
 }
 
-function getTopKeywords(records: any[], n: number): { keyword: string; count: number }[] {
+function getTopKeywords(records: unknown[], n: number): { keyword: string; count: number }[] {
   const freq: Record<string, number> = {};
   for (const rec of records) {
-    const kws: string[] = rec?.properties?.keywords ?? rec?.keywords ?? [];
+    const r = rec as { properties?: { keywords?: unknown }; keywords?: unknown };
+    const kws: unknown = r?.properties?.keywords ?? r?.keywords ?? [];
     if (Array.isArray(kws)) {
       for (const kw of kws) {
         if (kw && typeof kw === "string") {
@@ -60,26 +62,33 @@ function getTopKeywords(records: any[], n: number): { keyword: string; count: nu
     .map(([keyword, count]) => ({ keyword, count }));
 }
 
+interface EmbedderConfig {
+  provider?: string;
+  model?: string;
+  field_display_types?: Record<string, string>;
+  [key: string]: unknown;
+}
+
 export default function createDataImportRoutes(app: Elysia, weaviateService: WeaviateService) {
   return app
     // ========================================
     // START IMPORT - Main ingestion endpoint
     // ========================================
-    .post("/api/import/start", async ({ body, headers, set }) => {
+    .post("/api/import/start", async ({ body, set }) => {
       const startTime = Date.now();
       
       try {
-        console.log(`\n${"=".repeat(60)}`);
-        console.log(`📥 IMPORT START ENDPOINT`);
-        console.log(`${"=".repeat(60)}\n`);
+        logInfo(`\n${"=".repeat(60)}`);
+        logInfo(`📥 IMPORT START ENDPOINT`);
+        logInfo(`${"=".repeat(60)}\n`);
 
         // Extract validated data from request
         const bodyData = body as {
           tenant_id?: string;
           user_id?: string;
           collection_name?: string;
-          data_records?: any[];
-          embedder_config?: Record<string, any>;
+          data_records?: unknown[];
+          embedder_config?: EmbedderConfig;
           extraction_model?: string;
           context_label?: string;
           field_display_types?: Record<string, string>;
@@ -90,14 +99,14 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         // Sanitize to a valid Weaviate class name (must start [A-Z], only [A-Za-z0-9_])
         const collectionName = toWeaviateClassName(rawCollectionName || "");
         const dataRecords = bodyData.data_records || [];
-        const embedderConfig = bodyData.embedder_config || {};
+        const embedderConfig: EmbedderConfig = bodyData.embedder_config || {};
 
-        console.log(`📊 Collection (raw): ${rawCollectionName}`);
-        console.log(`📊 Collection (sanitized): ${collectionName}`);
-        console.log(`📍 Tenant ID from request: ${tenantId}`);
-        console.log(`👤 User ID from request: ${userId}`);
-        console.log(`📄 Records to import: ${dataRecords.length}`);
-        console.log(`🧠 Embedder: ${embedderConfig.provider || "unknown"} / ${embedderConfig.model || "unknown"}`);
+        logInfo(`📊 Collection (raw): ${rawCollectionName}`);
+        logInfo(`📊 Collection (sanitized): ${collectionName}`);
+        logInfo(`📍 Tenant ID from request: ${tenantId}`);
+        logInfo(`👤 User ID from request: ${userId}`);
+        logInfo(`📄 Records to import: ${dataRecords.length}`);
+        logInfo(`🧠 Embedder: ${embedderConfig.provider || "unknown"} / ${embedderConfig.model || "unknown"}`);
 
         // Validation
         if (!tenantId && !userId) {
@@ -134,7 +143,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         // IMPORTANT: actualTenantId must come from Postgres (user.tenantId), NOT from the
         // client-supplied body param. Using the wrong tenantId causes Collection metadata to
         // be stored under a different tenant, making it invisible on the Data page.
-        let user: any = null;
+        let user: { id: string; tenantId?: string | null; role?: string } | null = null;
         let actualTenantId: string = "";
         let actualUserId: string = userId || "";
 
@@ -184,7 +193,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
 
             user = userWithTenant;
             actualTenantId = tenantId;
-            actualUserId = user.id;
+            actualUserId = userWithTenant.id;
           }
         }
         
@@ -198,16 +207,16 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
           };
         }
         
-        console.log(`✅ Resolved identities:`);
-        console.log(`   User ID: ${actualUserId}`);
-        console.log(`   Tenant ID: ${actualTenantId}`);
+        logInfo(`✅ Resolved identities:`);
+        logInfo(`   User ID: ${actualUserId}`);
+        logInfo(`   Tenant ID: ${actualTenantId}`);
 
         // Use WEAVIATE_URL (full URL) — WEAVIATE_HOST is just a hostname, not a URL
         const weaviateUrl = process.env.WEAVIATE_URL
           || (process.env.WEAVIATE_HOST
               ? `http://${process.env.WEAVIATE_HOST}:${process.env.WEAVIATE_PORT || "8080"}`
               : "http://localhost:8080");
-        console.log(`   Weaviate URL: ${weaviateUrl}`);
+        logInfo(`   Weaviate URL: ${weaviateUrl}`);
         
         const client = weaviate.client({
           scheme: weaviateUrl.startsWith("https") ? "https" : "http",
@@ -215,10 +224,10 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         });
 
         // Test Weaviate connection first
-        console.log(`   Testing Weaviate connection...`);
+        logInfo(`   Testing Weaviate connection...`);
         try {
-          const meta = await client.misc.metaGetter().do();
-          console.log(`   ✅ Weaviate is responsive`);
+          await client.misc.metaGetter().do();
+          logInfo(`   ✅ Weaviate is responsive`);
         } catch (error) {
           const errorMsg = error instanceof Error ? error.message : String(error);
           console.error(`❌ Failed to connect to Weaviate`);
@@ -234,7 +243,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         }
 
         // Create Weaviate collection if it doesn't exist
-        console.log(`\n📋 Creating Weaviate collection: ${collectionName}...`);
+        logInfo(`\n📋 Creating Weaviate collection: ${collectionName}...`);
         
         let collectionExists = false;
         let retries = 0;
@@ -242,29 +251,28 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         
         while (retries < maxRetries && !collectionExists) {
           try {
-            console.log(`   [Weaviate] Checking existing collections... (attempt ${retries + 1}/${maxRetries})`);
+            logInfo(`   [Weaviate] Checking existing collections... (attempt ${retries + 1}/${maxRetries})`);
             
             const collections = await client.schema.getter().do();
-            const exists = collections.classes?.some((c: any) => c.class === collectionName);
             const existingCollection = collections.classes?.find(
-              (c: any) => c.class === collectionName
+              (c) => c.class === collectionName
             );
 
             if (existingCollection) {
               // Check if collection has proper vectorIndexType
               if (!existingCollection.vectorIndexType) {
-                console.log(`   ⚠️  Collection exists but lacks vectorIndexType (old schema)`);
-                console.log(`   Deleting old collection for recreation...`);
+                logInfo(`   ⚠️  Collection exists but lacks vectorIndexType (old schema)`);
+                logInfo(`   Deleting old collection for recreation...`);
                 await client.schema.classDeleter().withClassName(collectionName).do();
-                console.log(`   ✅ Old collection deleted`);
+                logInfo(`   ✅ Old collection deleted`);
                 continue;
               } else {
-                console.log(`   ✅ Collection already exists with proper schema`);
+                logInfo(`   ✅ Collection already exists with proper schema`);
                 collectionExists = true;
                 break;
               }
             } else {
-              console.log(`   Creating new collection...`);
+              logInfo(`   Creating new collection...`);
               await client.schema.classCreator()
                 .withClass({
                   class: collectionName,
@@ -299,7 +307,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
                   ],
                 })
                 .do();
-              console.log(`   ✅ Collection created`);
+              logInfo(`   ✅ Collection created`);
               collectionExists = true;
               break;
             }
@@ -308,7 +316,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
             retries++;
             
             if (retries < maxRetries) {
-              console.log(`   ⚠️  Failed to check collections, retrying... (${retries}/${maxRetries})`);
+              logInfo(`   ⚠️  Failed to check collections, retrying... (${retries}/${maxRetries})`);
               await new Promise(resolve => setTimeout(resolve, 1000));
               continue;
             }
@@ -330,7 +338,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
           type: "application/json",
         });
 
-        console.log(`\n📤 Processing ${dataRecords.length} records...`);
+        logInfo(`\n📤 Processing ${dataRecords.length} records...`);
 
         // Run embedding via IngestionManager
         const embeddingResult = await ingestionManager.ingestFiles([file], {
@@ -345,10 +353,10 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         }
 
         const embeddedObjects = embeddingResult.embeddedObjects || [];
-        console.log(`✅ Generated ${embeddedObjects.length} embeddings`);
+        logInfo(`✅ Generated ${embeddedObjects.length} embeddings`);
 
         // Store in Weaviate
-        console.log(`\n📥 Inserting ${embeddedObjects.length} records into Weaviate...`);
+        logInfo(`\n📥 Inserting ${embeddedObjects.length} records into Weaviate...`);
 
         let successCount = 0;
         let failureCount = 0;
@@ -385,7 +393,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
               results.forEach((result, index) => {
                 if (result.id || result.result?.status === "SUCCESS") {
                   successCount++;
-                  console.log(`      ✓ Object ${index + 1}/${embeddedObjects.length} inserted (ID: ${result.id || 'batch-processed'})`);
+                  logInfo(`      ✓ Object ${index + 1}/${embeddedObjects.length} inserted (ID: ${result.id || 'batch-processed'})`);
                 } else {
                   failureCount++;
                   console.error(`      ❌ Object ${index + 1}/${embeddedObjects.length}: ${result.result?.errors?.[0] || 'Unknown error'}`);
@@ -407,16 +415,16 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
           failureCount = embeddedObjects.length;
         }
 
-        console.log(`\n✅ Weaviate insertion complete`);
-        console.log(`   Success: ${successCount}`);
-        console.log(`   Failed: ${failureCount}`);
+        logInfo(`\n✅ Weaviate insertion complete`);
+        logInfo(`   Success: ${successCount}`);
+        logInfo(`   Failed: ${failureCount}`);
 
         if (failureCount > 0 && successCount === 0) {
           throw new Error("Failed to add any records to Weaviate");
         }
 
         // Create Collection metadata for tracking
-        console.log(`\n📝 Creating collection metadata...`);
+        logInfo(`\n📝 Creating collection metadata...`);
         const collectionId = `collection-${Date.now()}-${collectionName}`;
 
         // Build richer metadata — sources, categories, keywords, display mappings
@@ -429,15 +437,15 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
           source_files: [
             ...new Set(
               embeddedObjects
-                .map((o: any) => o.properties?.file_name || o.properties?.fileName || o.file_name)
+                .map((o) => (o.properties.file_name as string | undefined) || o.properties.fileName)
                 .filter(Boolean)
             ),
           ],
           record_count: successCount,
           category_breakdown: Object.fromEntries(
             Object.entries(
-              embeddedObjects.reduce((acc: Record<string, number>, o: any) => {
-                const cat = o.properties?.category || o.category || "Unknown";
+              embeddedObjects.reduce((acc: Record<string, number>, o) => {
+                const cat = (o.properties.category as string | undefined) || "Unknown";
                 acc[cat] = (acc[cat] || 0) + 1;
                 return acc;
               }, {})
@@ -459,18 +467,18 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
             name: collectionName,
             weaviate_collection_name: collectionName,
             owner_user_id: actualUserId,
-            embedder_provider: embedderConfig.provider,
-            embedder_model: embedderConfig.model,
+            embedder_provider: embedderConfig.provider || "",
+            embedder_model: embedderConfig.model || "",
             vector_field: "vector",
             metadata_json: JSON.stringify(richMetadata),
           });
-          console.log(`✅ Collection metadata created (tenant: ${actualTenantId})`);
+          logInfo(`✅ Collection metadata created (tenant: ${actualTenantId})`);
 
           // Ensure status is "analyzed" so it appears in Available Sources immediately.
           // createCollectionMetadata already sets status="analyzed", but call again
           // as a safeguard in case the object was partially written.
           await weaviateService.updateCollectionStatus(collectionName, "analyzed");
-          console.log(`✅ Collection status set to "analyzed"`);
+          logInfo(`✅ Collection status set to "analyzed"`);
         } catch (metaError) {
           // Log the full error — this is the primary reason collections don't appear on the Data page
           console.error(`❌ CRITICAL: Failed to create collection metadata. Collection will NOT appear on the Data page.`);
@@ -483,12 +491,12 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         const importId = `import-${Date.now()}-${collectionName}`;
         const duration = Date.now() - startTime;
 
-        console.log(`\n${"=".repeat(60)}`);
-        console.log(`✅ IMPORT COMPLETE`);
-        console.log(`   Collection: ${collectionName}`);
-        console.log(`   Records imported: ${successCount}`);
-        console.log(`   Duration: ${(duration / 1000).toFixed(2)}s`);
-        console.log(`${"=".repeat(60)}\n`);
+        logInfo(`\n${"=".repeat(60)}`);
+        logInfo(`✅ IMPORT COMPLETE`);
+        logInfo(`   Collection: ${collectionName}`);
+        logInfo(`   Records imported: ${successCount}`);
+        logInfo(`   Duration: ${(duration / 1000).toFixed(2)}s`);
+        logInfo(`${"=".repeat(60)}\n`);
 
         return {
           success: true,
@@ -571,7 +579,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
 
         // Collection metadata is managed in Weaviate via WeaviateService
         // Just acknowledge the discard action
-        console.log(`✅ Collection ${collectionName} marked as processed for tenant ${tenantId}`);
+        logInfo(`✅ Collection ${collectionName} marked as processed for tenant ${tenantId}`);
 
         return { success: true };
       } catch (error) {

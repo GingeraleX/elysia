@@ -3,7 +3,8 @@
  * Processes JSON files containing array of records or objects
  */
 
-import { EmbeddingHandler, RawChunk } from "../types";
+import type { EmbeddingHandler, RawChunk } from "../types";
+import { logInfo } from "../../services/PipelineLogger";
 
 export class JsonHandler implements EmbeddingHandler {
   supports(mime: string): boolean {
@@ -16,16 +17,16 @@ export class JsonHandler implements EmbeddingHandler {
   }
 
   async extractChunks(file: File): Promise<RawChunk[]> {
-    console.log(`\n📋 JSON Handler - Processing: ${file.name}`);
+    logInfo(`\n📋 JSON Handler - Processing: ${file.name}`);
 
     try {
       const text = await file.text();
       const data = JSON.parse(text);
 
       // Handle both array of records and single object
-      let records = Array.isArray(data) ? data : [data];
+      const records = Array.isArray(data) ? data : [data];
 
-      console.log(`✅ Parsed JSON: ${records.length} records`);
+      logInfo(`✅ Parsed JSON: ${records.length} records`);
 
       const chunks: RawChunk[] = [];
 
@@ -48,7 +49,7 @@ export class JsonHandler implements EmbeddingHandler {
         }
       }
 
-      console.log(`📦 Created ${chunks.length} chunks from JSON`);
+      logInfo(`📦 Created ${chunks.length} chunks from JSON`);
       return chunks;
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);

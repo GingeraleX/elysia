@@ -12,12 +12,24 @@ export interface UserContext {
 export interface RawChunk {
   content: string;
   index: number;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
+}
+
+export interface EmbeddedObjectProperties {
+  content: string;
+  chunkIndex?: number;
+  fileName?: string;
+  fileId?: string;
+  sourceType?: string;
+  allowedRoles?: string[];
+  organizationId?: string;
+  visibility?: string;
+  [key: string]: unknown;
 }
 
 export interface EmbeddedObject {
   className: string;
-  properties: Record<string, any>;
+  properties: EmbeddedObjectProperties;
   vector: number[];
   metadata: {
     sourceType: "text" | "csv" | "pdf";

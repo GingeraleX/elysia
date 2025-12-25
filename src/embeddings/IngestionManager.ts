@@ -3,11 +3,20 @@
  * Main orchestrator for multi-file embedding pipeline
  */
 
-import { EmbeddingRouter } from "./EmbeddingRouter";
+import type { EmbeddingRouter } from "./EmbeddingRouter";
 import { BatchProcessor } from "./BatchProcessor";
-import { AuditLogger } from "../audit/AuditLogger";
-import { EmbeddedObject, UserContext } from "./types";
+import type { AuditLogger } from "../audit/AuditLogger";
+import type { EmbeddedObject, UserContext } from "./types";
 import { getBestModelForRole, getModelProvider } from "./providers/ModelRegistry";
+import { logInfo } from "../services/PipelineLogger";
+
+export interface IngestionSummary {
+  totalFiles?: number;
+  totalChunks?: number;
+  byType?: Record<string, { files: number; chunks: number }>;
+  duration?: string;
+  error?: string;
+}
 
 export class IngestionManager {
   constructor(
@@ -19,12 +28,12 @@ export class IngestionManager {
   async ingestFiles(
     files: File[],
     userContext: UserContext
-  ): Promise<{ success: boolean; summary: any; embeddedObjects?: EmbeddedObject[] }> {
+  ): Promise<{ success: boolean; summary: IngestionSummary; embeddedObjects?: EmbeddedObject[] }> {
     const startTime = Date.now();
 
-    console.log(`\n${"=".repeat(60)}`);
-    console.log(`📥 INGESTION MANAGER - Processing ${files.length} files`);
-    console.log(`${"=".repeat(60)}\n`);
+    logInfo(`\n${"=".repeat(60)}`);
+    logInfo(`📥 INGESTION MANAGER - Processing ${files.length} files`);
+    logInfo(`${"=".repeat(60)}\n`);
 
     try {
       await this.audit.logIngestionStart(
@@ -37,7 +46,7 @@ export class IngestionManager {
       const summary = {
         totalFiles: files.length,
         totalChunks: 0,
-        byType: {} as Record<string, any>,
+        byType: {} as Record<string, { files: number; chunks: number }>,
       };
 
       // Process each file
@@ -47,11 +56,11 @@ export class IngestionManager {
           const sourceType = handler.sourceType();
           const fileId = `${Date.now()}-${Math.random().toString(36).substring(7)}-${file.name}`;
 
-          console.log(`\n📄 Processing: ${file.name} (${sourceType})`);
+          logInfo(`\n📄 Processing: ${file.name} (${sourceType})`);
 
           // Extract chunks
           const rawChunks = await handler.extractChunks(file);
-          console.log(`   → Extracted ${rawChunks.length} chunks`);
+          logInfo(`   → Extracted ${rawChunks.length} chunks`);
 
           await this.audit.logFileParsed(
             userContext.userId,
@@ -62,8 +71,8 @@ export class IngestionManager {
           );
 
           // Get best model for this file type
-          const modelConfig = getBestModelForRole(sourceType as any);
-          console.log(`   → Using model: ${modelConfig.modelName}`);
+          const modelConfig = getBestModelForRole(sourceType);
+          logInfo(`   → Using model: ${modelConfig.modelName}`);
 
           // Create embedded objects with metadata
           const embeddedObjects: EmbeddedObject[] = rawChunks.map((chunk) => ({
@@ -99,7 +108,7 @@ export class IngestionManager {
 
           // Embed objects
           const embedded = await batcher.embedObjects(embeddedObjects);
-          console.log(`   ✓ Embedded ${embedded.length} chunks`);
+          logInfo(`   ✓ Embedded ${embedded.length} chunks`);
 
           await this.audit.logEmbeddingProcessed(
             userContext.userId,
@@ -133,12 +142,12 @@ export class IngestionManager {
       summary.totalChunks = allEmbeddedObjects.length;
       const duration = Date.now() - startTime;
 
-      console.log(`\n${"=".repeat(60)}`);
-      console.log(`✅ INGESTION COMPLETE`);
-      console.log(`   Total files: ${summary.totalFiles}`);
-      console.log(`   Total chunks: ${summary.totalChunks}`);
-      console.log(`   Duration: ${(duration / 1000).toFixed(2)}s`);
-      console.log(`${"=".repeat(60)}\n`);
+      logInfo(`\n${"=".repeat(60)}`);
+      logInfo(`✅ INGESTION COMPLETE`);
+      logInfo(`   Total files: ${summary.totalFiles}`);
+      logInfo(`   Total chunks: ${summary.totalChunks}`);
+      logInfo(`   Duration: ${(duration / 1000).toFixed(2)}s`);
+      logInfo(`${"=".repeat(60)}\n`);
 
       await this.audit.logIngestionComplete(
         userContext.userId,

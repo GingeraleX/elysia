@@ -28,6 +28,12 @@
 
 type LogLevel = "info" | "warn" | "error";
 
+/** Write informational output through one stdout boundary. */
+export function logInfo(...args: unknown[]): void {
+  // eslint-disable-next-line no-console -- This module owns informational stdout for the backend.
+  console.log(...args);
+}
+
 function ts(): string {
   const n = new Date();
   return (
@@ -67,7 +73,7 @@ export function plog(
   const line = `[PIPELINE ${ts()}] ▶ ${stage.padEnd(24)}${formatPairs(data)}`;
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
-  else console.log(line);
+  else logInfo(line);
 }
 
 /**
@@ -75,7 +81,7 @@ export function plog(
  * @param title  Short description of the section
  */
 export function plogSection(title: string): void {
-  console.log(`[PIPELINE ─────────────────────────────] ${title}`);
+  logInfo(`[PIPELINE ─────────────────────────────] ${title}`);
 }
 
 /**

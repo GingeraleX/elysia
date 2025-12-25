@@ -10,22 +10,16 @@
  * - Multi-tenant isolation
  */
 
-import { Elysia, t } from "elysia";
-import { WeaviateService } from "../weaviate/service";
-import { IngestionManager } from "../embeddings/IngestionManager";
-import { EmbeddingRouter } from "../embeddings/EmbeddingRouter";
-import { AuditLogger } from "../audit/AuditLogger";
+import type { Elysia} from "elysia";
+import { t } from "elysia";
+import type { WeaviateService } from "../weaviate/service";
 import { analyseCollection } from "../services/CollectionAnalysisService";
 import { PrismaClient } from "@prisma/client";
 import fs from "fs";
 import path from "path";
+import { logInfo } from "../services/PipelineLogger";
 
 const prisma = new PrismaClient();
-const router = new EmbeddingRouter();
-const auditLogger = new AuditLogger(async (record) => {
-  console.log("[AUDIT]", record);
-});
-const ingestionManager = new IngestionManager(router, auditLogger);
 
 // Ensure temp directory exists
 const tempDir = "/tmp/enviria-uploads";
@@ -157,10 +151,10 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // COLLECTION LISTING (matches reference /{user_id}/list)
     // ============================================
 
-    .get("/collections/:user_id/list", async ({ params, weaviateService: ws, set }: any) => {
+    .get("/collections/:user_id/list", async ({ params, set }) => {
       try {
         const { user_id } = params;
-        console.log(`\n📋 FETCHING COLLECTIONS FOR USER: ${user_id}`);
+        logInfo(`\n📋 FETCHING COLLECTIONS FOR USER: ${user_id}`);
 
         // Resolve tenantId — try Weaviate first, fall back to Postgres
         let tenantId: string | null = null;
@@ -174,7 +168,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           const pgUser = await prisma.user.findUnique({ where: { id: user_id } });
           if (pgUser?.tenantId) {
             tenantId = pgUser.tenantId;
-            console.log(`[collections/list] Resolved tenantId from Postgres: ${tenantId}`);
+            logInfo(`[collections/list] Resolved tenantId from Postgres: ${tenantId}`);
           }
         }
 
@@ -185,10 +179,10 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
 
         const rawCollections = await weaviateService.getTenantCollections(tenantId);
 
-        const collections = rawCollections.map((col: any) => {
+        const collections = rawCollections.map((col) => {
           // Resolve embedder_model: direct field → metadata_json fallback
           let embedModel = col.embedder_model || "";
-          let embedProvider = col.embedder_provider || "";
+          const embedProvider = col.embedder_provider || "";
           if (!embedModel && col.metadata_json) {
             try {
               const meta = JSON.parse(col.metadata_json);
@@ -219,7 +213,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           };
         });
 
-        console.log(`✅ Found ${collections.length} collections`);
+        logInfo(`✅ Found ${collections.length} collections`);
         return { collections, error: "" };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -230,7 +224,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     })
 
     // Also expose under /api/collections/:user_id
-    .get("/api/collections/:user_id", async ({ params, set }: any) => {
+    .get("/api/collections/:user_id", async ({ params, set }) => {
       try {
         const { user_id } = params;
 
@@ -250,7 +244,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const rawCollections = await weaviateService.getTenantCollections(tenantId);
         return {
           success: true,
-          collections: rawCollections.map((col: any) => ({
+          collections: rawCollections.map((col) => ({
             id: col.uuid,
             name: col.name,
             weaviate_collection_name: col.weaviate_collection_name,
@@ -272,12 +266,12 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // VIEW PAGINATED COLLECTION (matches reference /{user_id}/view/{collection_name})
     // ============================================
 
-    .post("/collections/:user_id/view/:collection_name", async ({ params, body, set }: any) => {
+    .post("/collections/:user_id/view/:collection_name", async ({ params, body, set }) => {
       try {
         const { user_id, collection_name } = params;
-        const { page_size = 20, page_number = 1, query = "", sort_on = "", ascending = true, filter_config } = (body as any) || {};
+        const { page_size = 20, page_number = 1, query = "", sort_on = "", ascending = true, filter_config } = (body as { page_size?: number; page_number?: number; query?: string; sort_on?: string; ascending?: boolean; filter_config?: unknown }) || {};
 
-        console.log(`\n📄 VIEW COLLECTION: ${collection_name} (user=${user_id}, page=${page_number})`);
+        logInfo(`\n📄 VIEW COLLECTION: ${collection_name} (user=${user_id}, page=${page_number})`);
 
         // Get user's Weaviate connection settings from their config
         //
@@ -293,7 +287,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           if (!showcaseEntry) {
             return { properties: [], items: [], error: "User has no tenants" };
           }
-          console.log(`[collections/view] Guest read on showcase collection: ${collection_name}`);
+          logInfo(`[collections/view] Guest read on showcase collection: ${collection_name}`);
         }
 
         // Fetch paginated data from the named Weaviate collection
@@ -320,10 +314,10 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // GET SINGLE OBJECT
     // ============================================
 
-    .get("/collections/:user_id/get_object/:collection_name/:uuid", async ({ params, set }: any) => {
+    .get("/collections/:user_id/get_object/:collection_name/:uuid", async ({ params, set }) => {
       try {
         const { collection_name, uuid } = params;
-        console.log(`\n🔍 GET OBJECT: ${uuid} from ${collection_name}`);
+        logInfo(`\n🔍 GET OBJECT: ${uuid} from ${collection_name}`);
 
         const result = await weaviateService.getObjectById(collection_name, uuid);
         if (!result) {
@@ -343,10 +337,10 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // COLLECTION METADATA (ELYSIA_METADATA__)
     // ============================================
 
-    .get("/collections/:user_id/metadata/:collection_name", async ({ params, set }: any) => {
+    .get("/collections/:user_id/metadata/:collection_name", async ({ params }) => {
       try {
-        const { user_id, collection_name } = params;
-        console.log(`\n📊 GET METADATA: ${collection_name}`);
+        const { collection_name } = params;
+        logInfo(`\n📊 GET METADATA: ${collection_name}`);
 
         const metadata = await weaviateService.getCollectionMetadata(collection_name);
         if (!metadata) {
@@ -364,11 +358,11 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       }
     })
 
-    .patch("/collections/:user_id/metadata/:collection_name", async ({ params, body, set }: any) => {
+    .patch("/collections/:user_id/metadata/:collection_name", async ({ params, body }) => {
       try {
-        const { user_id, collection_name } = params;
-        const updates = body as any;
-        console.log(`\n✏️  UPDATE METADATA: ${collection_name}`);
+        const { collection_name } = params;
+        const updates = body as Record<string, unknown>;
+        logInfo(`\n✏️  UPDATE METADATA: ${collection_name}`);
 
         const updated = await weaviateService.updateCollectionMetadata(collection_name, updates);
         return { metadata: updated || {}, error: "" };
@@ -379,10 +373,10 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       }
     })
 
-    .delete("/collections/:user_id/metadata/:collection_name", async ({ params, set }: any) => {
+    .delete("/collections/:user_id/metadata/:collection_name", async ({ params }) => {
       try {
-        const { user_id, collection_name } = params;
-        console.log(`\n🗑️  CLEAR ANALYSIS METADATA: ${collection_name}`);
+        const { collection_name } = params;
+        logInfo(`\n🗑️  CLEAR ANALYSIS METADATA: ${collection_name}`);
 
         // Delete only the Analysis record — do NOT delete the Collection registry entry.
         // Resetting status to "active" moves the item back to "Analyzable Sources"
@@ -405,10 +399,10 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // or any of the actual data objects stored in Weaviate.
     // ============================================
 
-    .delete("/collections/:user_id/metadata/delete/all", async ({ params, set }: any) => {
+    .delete("/collections/:user_id/metadata/delete/all", async ({ params, set }) => {
       try {
         const { user_id } = params;
-        console.log(`\n🧹 CLEAR ALL COLLECTION METADATA FOR USER: ${user_id}`);
+        logInfo(`\n🧹 CLEAR ALL COLLECTION METADATA FOR USER: ${user_id}`);
 
         const userTenants = await weaviateService.getUserTenants(user_id);
         if (!userTenants || userTenants.length === 0) {
@@ -428,13 +422,13 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
             // Reset status so collection moves back to "Analyzable Sources" in the UI
             await weaviateService.updateCollectionStatus(colName, "active").catch(() => {});
             cleared.push(colName);
-            console.log(`  ✅ Cleared metadata: ${colName}`);
+            logInfo(`  ✅ Cleared metadata: ${colName}`);
           } catch (e) {
             console.warn(`  ⚠️  Failed to clear metadata for ${colName}:`, e);
           }
         }
 
-        console.log(`✅ Cleared metadata for ${cleared.length} collections (user ${user_id})`);
+        logInfo(`✅ Cleared metadata for ${cleared.length} collections (user ${user_id})`);
         return { error: "", cleared_count: cleared.length, cleared };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -448,15 +442,15 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // STAGE 1: UPLOAD FILE
     // ============================================
 
-    .post("/api/import/upload", async ({ body, set }: any) => {
+    .post("/api/import/upload", async ({ body, set }) => {
       try {
-        const { user_id, tenant_id, file_name, file_content } = body as any;
+        const { user_id, tenant_id, file_name, file_content } = body;
         if (!user_id || !tenant_id || !file_name || !file_content) {
           set.status = 400;
           return { success: false, error: "Missing required fields: user_id, tenant_id, file_name, file_content" };
         }
 
-        console.log(`\n📤 FILE UPLOAD - ${file_name} (user=${user_id})`);
+        logInfo(`\n📤 FILE UPLOAD - ${file_name} (user=${user_id})`);
         const uploadId = `upload-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         const uploadPath = path.join(tempDir, tenant_id, uploadId);
         if (!fs.existsSync(uploadPath)) fs.mkdirSync(uploadPath, { recursive: true });
@@ -495,9 +489,9 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
      * displayType values match MAPPING_TYPES keys (text, image, chart_bar, …).
      */
 
-    .post("/api/import/analyze", async ({ body, set }: any) => {
+    .post("/api/import/analyze", async ({ body, set }) => {
       try {
-        const { upload_id, tenant_id, collection_name } = body as any;
+        const { upload_id, tenant_id, collection_name } = body;
         if (!tenant_id) { set.status = 400; return { success: false, error: "Missing tenant_id" }; }
 
         // ── Load tenant settings for LLM model resolution ────────────────────
@@ -511,7 +505,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const loadTenantSettings = async (id: string): Promise<Record<string, unknown> | undefined> => {
           try {
             const configs = await weaviateService.getTenantConfigs(id);
-            const defaultCfg = configs.find((c: any) => c.is_default) ?? configs[0];
+            const defaultCfg = configs.find((c) => c.is_default) ?? configs[0];
             if (!defaultCfg?.uuid) return undefined;
             const full = await weaviateService.getTenantConfig(defaultCfg.uuid);
             return (full?.backend?.settings as unknown as Record<string, unknown>) ?? undefined;
@@ -530,14 +524,14 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
               if (owned) {
                 tenantSettings = owned;
                 analysisTenantId = entry.tenant_id;
-                console.log(`[analyze] ${collection_name}: settings taken from owning tenant ${entry.tenant_id} (request carried ${tenant_id})`);
+                logInfo(`[analyze] ${collection_name}: settings taken from owning tenant ${entry.tenant_id} (request carried ${tenant_id})`);
               }
             }
           } catch { /* non-fatal — fall back to defaults */ }
         }
-        console.log(`[analyze] ${collection_name ?? upload_id}: mode=${tenantSettings?.PROCESSING_MODE ?? "cloud (default)"} tenant=${analysisTenantId}`);
+        logInfo(`[analyze] ${collection_name ?? upload_id}: mode=${tenantSettings?.PROCESSING_MODE ?? "cloud (default)"} tenant=${analysisTenantId}`);
 
-        let parsedData: any[] = [];
+        let parsedData: Record<string, unknown>[] = [];
         let fields: string[] = [];
         let analysisId: string;
         let analysisCollectionId: string;
@@ -560,7 +554,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
             fields = lines[0].split(",").map((f: string) => f.trim());
             parsedData = lines.slice(1).map((line: string) => {
               const values = line.split(",");
-              const obj: any = {};
+              const obj: Record<string, unknown> = {};
               fields.forEach((field, i) => { obj[field] = values[i]; });
               return obj;
             });
@@ -576,7 +570,6 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           // analyseCollection can fetch them; fall back to heuristic on error.
           try {
             const fieldDisplayTypes = detectFieldDisplayTypes(fields, parsedData);
-            const { MAPPING_TYPE_NAMES } = await import("../services/CollectionAnalysisService");
             // Build field stats inline for the upload case (no Weaviate collection yet)
             const fieldMeta = fields.map(f => ({ name: f, type: "text" as const }));
 
@@ -631,7 +624,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         } else if (collection_name) {
           // ── Case B: re-analyze an existing Weaviate collection (from Data Dashboard)
           // Delete stale analysis first
-          try { await weaviateService.deleteCollectionMetadata(collection_name); } catch {}
+          try { await weaviateService.deleteCollectionMetadata(collection_name); } catch { /* non-fatal */ }
 
           // Run the full LLM-powered pipeline via CollectionAnalysisService
           const progressMessages: string[] = [];
@@ -675,7 +668,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
               field_display_types: fieldDisplayTypes,
             });
 
-            try { await weaviateService.updateCollectionStatus(collection_name, "analyzed"); } catch {}
+            try { await weaviateService.updateCollectionStatus(collection_name, "analyzed"); } catch { /* non-fatal */ }
 
             return {
               success: true,
@@ -694,7 +687,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
             console.warn("[analyze] LLM analysis failed, falling back to heuristic:", String(analysisError));
             try {
               const result = await weaviateService.getPaginatedCollectionData({ collection_name, page_size: 50, page_number: 1 });
-              parsedData = result.items ?? [];
+              parsedData = (result.items ?? []) as Record<string, unknown>[];
             } catch { parsedData = []; }
             if (parsedData.length > 0) fields = Object.keys(parsedData[0]).filter(k => !k.startsWith("_"));
             analysisId = `analysis-${collection_name}-${Date.now()}`;
@@ -711,7 +704,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
               field_count: fields.length,
               field_display_types: fieldDisplayTypes,
             });
-            try { await weaviateService.updateCollectionStatus(collection_name, "analyzed"); } catch {}
+            try { await weaviateService.updateCollectionStatus(collection_name, "analyzed"); } catch { /* non-fatal */ }
 
             return {
               success: true,
@@ -745,9 +738,9 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // STAGE 3: CONFIRM
     // ============================================
 
-    .post("/api/import/confirm", async ({ body, set }: any) => {
+    .post("/api/import/confirm", async ({ body, set }) => {
       try {
-        const { upload_id, tenant_id, user_id, collection_name, embedder_config } = body as any;
+        const { upload_id, tenant_id, user_id, collection_name, embedder_config } = body;
         if (!upload_id || !tenant_id || !user_id || !collection_name) {
           set.status = 400;
           return { success: false, error: "Missing required fields" };
@@ -758,7 +751,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const filePath = path.join(uploadPath, files[0]);
         const fileContent = fs.readFileSync(filePath, "utf-8");
 
-        let dataRecords: any[] = [];
+        let dataRecords: Record<string, unknown>[] = [];
         if (files[0].endsWith(".json")) {
           const data = JSON.parse(fileContent);
           dataRecords = Array.isArray(data) ? data : [data];
@@ -767,7 +760,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           const headers = lines[0].split(",").map((h: string) => h.trim());
           dataRecords = lines.slice(1).map((line: string) => {
             const values = line.split(",");
-            const obj: any = {};
+            const obj: Record<string, unknown> = {};
             headers.forEach((header: string, i: number) => { obj[header] = values[i]; });
             return obj;
           });
@@ -810,9 +803,9 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // STAGE 4: DISCARD
     // ============================================
 
-    .post("/api/import/discard", async ({ body, set }: any) => {
+    .post("/api/import/discard", async ({ body, set }) => {
       try {
-        const { upload_id, tenant_id } = body as any;
+        const { upload_id, tenant_id } = body as { upload_id: string; tenant_id: string };
         const uploadPath = path.join(tempDir, tenant_id, upload_id);
         if (fs.existsSync(uploadPath)) fs.rmSync(uploadPath, { recursive: true });
         return { success: true, upload_id };
@@ -830,7 +823,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
      * GET /api/files/records — Download all extracted records for a specific source file.
      * Returns records as JSON for client-side download.
      */
-    .get("/api/files/records", async ({ query: q, set }: any) => {
+    .get("/api/files/records", async ({ query: q, set }) => {
       try {
         const collection_name = q?.collection_name;
         const source_filename = q?.source_filename;
@@ -839,7 +832,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           return { error: "collection_name and source_filename are required", records: [], count: 0 };
         }
 
-        console.log(`\n📥 DOWNLOAD FILE RECORDS: "${source_filename}" from ${collection_name}`);
+        logInfo(`\n📥 DOWNLOAD FILE RECORDS: "${source_filename}" from ${collection_name}`);
 
         const weaviateUrl = process.env.WEAVIATE_URL || "http://localhost:8080";
         const gqlRes = await fetch(`${weaviateUrl}/v1/graphql`, {
@@ -871,7 +864,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const gqlData = await gqlRes.json();
         const records = gqlData?.data?.Get?.[collection_name] ?? [];
 
-        console.log(`✅ Found ${records.length} records for "${source_filename}" in ${collection_name}`);
+        logInfo(`✅ Found ${records.length} records for "${source_filename}" in ${collection_name}`);
         return { records, count: records.length, filename: source_filename, collection_name };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -885,7 +878,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
      * GET /api/files/download — Download the original source file.
      * Looks up the saved file in uploads/<tenantId>/<collectionName>/<filename>.
      */
-    .get("/api/files/download", async ({ query: q, set }: any) => {
+    .get("/api/files/download", async ({ query: q, set }) => {
       try {
         const collection_name = q?.collection_name as string | undefined;
         const source_filename = q?.source_filename as string | undefined;
@@ -896,7 +889,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         }
 
         const { readdir } = await import("fs/promises");
-        const safeName = source_filename.replace(/[^a-zA-Z0-9._\-]/g, "_");
+        const safeName = source_filename.replace(/[^a-zA-Z0-9._-]/g, "_");
 
         // Search in tenant-scoped dir first, then scan all tenants if tenant_id not supplied
         const baseDir = `${import.meta.dir}/../../../uploads`;
@@ -953,7 +946,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
      * DELETE /api/files/records — Delete all records for a specific source file.
      * Also updates the Collection metadata_json to remove the file from source_files.
      */
-    .delete("/api/files/records", async ({ query: q, set }: any) => {
+    .delete("/api/files/records", async ({ query: q, set }) => {
       try {
         const collection_name = q?.collection_name;
         const source_filename = q?.source_filename;
@@ -962,7 +955,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           return { success: false, error: "collection_name and source_filename are required", deleted_count: 0 };
         }
 
-        console.log(`\n🗑️  DELETE FILE RECORDS: "${source_filename}" from ${collection_name}`);
+        logInfo(`\n🗑️  DELETE FILE RECORDS: "${source_filename}" from ${collection_name}`);
 
         const weaviateUrl = process.env.WEAVIATE_URL || "http://localhost:8080";
 
@@ -990,12 +983,12 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         }
 
         const gqlData = await gqlRes.json();
-        const objects = gqlData?.data?.Get?.[collection_name] ?? [];
+        const objects: Array<{ _additional?: { id?: string } }> = gqlData?.data?.Get?.[collection_name] ?? [];
         const ids: string[] = objects
-          .map((o: any) => o._additional?.id)
-          .filter(Boolean);
+          .map((o) => o._additional?.id)
+          .filter((id): id is string => Boolean(id));
 
-        console.log(`   Found ${ids.length} objects to delete`);
+        logInfo(`   Found ${ids.length} objects to delete`);
 
         // Step 2: Delete each object
         let deletedCount = 0;
@@ -1008,7 +1001,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           }
         }
 
-        console.log(`   Deleted ${deletedCount}/${ids.length} objects`);
+        logInfo(`   Deleted ${deletedCount}/${ids.length} objects`);
 
         // Step 3: Update Collection metadata_json — remove source_filename from source_files
         try {
@@ -1036,7 +1029,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
             const colObj = colData?.data?.Get?.Collection?.[0];
             if (colObj?._additional?.id) {
               let meta: Record<string, unknown> = {};
-              try { meta = JSON.parse(colObj.metadata_json || "{}"); } catch {}
+              try { meta = JSON.parse(colObj.metadata_json || "{}"); } catch { /* non-fatal */ }
               const sourceFiles = (meta.source_files as string[] ?? []).filter(
                 (f: string) => f !== source_filename
               );
@@ -1061,7 +1054,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
                 }),
               });
 
-              console.log(`   Updated metadata: removed "${source_filename}", new record_count=${meta.record_count}`);
+              logInfo(`   Updated metadata: removed "${source_filename}", new record_count=${meta.record_count}`);
             }
           }
         } catch (metaErr) {

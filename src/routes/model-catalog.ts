@@ -21,8 +21,11 @@
  *   MODEL_CATALOG_TOKEN  shared bearer for the mutating calls
  */
 
-import { Elysia, t } from "elysia";
+import type { Elysia} from "elysia";
+import { t } from "elysia";
 import { requireOwner } from "./admin-users";
+import { verifyToken } from "../middleware/tenancy";
+import prismaClient from "../services/prisma";
 
 const TIMEOUT_MS = 8000;
 
@@ -34,10 +37,20 @@ function catalogToken(): string {
   return (process.env.MODEL_CATALOG_TOKEN ?? "").trim();
 }
 
+interface CatalogBody {
+  models?: unknown[];
+  model_dir?: string;
+  downloading?: string;
+  success?: boolean;
+  error?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
 interface ProxyResult {
   ok: boolean;
   status: number;
-  body: any;
+  body: CatalogBody;
 }
 
 async function proxy(path: string, init?: RequestInit): Promise<ProxyResult> {
@@ -78,24 +91,27 @@ async function proxy(path: string, init?: RequestInit): Promise<ProxyResult> {
  * Guard for read-only catalog access: a valid JWT whose account is APPROVED.
  * Status is re-read from Postgres so a rejected account loses access at once.
  */
-async function requireApprovedActor(ctx: any): Promise<any | null> {
-  const { jwt, prisma, headers, set } = ctx;
+interface CatalogContext {
+  set?: { status?: number | string };
+  headers?: Record<string, string | undefined>;
+}
+
+type Actor = { role?: string; status?: string | null };
+
+async function requireApprovedActor(ctx: CatalogContext): Promise<Actor | null> {
+  const headers = ctx?.headers ?? {};
+  const set = ctx?.set ?? {};
   const token = String(headers["authorization"] ?? headers["Authorization"] ?? "").replace(/^Bearer\s+/i, "");
   if (!token) {
     set.status = 401;
     return null;
   }
-  let payload: any = false;
-  try {
-    payload = await jwt.verify(token);
-  } catch {
-    payload = false;
-  }
+  const payload = await verifyToken(token);
   if (!payload?.userId) {
     set.status = 401;
     return null;
   }
-  const actor = await prisma.user.findUnique({ where: { id: payload.userId } });
+  const actor = await prismaClient.user.findUnique({ where: { id: payload.userId } });
   if (!actor || String(actor.status ?? "").toUpperCase() !== "APPROVED") {
     set.status = 403;
     return null;
@@ -107,13 +123,13 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
   // ── GET /api/custom/model-library ───────────────────────────────────────
   // Default payload is the *downloaded* subset — that is what Settings needs.
   // `?all=1` (OWNER only) returns the full catalog for /admin/models.
-  app.get("/api/custom/model-library", async (ctx: any) => {
+  app.get("/api/custom/model-library", async (ctx) => {
     const actor = await requireApprovedActor(ctx);
     if (!actor) {
       return { success: false, error: "Authentication required or account not approved", models: [] };
     }
 
-    const wantsAll = String(ctx.query?.all ?? "") === "1";
+    const wantsAll = String((ctx.query as { all?: string })?.all ?? "") === "1";
     const isOwner = String(actor.role ?? "").toUpperCase() === "OWNER";
     if (wantsAll && !isOwner) {
       ctx.set.status = 403;
@@ -126,8 +142,8 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
       return res.body;
     }
 
-    const models: any[] = Array.isArray(res.body?.models) ? res.body.models : [];
-    const selected = wantsAll && isOwner ? models : models.filter((m) => m?.present === true);
+    const models: unknown[] = Array.isArray(res.body.models) ? res.body.models : [];
+    const selected = wantsAll && isOwner ? models : models.filter((m) => (m as { present?: unknown })?.present === true);
 
     return {
       success: true,
@@ -144,7 +160,7 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
   // watching the panel doesn't need the catalog token.
   app.get(
     "/api/custom/model-library/:key/download",
-    async (ctx: any) => {
+    async (ctx) => {
       const actor = await requireApprovedActor(ctx);
       if (!actor) return { success: false, error: "Authentication required" };
 
@@ -159,7 +175,7 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
   // OWNER only: a stray click pulls gigabytes onto a box.
   app.post(
     "/api/custom/model-library/:key/download",
-    async (ctx: any) => {
+    async (ctx) => {
       const guard = await requireOwner(ctx);
       if (!guard) {
         ctx.set.status = 401;
@@ -181,7 +197,7 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
   // Evicting frees disk but breaks any slot pinned to that model — hence OWNER.
   app.delete(
     "/api/custom/model-library/:key",
-    async (ctx: any) => {
+    async (ctx) => {
       const guard = await requireOwner(ctx);
       if (!guard) {
         ctx.set.status = 401;

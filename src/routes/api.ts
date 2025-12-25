@@ -6,14 +6,16 @@
  * This file is reserved for future API organization
  */
 
-import { Elysia } from "elysia";
+import type { Elysia } from "elysia";
 import { spawn } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
-import { WeaviateService } from "../weaviate/service";
-import { ProcessingMode, ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, SlotType, LOCAL_ROUTER_PORTS, LOCAL_MODEL_DISPLAY_NAMES, getDisplayNameForGguf } from "../services/modelRegistry";
+import type { WeaviateService } from "../weaviate/service";
+import type { ProcessingMode, SlotType} from "../services/modelRegistry";
+import { ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, LOCAL_ROUTER_PORTS, getDisplayNameForGguf } from "../services/modelRegistry";
 import { defaultBackendConfig, defaultFrontendConfig, defaultSettings } from "../config/defaults";
 import { ingestionActive } from "../services/slotState";
-import { plan as planStack, type PlanResult } from "../services/ResourcePlanner";
+import { plan as planStack } from "../services/ResourcePlanner";
+import { logInfo } from "../services/PipelineLogger";
 
 /** Host of a provider's endpoint — "" for providers without a fixed URL (azure). */
 function providerHost(provider: string): string {
@@ -70,7 +72,7 @@ function initSlotState(): void {
     if (flash) slotState.flash = flash;
     if (brain) slotState.brain = brain;
     if (ocr)   slotState.ocr   = ocr;
-    console.log(`📋  slotState initialised from env.local — flash=${slotState.flash} brain=${slotState.brain} ocr=${slotState.ocr}`);
+    logInfo(`📋  slotState initialised from env.local — flash=${slotState.flash} brain=${slotState.brain} ocr=${slotState.ocr}`);
   } catch { /* ignore parse errors — fall back to defaults */ }
 }
 initSlotState();
@@ -209,7 +211,7 @@ export async function applyModelConfig(opts: {
     if (!alias && temp === undefined && ctx === undefined) continue;
 
     // Resolve GGUF from alias — if no alias given, use whatever is currently in slotState
-    let spec = alias ? resolveSwapModel(alias) : null;
+    const spec = alias ? resolveSwapModel(alias) : null;
     if (alias && !spec) {
       results.push({ slot: key, spawned: false, message: `Unknown model "${alias}" — skipped` });
       continue;
@@ -284,7 +286,7 @@ export async function applyModelConfig(opts: {
           envUpdates[envKey] = targetGguf;
           Object.assign(envUpdates, extraEnvKeys);
           if (targetMmproj) envUpdates["OCR_MMPROJ"] = targetMmproj;
-          console.log(`🔄  applyModelConfig (router ctrl): ${key}→:${targetPort}  ${label}`);
+          logInfo(`🔄  applyModelConfig (router ctrl): ${key}→:${targetPort}  ${label}`);
           results.push({
             slot: key, spawned: !!(ctrlBody.spawned),
             message: String(ctrlBody.message ?? `Swapping ${key} → ${label} via router control`),
@@ -341,7 +343,7 @@ export async function applyModelConfig(opts: {
       Object.assign(envUpdates, extraEnvKeys);
       if (targetMmproj) envUpdates["OCR_MMPROJ"] = targetMmproj;
 
-      console.log(`🔄  applyModelConfig: ${key}→:${targetPort}  ${label}  ctx=${effectiveCtx}  temp=${temp ?? "default"}  pid=${child.pid}`);
+      logInfo(`🔄  applyModelConfig: ${key}→:${targetPort}  ${label}  ctx=${effectiveCtx}  temp=${temp ?? "default"}  pid=${child.pid}`);
       results.push({
         slot:    key,
         spawned: true,
@@ -413,7 +415,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   });
 
   // POST /api/custom/toggle-mode
-  app.post("/api/custom/toggle-mode", ({ body, set }: any) => {
+  app.post("/api/custom/toggle-mode", ({ body, set }) => {
     const { mode } = body as { mode?: ProcessingMode };
 
     if (!mode || !["cloud", "local"].includes(mode)) {
@@ -424,7 +426,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     const previous = processingMode;
     processingMode = mode;
 
-    console.log(`\n🔄 Processing mode changed: ${previous} → ${processingMode}`);
+    logInfo(`\n🔄 Processing mode changed: ${previous} → ${processingMode}`);
 
     return {
       success: true,
@@ -475,7 +477,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   // Set AGENTS_SCRIPT env var for local bash execution, or SSH_AGENTS_CMD for remote GPU machines:
   //   AGENTS_SCRIPT=/workspace/enviria/local-ai/start_agents.sh          ← local / WSL
   //   SSH_AGENTS_CMD=ssh c01-ts /workspace/enviria/local-ai/start_agents.sh  ← remote over SSH
-  app.post("/api/custom/stack-mode", async ({ body, set }: any) => {
+  app.post("/api/custom/stack-mode", async ({ body, set }) => {
     const {
       mode,
       base_model,
@@ -554,7 +556,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     if (ocr_ctx           !== undefined) modelEnvOverrides["OCR_CTX"]    = String(ocr_ctx);
 
     if (Object.keys(modelEnvOverrides).length > 0) {
-      console.log("📦  Model overrides for stack restart:", modelEnvOverrides);
+      logInfo("📦  Model overrides for stack restart:", modelEnvOverrides);
     }
 
     const agentsScript     = process.env.AGENTS_SCRIPT;   // e.g. /workspace/enviria/local-ai/start_agents.sh
@@ -645,14 +647,14 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
         // SSH interprets each arg after the host as part of the remote command joined by spaces.
         // Passing a single string as the last arg causes SSH to run it verbatim in a remote shell.
         child = spawn(sshBin, [sshHost, remoteCmd], { detached: true, stdio: "ignore" });
-        console.log(`🔄 Stack restart via SSH: ${sshBin} ${sshHost} "${remoteCmd}"  pid=${child.pid}`);
+        logInfo(`🔄 Stack restart via SSH: ${sshBin} ${sshHost} "${remoteCmd}"  pid=${child.pid}`);
       } else {
         child = spawn("bash", [agentsScript!, mode], {
           detached: true,
           stdio:    "ignore",
           env:      spawnEnv,
         });
-        console.log(`🔄 Stack restart spawned: ${agentsScript} ${mode}  pid=${child.pid}`);
+        logInfo(`🔄 Stack restart spawned: ${agentsScript} ${mode}  pid=${child.pid}`);
       }
 
       // Catch async spawn errors (ENOENT, EACCES, etc.) — log but don't block.
@@ -963,8 +965,8 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
 
   // GET /api/custom/model-catalog?slot=ocr|flash|brain
   // Returns all downloadable models for a slot, with download status hints.
-  app.get("/api/custom/model-catalog", ({ query }: any) => {
-    const slot = (query?.slot as SlotType) || undefined;
+  app.get("/api/custom/model-catalog", ({ query }) => {
+    const slot = ((query as { slot?: string })?.slot as SlotType) || undefined;
     if (slot && !["flash", "brain", "ocr"].includes(slot)) {
       return { error: 'slot must be "flash", "brain", or "ocr"' };
     }
@@ -997,7 +999,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   //
   // Requires: SWAP_SCRIPT env var pointing to local-ai/swap_slot.sh on the GPU machine.
   //   For SSH-tunneled setups, use SSH_SWAP_CMD="ssh gpu-host /workspace/enviria/local-ai/swap_slot.sh"
-  app.post("/api/custom/swap-slot-model", ({ body, set }: any) => {
+  app.post("/api/custom/swap-slot-model", ({ body, set }) => {
     const { model, ctx_size } = body as { model?: string; ctx_size?: number };
     if (!model) {
       set.status = 400;
@@ -1026,7 +1028,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
       // No swap script configured — just update the in-memory state.
       // The alias routing already works (temp_router routes to :port), but the
       // physical GGUF won't change until manual restart.
-      console.log(`⚠️  swap-slot-model: No SWAP_SCRIPT/SSH_SWAP_CMD configured. Alias set to ${spec.alias} but physical GGUF unchanged.`);
+      logInfo(`⚠️  swap-slot-model: No SWAP_SCRIPT/SSH_SWAP_CMD configured. Alias set to ${spec.alias} but physical GGUF unchanged.`);
       return {
         success: true,
         alias: spec.alias,
@@ -1065,7 +1067,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
       }
       child.unref();
 
-      console.log(`🔄  swap-slot-model: Swapping ${spec.slot} slot to ${spec.label} (port ${spec.port}, pid=${child.pid})`);
+      logInfo(`🔄  swap-slot-model: Swapping ${spec.slot} slot to ${spec.label} (port ${spec.port}, pid=${child.pid})`);
 
       return {
         success: true,
@@ -1087,7 +1089,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   // Pure computation — returns PlanResult (fits, perSlot, remediations). No spawning.
   // Called by the frontend ModelMemoryBar on every dropdown/ctx change (debounced).
   // When stack_mode is provided, slots not active in that mode are excluded from the plan.
-  app.post("/api/custom/plan-stack", ({ body }: any) => {
+  app.post("/api/custom/plan-stack", ({ body }) => {
     const {
       flash, brain, ocr,
       flash_ctx, brain_ctx, ocr_ctx,
@@ -1150,7 +1152,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   // be called directly from the frontend when a model dropdown changes in local mode.
   // Resolves aliases → GGUFs, skips unchanged slots, calls swap_slot.sh only for
   // slots that actually changed, and persists the new choices to env.local.
-  app.post("/api/custom/apply-model-config", async ({ body, set }: any) => {
+  app.post("/api/custom/apply-model-config", async ({ body, set }) => {
     if (processingMode !== "local") {
       set.status = 400;
       return { success: false, error: "apply-model-config is only meaningful in local mode" };
@@ -1175,9 +1177,9 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
 
   // DELETE /api/custom/delete/:collection_name
   // Mirrors remote/features/delete_collection.py
-  app.delete("/api/custom/delete/:collection_name", async ({ params, set }: any) => {
+  app.delete("/api/custom/delete/:collection_name", async ({ params, set }) => {
     const { collection_name } = params;
-    console.log(`\n🗑️  CUSTOM DELETE COLLECTION: ${collection_name}`);
+    logInfo(`\n🗑️  CUSTOM DELETE COLLECTION: ${collection_name}`);
 
     try {
       // 1. Delete the Analysis metadata object
@@ -1189,7 +1191,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
       // 3. Delete the actual Weaviate data class (all vectors/objects)
       await weaviateService.deleteWeaviateClass(collection_name).catch(() => null);
 
-      console.log(`✅ Collection deleted: ${collection_name}`);
+      logInfo(`✅ Collection deleted: ${collection_name}`);
       // Return status:"success" to match the frontend check in deleteCollection.ts
       return { status: "success", message: `Collection "${collection_name}" deleted`, deleted: collection_name, error: "" };
     } catch (error) {
@@ -1203,7 +1205,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   // POST /api/default_config
   // Returns system defaults merged with any request body overrides.
   // Mirrors the config shape expected by the frontend importer.
-  app.post("/api/default_config", ({ body }: any) => {
+  app.post("/api/default_config", ({ body }) => {
     const overrides = (body as Record<string, unknown>) ?? {};
 
     const defaults = {

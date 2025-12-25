@@ -28,10 +28,10 @@ import { toolLabel, leafNodeId, type GraphNode, type GraphPayload, type EdgePayl
 import { retrievalQuery } from "./services/queryContext";
 import { preprocessFile } from "./services/ingestion/FilePreprocessor";
 import { analyseCollection } from "./services/CollectionAnalysisService";
-import { EmbeddingService, embeddingService } from "./services/EmbeddingService";
+import { EmbeddingService } from "./services/EmbeddingService";
 import { setIngestionActive } from "./services/slotState";
 import type { ProcessingMode } from "./services/modelRegistry";
-import { LOCAL_ROUTER_BASE_URL, resolveLocalModel, resolveCloudModel, resolveEmbedModel, resolveModelEndpoint, getMaxOutputTokens, LOCAL_EMBED_MODELS, CLOUD_EMBED_MODELS } from "./services/modelRegistry";
+import { resolveEmbedModel, resolveModelEndpoint, getMaxOutputTokens, LOCAL_EMBED_MODELS, CLOUD_EMBED_MODELS } from "./services/modelRegistry";
 import type { ModelEndpoint } from "./services/modelRegistry";
 import {
   defaultBackendConfig,
@@ -42,7 +42,7 @@ import type { FrontendConfig } from "./config/defaults";
 
 import prisma from "./services/prisma";
 import { toWeaviateClassName } from "./services/collectionNameUtils";
-import { plog, plogSection, fmtBytes, b64Bytes } from "./services/PipelineLogger";
+import { plog, plogSection, fmtBytes, b64Bytes, logInfo } from "./services/PipelineLogger";
 import { detectLocale, getMessages } from "./locales";
 import { isSuperAdminEmail } from "./middleware/super-admin";
 import { consumeGuestMessage, clientIp } from "./services/guestQuota";
@@ -85,18 +85,18 @@ function buildConversationMessages(
 // BACKEND SETUP
 // ============================================
 
-console.log("\n📡 BACKEND STARTING UP");
-console.log("============================================================");
-console.log("🔗 Connecting to Weaviate...");
+logInfo("\n📡 BACKEND STARTING UP");
+logInfo("============================================================");
+logInfo("🔗 Connecting to Weaviate...");
 
 // Initialize Weaviate
 weaviateService.initializeSchema().then(() => {
-  console.log("✅ SCHEMA INITIALIZATION COMPLETE");
-  console.log("✅ Weaviate ready");
-  console.log("============================================================");
+  logInfo("✅ SCHEMA INITIALIZATION COMPLETE");
+  logInfo("✅ Weaviate ready");
+  logInfo("============================================================");
 }).catch(err => {
   console.error("❌ Weaviate initialization failed:", err);
-  console.log("⚠️  Backend starting anyway, but Weaviate operations will fail");
+  logInfo("⚠️  Backend starting anyway, but Weaviate operations will fail");
 });
 
 // ─── Chart-building helper ────────────────────────────────────────────────
@@ -222,8 +222,25 @@ function toDocumentPayload(
 // ─── Collection list mapper ───────────────────────────────────────────────
 // Shared by /collections/:user_id/list and /guest/collections so both the
 // signed-in tenant view and the guest showcase render identical payloads.
-function formatCollectionList(collections: any[]): Record<string, unknown>[] {
-  return collections.map((col: any) => {
+/** A stored Collection row as returned by WeaviateService.getTenantCollections. */
+interface CollectionListRow {
+  uuid?: string;
+  name?: string;
+  weaviate_collection_name?: string;
+  record_count?: number;
+  status?: string;
+  embedder_model?: string;
+  embedder_provider?: string;
+  metadata_json?: string;
+  created_at?: string;
+  [key: string]: unknown;
+}
+
+/** Inbound WebSocket message payload — parsed JSON of unknown shape. */
+type WsInbound = Record<string, unknown>;
+
+function formatCollectionList(collections: CollectionListRow[]): Record<string, unknown>[] {
+  return collections.map((col) => {
     let embedModel = col.embedder_model || "";
     const embedProvider = col.embedder_provider || "";
     // Fallback: extract from metadata_json if the direct field is empty
@@ -271,7 +288,7 @@ const app = new Elysia()
     const msg = getMessages(locale);
     
     try {
-      const { email, password, company_name } = body as any;
+      const { email, password, company_name } = body;
 
       // Validate input
       if (!email || !password) {
@@ -401,7 +418,7 @@ const app = new Elysia()
     const msg = getMessages(locale);
     
     try {
-      const { email, password } = body as any;
+      const { email, password } = body;
 
       // Validate input
       if (!email || !password) {
@@ -536,7 +553,7 @@ const app = new Elysia()
     try {
       const { user_id } = params;
 
-      console.log(`\n🔧 INITIALIZING USER: ${user_id}`);
+      logInfo(`\n🔧 INITIALIZING USER: ${user_id}`);
 
       // Check if user exists in PostgreSQL
       const user = await prisma.user.findUnique({
@@ -544,7 +561,7 @@ const app = new Elysia()
       });
 
       if (user) {
-        console.log(`✅ User found in PostgreSQL: ${user.email}`);
+        logInfo(`✅ User found in PostgreSQL: ${user.email}`);
         
         // Real authenticated user - get their tenants from Weaviate
         let userTenants = await weaviateService.getUserTenants(user_id);
@@ -562,12 +579,12 @@ const app = new Elysia()
               where: { id: user_id },
               data: { tenantId: tenantId },
             });
-            console.log(`✅ Updated PostgreSQL user with tenantId: ${tenantId}`);
+            logInfo(`✅ Updated PostgreSQL user with tenantId: ${tenantId}`);
           }
 
           const tenantName = user.name || user.email.split("@")[0];
           await weaviateService.createTenant(tenantId, tenantName, user.id);
-          console.log(`✅ Created tenant in Weaviate: ${tenantId}`);
+          logInfo(`✅ Created tenant in Weaviate: ${tenantId}`);
 
           const adminRoleId = `role-admin-${tenantId}`;
           await weaviateService.createRole(adminRoleId, tenantId, "admin", [
@@ -586,19 +603,19 @@ const app = new Elysia()
             name: "Default Config",
             is_default: true,
           });
-          console.log(`✅ Created default config: ${defaultConfigId}`);
+          logInfo(`✅ Created default config: ${defaultConfigId}`);
 
           userTenants = await weaviateService.getUserTenants(user_id);
           primaryTenant = userTenants?.[0];
         }
 
         if (primaryTenant) {
-          console.log(`✅ User initialized with tenant: ${primaryTenant.tenant_id}`);
+          logInfo(`✅ User initialized with tenant: ${primaryTenant.tenant_id}`);
 
           // Load the user's default config
           const tenantId = primaryTenant.tenant_id;
           const configs = await weaviateService.getTenantConfigs(tenantId);
-          const defaultConfigMeta = configs.find((c: any) => c.is_default) || configs[0];
+          const defaultConfigMeta = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
           
           let backendCfg = defaultBackendConfig(
             defaultConfigMeta?.uuid || `config-${tenantId}-default`
@@ -670,14 +687,14 @@ const app = new Elysia()
   .post("/init/tree/:user_id/:conversation_id", async ({ params, body, weaviateService, set }) => {
     try {
       const { user_id, conversation_id } = params;
-      const requestData = body as any;
+      const requestData = body;
 
-      console.log(`\n🌳 INITIALIZING TREE FOR CONVERSATION: ${conversation_id}`);
-      console.log(`   User: ${user_id}`);
-      console.log(`   Low memory: ${requestData?.low_memory || false}`);
+      logInfo(`\n🌳 INITIALIZING TREE FOR CONVERSATION: ${conversation_id}`);
+      logInfo(`   User: ${user_id}`);
+      logInfo(`   Low memory: ${requestData?.low_memory || false}`);
 
       // Get user's tenant to verify access
-      let userTenants = await weaviateService.getUserTenants(user_id);
+      const userTenants = await weaviateService.getUserTenants(user_id);
       let tenantId: string | null = userTenants?.[0]?.tenant_id ?? null;
 
       // Fallback: if Weaviate has no tenant for this user, check PostgreSQL
@@ -687,7 +704,7 @@ const app = new Elysia()
         const pgUser = await prisma.user.findUnique({ where: { id: user_id } });
         if (pgUser?.tenantId) {
           tenantId = pgUser.tenantId;
-          console.log(`[init/tree] Resolved tenantId from PostgreSQL: ${tenantId}`);
+          logInfo(`[init/tree] Resolved tenantId from PostgreSQL: ${tenantId}`);
         }
       }
 
@@ -696,7 +713,7 @@ const app = new Elysia()
         // tree itself is tenant-independent, so let guests create conversations
         // against the showcase tenant instead of refusing outright.
         tenantId = await weaviateService.getShowcaseTenantId();
-        if (tenantId) console.log(`[init/tree] Guest session — using showcase tenant: ${tenantId}`);
+        if (tenantId) logInfo(`[init/tree] Guest session — using showcase tenant: ${tenantId}`);
       }
 
       if (!tenantId) {
@@ -708,7 +725,7 @@ const app = new Elysia()
           tree: null,
         };
       }
-      console.log(`✅ User authenticated with tenant: ${tenantId}`);
+      logInfo(`✅ User authenticated with tenant: ${tenantId}`);
 
       // Return a DecisionTreeNode tree that matches frontend/app/types/objects.ts DecisionTreeNode
       // Mirrors the tree structure returned by remote/elysia init/tree/:user_id/:conversation_id
@@ -837,7 +854,7 @@ const app = new Elysia()
         },
       };
 
-      console.log(`✅ Tree initialized for conversation`);
+      logInfo(`✅ Tree initialized for conversation`);
 
       return {
         conversation_id: conversation_id,
@@ -872,7 +889,7 @@ const app = new Elysia()
       const locale = detectLocale(headers["accept-language"]);
       const msg = getMessages(locale);
 
-      console.log(`\n📋 FETCHING COLLECTIONS FOR USER: ${user_id}`);
+      logInfo(`\n📋 FETCHING COLLECTIONS FOR USER: ${user_id}`);
 
       // Get user's tenants from Weaviate
       const userTenants = await weaviateService.getUserTenants(user_id);
@@ -888,12 +905,12 @@ const app = new Elysia()
 
       // Get primary tenant (first one)
       const primaryTenantId = userTenants[0].tenant_id;
-      console.log(`✅ User belongs to tenant: ${primaryTenantId}`);
+      logInfo(`✅ User belongs to tenant: ${primaryTenantId}`);
 
       // Get all collections for this tenant from Weaviate
       const collections = await weaviateService.getTenantCollections(primaryTenantId);
       
-      console.log(`✅ Found ${collections.length} collections`);
+      logInfo(`✅ Found ${collections.length} collections`);
 
       return {
         success: true,
@@ -921,9 +938,9 @@ const app = new Elysia()
         return { success: true, collections: [], message: msg.auth.userHasNoTenants };
       }
 
-      console.log(`\n📋 FETCHING GUEST COLLECTIONS FROM TENANT: ${showcaseTenantId}`);
+      logInfo(`\n📋 FETCHING GUEST COLLECTIONS FROM TENANT: ${showcaseTenantId}`);
       const collections = await weaviateService.getTenantCollections(showcaseTenantId);
-      console.log(`✅ Found ${collections.length} guest collections`);
+      logInfo(`✅ Found ${collections.length} guest collections`);
 
       return {
         success: true,
@@ -959,7 +976,7 @@ const app = new Elysia()
   .get("/user/config/:user_id/list", async ({ params, weaviateService, set }) => {
     try {
       const { user_id } = params;
-      console.log(`\n📋 FETCHING CONFIGS FOR USER: ${user_id}`);
+      logInfo(`\n📋 FETCHING CONFIGS FOR USER: ${user_id}`);
 
       const userTenants = await weaviateService.getUserTenants(user_id);
       if (!userTenants || userTenants.length === 0) {
@@ -969,7 +986,7 @@ const app = new Elysia()
       const tenantId = userTenants[0].tenant_id;
       const configs = await weaviateService.getTenantConfigs(tenantId);
 
-      const formattedConfigs = configs.map((cfg: any) => ({
+      const formattedConfigs = configs.map((cfg: { uuid?: string; config_name?: string; is_default?: boolean; updated_at?: string }) => ({
         config_id: cfg.uuid,
         name: cfg.config_name || "Default Configuration",
         default: cfg.is_default ?? false,
@@ -978,7 +995,7 @@ const app = new Elysia()
 
       // Deduplicate by config_id
       const seen = new Set();
-      const unique = formattedConfigs.filter((c: any) => {
+      const unique = formattedConfigs.filter((c) => {
         if (seen.has(c.config_id)) return false;
         seen.add(c.config_id);
         return true;
@@ -997,7 +1014,7 @@ const app = new Elysia()
   .get("/user/config/:user_id", async ({ params, weaviateService, set }) => {
     try {
       const { user_id } = params;
-      console.log(`\n📖 FETCHING CURRENT CONFIG FOR USER: ${user_id}`);
+      logInfo(`\n📖 FETCHING CURRENT CONFIG FOR USER: ${user_id}`);
 
       const userTenants = await weaviateService.getUserTenants(user_id);
       if (!userTenants || userTenants.length === 0) {
@@ -1008,7 +1025,7 @@ const app = new Elysia()
 
       const tenantId = userTenants[0].tenant_id;
       const configs = await weaviateService.getTenantConfigs(tenantId);
-      const defaultMeta = configs.find((c: any) => c.is_default) || configs[0];
+      const defaultMeta = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
 
       if (defaultMeta?.uuid) {
         const loaded = await weaviateService.getTenantConfig(defaultMeta.uuid);
@@ -1032,8 +1049,8 @@ const app = new Elysia()
   // Get single config by ID
   .get("/user/config/:user_id/:config_id", async ({ params, weaviateService, set }) => {
     try {
-      const { user_id, config_id } = params;
-      console.log(`\n📖 FETCHING CONFIG: ${config_id}`);
+      const { config_id } = params;
+      logInfo(`\n📖 FETCHING CONFIG: ${config_id}`);
 
       const loaded = await weaviateService.getTenantConfig(config_id);
       if (!loaded) {
@@ -1055,7 +1072,7 @@ const app = new Elysia()
   .get("/user/config/:user_id/:config_id/load", async ({ params, weaviateService, set }) => {
     try {
       const { user_id, config_id } = params;
-      console.log(`\n📖 LOADING CONFIG: ${config_id} for user: ${user_id}`);
+      logInfo(`\n📖 LOADING CONFIG: ${config_id} for user: ${user_id}`);
 
       const loaded = await weaviateService.getTenantConfig(config_id);
       if (!loaded) {
@@ -1076,14 +1093,15 @@ const app = new Elysia()
   // Save/update config
   .post("/user/config/:user_id/:config_id", async ({ params, body, weaviateService, prisma, set }) => {
     try {
-      let { user_id, config_id } = params;
-      const data = body as any;
+      const { user_id } = params;
+      let { config_id } = params;
+      const data = body;
 
       if (!config_id || config_id === "undefined" || config_id === "null") {
         config_id = `config-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
       }
 
-      console.log(`\n💾 SAVING CONFIG: ${config_id} FOR USER: ${user_id}`);
+      logInfo(`\n💾 SAVING CONFIG: ${config_id} FOR USER: ${user_id}`);
 
       let userTenants = await weaviateService.getUserTenants(user_id);
 
@@ -1093,7 +1111,7 @@ const app = new Elysia()
           set.status = 404;
           return { success: false, error: "User not found", config: null, frontend_config: null, warnings: [] };
         }
-        let tenantId = user.tenantId || `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+        const tenantId = user.tenantId || `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         if (!user.tenantId) {
           await prisma.user.update({ where: { id: user_id }, data: { tenantId } });
         }
@@ -1149,7 +1167,7 @@ const app = new Elysia()
             .then((swaps) => {
               const changed = swaps.filter(r => r.spawned).map(r => r.slot);
               if (changed.length > 0)
-                console.log(`🔄  Config save triggered model swap: [${changed.join(", ")}]`);
+                logInfo(`🔄  Config save triggered model swap: [${changed.join(", ")}]`);
             })
             .catch((e) => console.warn("⚠️  applyModelConfig after config save failed:", e));
         }
@@ -1181,7 +1199,7 @@ const app = new Elysia()
     try {
       const { user_id } = params;
       const newConfigId = `config-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-      console.log(`\n✨ CREATING NEW CONFIG: ${newConfigId} FOR USER: ${user_id}`);
+      logInfo(`\n✨ CREATING NEW CONFIG: ${newConfigId} FOR USER: ${user_id}`);
 
       const userTenants = await weaviateService.getUserTenants(user_id);
       if (!userTenants || userTenants.length === 0) {
@@ -1216,7 +1234,7 @@ const app = new Elysia()
   .delete("/user/config/:user_id/:config_id", async ({ params, weaviateService, set }) => {
     try {
       const { user_id, config_id } = params;
-      console.log(`\n🗑️  DELETING CONFIG: ${config_id} FOR USER: ${user_id}`);
+      logInfo(`\n🗑️  DELETING CONFIG: ${config_id} FOR USER: ${user_id}`);
 
       await weaviateService.deleteTenantConfig(config_id);
       return { success: true, error: "", warnings: [] };
@@ -1242,7 +1260,7 @@ const app = new Elysia()
 
       const tenantId = userTenants[0].tenant_id;
       const configs = await weaviateService.getTenantConfigs(tenantId);
-      const defaultMeta = configs.find((c: any) => c.is_default) || configs[0];
+      const defaultMeta = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
 
       if (!defaultMeta?.uuid) {
         set.status = 404;
@@ -1253,7 +1271,7 @@ const app = new Elysia()
         id: defaultMeta.uuid,
         tenant_id: tenantId,
         user_id,
-        frontend: body as Partial<import("./config/defaults").FrontendConfig>,
+        frontend: body as Partial<FrontendConfig>,
       });
 
       return { error: "" };
@@ -1291,7 +1309,7 @@ const app = new Elysia()
   .get("/db/:user_id/saved_trees", async ({ params, weaviateService, set }) => {
     try {
       const { user_id } = params;
-      console.log(`\n🌳 FETCHING SAVED TREES FOR USER: ${user_id}`);
+      logInfo(`\n🌳 FETCHING SAVED TREES FOR USER: ${user_id}`);
 
       // Get user's tenant — guests fall back to the showcase tenant
       const tenantId = await weaviateService.resolveTenantForUser(user_id);
@@ -1302,7 +1320,7 @@ const app = new Elysia()
       }
       const trees = await weaviateService.getSavedTrees(user_id, tenantId);
 
-      console.log(`✅ Found ${Object.keys(trees).length} saved trees`);
+      logInfo(`✅ Found ${Object.keys(trees).length} saved trees`);
       return { trees, error: "" };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get saved trees";
@@ -1316,11 +1334,11 @@ const app = new Elysia()
   .get("/db/:user_id/load_tree/:conversation_id", async ({ params, weaviateService, set }) => {
     try {
       const { user_id, conversation_id } = params;
-      console.log(`\n📖 LOADING TREE: ${conversation_id} FOR USER: ${user_id}`);
+      logInfo(`\n📖 LOADING TREE: ${conversation_id} FOR USER: ${user_id}`);
 
       const rebuild = await weaviateService.loadTree(user_id, conversation_id);
 
-      console.log(`✅ Tree loaded with ${rebuild.length} messages`);
+      logInfo(`✅ Tree loaded with ${rebuild.length} messages`);
       return { rebuild, error: "" };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load tree";
@@ -1334,8 +1352,8 @@ const app = new Elysia()
   .post("/db/:user_id/save_tree/:conversation_id", async ({ params, body, weaviateService, set }) => {
     try {
       const { user_id, conversation_id } = params;
-      const data = body as any;
-      console.log(`\n💾 SAVING TREE: ${conversation_id} FOR USER: ${user_id}`);
+      const data = (body ?? {}) as { title?: string; rebuild?: unknown[]; tree_data?: unknown[] };
+      logInfo(`\n💾 SAVING TREE: ${conversation_id} FOR USER: ${user_id}`);
 
       // Get user's tenant — guests persist under the showcase tenant, keyed by
       // their device fingerprint, so their history never leaks between visitors.
@@ -1354,7 +1372,7 @@ const app = new Elysia()
         data?.rebuild || data?.tree_data || []
       );
 
-      console.log(`✅ Tree saved`);
+      logInfo(`✅ Tree saved`);
       return { error: "" };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to save tree";
@@ -1368,11 +1386,11 @@ const app = new Elysia()
   .delete("/db/:user_id/delete_tree/:conversation_id", async ({ params, weaviateService, set }) => {
     try {
       const { user_id, conversation_id } = params;
-      console.log(`\n🗑️  DELETING TREE: ${conversation_id} FOR USER: ${user_id}`);
+      logInfo(`\n🗑️  DELETING TREE: ${conversation_id} FOR USER: ${user_id}`);
 
       await weaviateService.deleteTree(user_id, conversation_id);
 
-      console.log(`✅ Tree deleted`);
+      logInfo(`✅ Tree deleted`);
       return { error: "" };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to delete tree";
@@ -1516,16 +1534,16 @@ const app = new Elysia()
       const hb = setInterval(() => {
         try { ws.send(JSON.stringify({ type: "heartbeat" })); } catch { clearInterval(hb); }
       }, 55_000);
-      (ws as any)._hb = hb;
+      (ws as { _hb?: ReturnType<typeof setInterval> })._hb = hb;
     },
     async message(ws, message) {
       const send = (msg: object) => {
         try { ws.send(JSON.stringify(msg)); } catch { /* client disconnected */ }
       };
 
-      let data: any;
+      let data: WsInbound;
       try {
-        data = typeof message === "string" ? JSON.parse(message) : message;
+        data = (typeof message === "string" ? JSON.parse(message) : message) as WsInbound;
       } catch {
         send({ type: "error", id: "", user_id: "", conversation_id: "", query_id: "", payload: { text: "Invalid JSON" } });
         return;
@@ -1534,7 +1552,7 @@ const app = new Elysia()
       // Legacy brain_context path — pre-existing pipeline that pre-fetches
       // Weaviate results client-side and sends them here for system-message building.
       if (Array.isArray(data?.weaviate_results)) {
-        const results: EnvRecord[] = data.weaviate_results;
+        const results = data.weaviate_results as EnvRecord[];
         send({ type: "brain_context", status: "success", system_message: buildSystemMessage(results), record_count: results.length });
         return;
       }
@@ -1546,7 +1564,7 @@ const app = new Elysia()
         return;
       }
 
-      const { user_id, conversation_id, query_id, query, collection_names: request_collection_names = [], route = "", mimick = false, tree_index: treeIdx = 0, processing_mode: msgMode, locale = "" } = data as {
+      const { user_id, conversation_id, query_id, query, collection_names: request_collection_names = [], tree_index: treeIdx = 0, processing_mode: msgMode, locale = "" } = data as {
         user_id: string;
         conversation_id: string;
         query_id: string;
@@ -1574,7 +1592,7 @@ const app = new Elysia()
         const scopeTenant = await weaviateService.resolveTenantForUser(user_id);
         if (scopeTenant) {
           const visible: string[] = (await weaviateService.getTenantCollections(scopeTenant))
-            .map((c: any) => c.weaviate_collection_name || c.name)
+            .map((c: { weaviate_collection_name?: string; name?: string }) => c.weaviate_collection_name || c.name || "")
             .filter(Boolean);
           const visibleSet = new Set(visible);
           const kept = collection_names.filter((n) => visibleSet.has(n));
@@ -1583,7 +1601,7 @@ const app = new Elysia()
             console.warn(`[query] dropping ${dropped.length} collection(s) not visible to ${user_id}: ${dropped.join(", ")}`);
           }
           if (kept.length === 0 && visible.length > 0) {
-            console.log(`[query] no usable collection selected — defaulting to all ${visible.length} visible: ${visible.join(", ")}`);
+            logInfo(`[query] no usable collection selected — defaulting to all ${visible.length} visible: ${visible.join(", ")}`);
             collection_names = visible;
           } else {
             collection_names = kept;
@@ -1643,7 +1661,7 @@ const app = new Elysia()
           !!knownUser &&
           String(knownUser.status || "APPROVED").toUpperCase() === "APPROVED";
         if (!approved) {
-          const ip = clientIp((ws as any)?.data?.request?.headers);
+          const ip = clientIp((ws as { data?: { request?: { headers?: unknown } } })?.data?.request?.headers);
           const quota = await consumeGuestMessage({ prisma, fingerprint: user_id, ip });
           if (!quota.allowed) {
             plog("GUEST_LIMIT", { used: quota.used, limit: quota.limit, scope: quota.scope }, "warn");
@@ -1700,7 +1718,7 @@ const app = new Elysia()
         const tenantId = await weaviateService.resolveTenantForUser(user_id);
         if (tenantId) {
           const configs = await weaviateService.getTenantConfigs(tenantId);
-          const defaultCfg = configs.find((c: any) => c.is_default) || configs[0];
+          const defaultCfg = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
           if (defaultCfg?.uuid) {
             const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
             rawSettings = loaded?.backend?.settings as Record<string, unknown> | undefined;
@@ -1758,7 +1776,7 @@ const app = new Elysia()
         conversationHistory = Array.isArray(turns) ? turns : [];
         conversationHistoryText = conversationHistory
           .slice(-4)
-          .map((t: any) => `${t?.role ?? "user"}: ${t?.content ?? ""}`)
+          .map((t) => `${t?.role ?? "user"}: ${t?.content ?? ""}`)
           .filter(Boolean)
           .join("\n");
       } catch { /* non-fatal */ }
@@ -2169,7 +2187,7 @@ const app = new Elysia()
         const chatBudget = isLocalProvider ? 2048 : 4096;
         const chatMaxTokens = getMaxOutputTokens(complexEp.model, "chat", chatBudget);
         const contextRecordCount = envRecords.length;
-        const contextChars = envRecords.reduce((s, r) => s + String((r as any).content ?? "").length, 0);
+        const contextChars = envRecords.reduce((s, r) => s + String(r.content ?? "").length, 0);
 
         plog("LLM_CALL_START", {
           model: complexEp.model,
@@ -2248,7 +2266,7 @@ const app = new Elysia()
         const decoder = new TextDecoder();
         let buffer = "";
 
-        while (true) {
+        for (;;) {
           armLlmTimeout(120_000); // idle: only abort when the stream truly stalls
           const { done, value } = await reader.read();
           if (done) break;
@@ -2447,7 +2465,7 @@ const app = new Elysia()
       // query, so the sidebar showed a truncated sentence ("chi ha vinto il")
       // that also changed on every turn.
       let storedTitle = "";
-      let previousTurns: any[] = [];
+      let previousTurns: unknown[] = [];
       try {
         const meta = await weaviateService.loadConversationMeta(user_id, conversation_id);
         storedTitle = meta.title ?? "";
@@ -2577,7 +2595,8 @@ const app = new Elysia()
     },
     close(ws) {
       // Clear heartbeat timer to prevent memory leak
-      if ((ws as any)._hb) clearInterval((ws as any)._hb);
+      const wsHb = (ws as { _hb?: ReturnType<typeof setInterval> })._hb;
+      if (wsHb) clearInterval(wsHb);
     },
   })
 
@@ -2594,9 +2613,9 @@ const app = new Elysia()
         try { ws.send(JSON.stringify(msg)); } catch { /* client disconnected */ }
       };
 
-      let data: any;
+      let data: WsInbound;
       try {
-        data = typeof message === "string" ? JSON.parse(message) : message;
+        data = (typeof message === "string" ? JSON.parse(message) : message) as WsInbound;
       } catch {
         // For websockets, use English by default (locale can be sent in message payload)
         send({ type: "error", message: "Invalid JSON" });
@@ -2604,7 +2623,7 @@ const app = new Elysia()
       }
 
       // Extract locale from message if provided, default to 'en'
-      const wsLocale = detectLocale(data?.locale);
+      const wsLocale = detectLocale(data?.locale as string | undefined);
       const wsMsg = getMessages(wsLocale);
 
       // ── Approval gate for ingestion ────────────────────────────────────
@@ -2644,7 +2663,7 @@ const app = new Elysia()
         // Sanitize to a valid Weaviate class name (must start [A-Z], only [A-Za-z0-9_])
         const collection_name = toWeaviateClassName(raw_collection_name || "");
         if (!raw_collection_name || collection_name !== raw_collection_name) {
-          console.log(`[WS process_collection] Sanitized collection name: "${raw_collection_name}" → "${collection_name}"`);
+          logInfo(`[WS process_collection] Sanitized collection name: "${raw_collection_name}" → "${collection_name}"`);
         }
 
         plogSection("INGESTION PIPELINE START");
@@ -2670,7 +2689,7 @@ const app = new Elysia()
             const pgUser = await prisma.user.findUnique({ where: { id: ingest_user_id } });
             if (pgUser?.tenantId) {
               resolvedTenantId = pgUser.tenantId;
-              console.log(`[WS process_collection] Resolved tenantId from Postgres: ${resolvedTenantId}`);
+              logInfo(`[WS process_collection] Resolved tenantId from Postgres: ${resolvedTenantId}`);
             }
           } catch (pgErr) {
             console.warn("[WS process_collection] Postgres tenantId lookup failed:", (pgErr as Error).message);
@@ -2683,11 +2702,11 @@ const app = new Elysia()
             if (tenants.length > 0) {
               const weaviateTenantId: string = tenants[0].tenant_id;
               resolvedTenantId = weaviateTenantId; // Weaviate value wins if available
-              console.log(`[WS process_collection] Resolved tenantId from Weaviate: ${resolvedTenantId}`);
+              logInfo(`[WS process_collection] Resolved tenantId from Weaviate: ${resolvedTenantId}`);
               plog("TENANT_RESOLVED", { method: "weaviate", tenantId: resolvedTenantId });
               // Load tenant settings regardless of mode — local mode needs them too
               const configs = await weaviateService.getTenantConfigs(weaviateTenantId);
-              const defaultCfg = configs.find((c: any) => c.is_default) || configs[0];
+              const defaultCfg = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
               if (defaultCfg?.uuid) {
                 const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
                 const settings = loaded?.backend?.settings as Record<string, unknown> | undefined;
@@ -2781,7 +2800,7 @@ const app = new Elysia()
             );
             if (detected) {
               resolvedContext = detected;
-              console.log(`[WS process_collection] Auto-detected context: "${detected}"`);
+              logInfo(`[WS process_collection] Auto-detected context: "${detected}"`);
             }
           } catch (ctxErr) {
             console.warn("[WS process_collection] Context detection failed (non-fatal):", (ctxErr as Error).message);
@@ -2809,7 +2828,7 @@ const app = new Elysia()
             );
             if (detected) {
               resolvedContext = detected;
-              console.log(`[WS process_collection] Auto-detected context (local): "${detected}"`);
+              logInfo(`[WS process_collection] Auto-detected context (local): "${detected}"`);
             }
           } catch (ctxErr) {
             console.warn("[WS process_collection] Local context detection failed (non-fatal):", (ctxErr as Error).message);
@@ -2826,7 +2845,7 @@ const app = new Elysia()
           for (const rawFile of files) {
             try {
               const buf = Buffer.from(rawFile.content_b64, "base64");
-              const safeName = rawFile.filename.replace(/[^a-zA-Z0-9._\-]/g, "_");
+              const safeName = rawFile.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
               await Bun.write(`${uploadsDir}/${safeName}`, buf);
             } catch (saveErr) {
               console.warn(`[WS process_collection] Could not save original file "${rawFile.filename}" (non-fatal):`, (saveErr as Error).message);
@@ -3140,10 +3159,10 @@ const app = new Elysia()
             if (insertRes.ok) {
               const results = await insertRes.json();
               if (Array.isArray(results)) {
-                storedCount = results.filter((r: any) => r.id || r.result?.status === "SUCCESS").length;
+                storedCount = results.filter((r: { id?: unknown; result?: { status?: string } }) => r.id || r.result?.status === "SUCCESS").length;
                 if (storedCount === 0 && results.length > 0) storedCount = results.length;
               } else {
-                const inner = (results as any)?.results;
+                const inner = (results as { results?: unknown })?.results;
                 storedCount = Array.isArray(inner) ? inner.length : allRecords.length;
               }
               plog("WEAVIATE_INSERT_DONE", { class: collection_name, stored: storedCount, attempted: batchObjects.length, durationMs: Date.now() - insertTs });
@@ -3210,7 +3229,7 @@ const app = new Elysia()
                 .withId(existingCol._additional.id)
                 .withProperties({ record_count: (prevMeta.record_count as number ?? 0) + storedCount, metadata_json: JSON.stringify(mergedMeta), updated_at: new Date().toISOString() })
                 .do();
-              console.log(`[WS process_collection] Existing collection updated (no duplicate created): ${collection_name} (id: ${collectionId})`);
+              logInfo(`[WS process_collection] Existing collection updated (no duplicate created): ${collection_name} (id: ${collectionId})`);
             } else {
               // New collection — create the registry entry
               collectionId = `collection-${Date.now()}-${collection_name}`;
@@ -3225,14 +3244,14 @@ const app = new Elysia()
                 vector_field: "vector",
                 metadata_json: JSON.stringify(richMetadata),
               });
-              console.log(`[WS process_collection] New collection created: ${collection_name} (id: ${collectionId})`);
+              logInfo(`[WS process_collection] New collection created: ${collection_name} (id: ${collectionId})`);
             }
             await weaviateService.updateCollectionRecordCount(collectionId, storedCount);
 
             // Store a basic Analysis placeholder immediately so the collection is visible
             const schemaRes = await fetch(`${weaviateUrl}/v1/schema/${collection_name}`);
             const schemaData = schemaRes.ok ? await schemaRes.json() : null;
-            const fieldInfo = (schemaData?.properties || []).map((p: any) => ({
+            const fieldInfo = (schemaData?.properties || []).map((p: { name?: string; dataType?: unknown; description?: string }) => ({
               name: p.name, dataType: p.dataType, description: p.description || "",
             }));
             await weaviateService.storeAnalysis({
@@ -3249,7 +3268,7 @@ const app = new Elysia()
             await weaviateService.updateCollectionStatus(collection_name, "analyzed")
               .catch((e: Error) => console.warn("[WS] updateCollectionStatus failed (non-fatal):", e.message));
 
-            console.log(`[WS process_collection] Collection metadata registered: ${collection_name} (tenant: ${resolvedTenantId}, records: ${storedCount})`);
+            logInfo(`[WS process_collection] Collection metadata registered: ${collection_name} (tenant: ${resolvedTenantId}, records: ${storedCount})`);
             plog("METADATA_REGISTERED", {
               collection: collection_name,
               tenant: resolvedTenantId,
@@ -3281,9 +3300,9 @@ const app = new Elysia()
         // analyseCollection path as the manual Re-Analyze button.
         // send() calls inside it will silently fail if the WS is already closed.
         if (storedCount > 0) {
-          (async () => {
+          void (async () => {
             try {
-              console.log(`[WS process_collection] Launching background LLM analysis for "${collection_name}"…`);
+              logInfo(`[WS process_collection] Launching background LLM analysis for "${collection_name}"…`);
               await analyseCollection({
                 weaviateService,
                 collectionName: collection_name,
@@ -3293,11 +3312,11 @@ const app = new Elysia()
                   // Progress from analysis goes to console only — WS may already be closed
                   const m = msg as Record<string, unknown>;
                   if (m.type !== "progress") {
-                    console.log(`[BG analysis] ${JSON.stringify(m).slice(0, 120)}`);
+                    logInfo(`[BG analysis] ${JSON.stringify(m).slice(0, 120)}`);
                   }
                 },
               });
-              console.log(`[WS process_collection] Background LLM analysis complete for "${collection_name}"`);
+              logInfo(`[WS process_collection] Background LLM analysis complete for "${collection_name}"`);
             } catch (bgErr) {
               console.warn(`[WS process_collection] Background LLM analysis failed for "${collection_name}" (non-fatal):`, (bgErr as Error).message);
             }
@@ -3326,7 +3345,7 @@ const app = new Elysia()
           const tenants = await weaviateService.getUserTenants(analysis_user_id);
           if (tenants.length > 0) {
             const configs = await weaviateService.getTenantConfigs(tenants[0].tenant_id);
-            const defaultCfg = configs.find((c: any) => c.is_default) || configs[0];
+            const defaultCfg = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
             if (defaultCfg?.uuid) {
               const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
               analysisSettings = loaded?.backend?.settings as Record<string, unknown> | undefined;
@@ -3360,22 +3379,27 @@ const app = new Elysia()
     },
   });
 
-// Add external route modules (they modify the app in place)
+// Add external route modules (they modify the app in place).
+// The decorated `app` carries a deep Elysia generic that is not assignable to
+// the bare `Elysia` parameter these factories declare, so hand them a typed
+// reference to the same instance — the cast is compile-time only, and every
+// factory mutates this exact object.
+const routeApp = app as unknown as Elysia;
 try {
-  createSettingsRoutes(app as any);
-  createAdminUsersRoutes(app as any);
-  createModelCatalogRoutes(app as any);
-  createThemeRoutes(app as any, weaviateService);
-  createSystemConfigRoutes(app as any);
-  createCollectionRoutes(app as any, weaviateService);
-  createDataImportRoutes(app as any, weaviateService);
-  createFeedbackRoutes(app as any, weaviateService);
-  createUtilRoutes(app as any, weaviateService);
-  createToolsRoutes(app as any);
-  createDiagnosticsRoutes(app as any, weaviateService);
-  createApiRoutes(app as any, weaviateService);
-  createTreeConfigRoutes(app as any, weaviateService);
-  createDbRoutes(app as any, weaviateService);
+  createSettingsRoutes(routeApp);
+  createAdminUsersRoutes(routeApp);
+  createModelCatalogRoutes(routeApp);
+  createThemeRoutes(routeApp, weaviateService);
+  createSystemConfigRoutes(routeApp);
+  createCollectionRoutes(routeApp, weaviateService);
+  createDataImportRoutes(routeApp, weaviateService);
+  createFeedbackRoutes(routeApp, weaviateService);
+  createUtilRoutes(routeApp, weaviateService);
+  createToolsRoutes(routeApp);
+  createDiagnosticsRoutes(routeApp, weaviateService);
+  createApiRoutes(routeApp, weaviateService);
+  createTreeConfigRoutes(routeApp, weaviateService);
+  createDbRoutes(routeApp, weaviateService);
 } catch (e) {
   console.warn("Failed to load routes:", e);
 }
@@ -3383,9 +3407,9 @@ try {
 app.listen(process.env.PORT || 3000);
 
 const PORT = process.env.PORT || 3000;
-console.log("\n============================================================");
-console.log("✅ BACKEND READY");
-console.log(`✅ Server is running at http://localhost:${PORT}`);
-console.log(`🗺️  Route index: http://localhost:${PORT}/api/routes`);
-console.log("🔐 Multi-tenancy enabled with automatic tenant filtering");
-console.log("============================================================\n");
+logInfo("\n============================================================");
+logInfo("✅ BACKEND READY");
+logInfo(`✅ Server is running at http://localhost:${PORT}`);
+logInfo(`🗺️  Route index: http://localhost:${PORT}/api/routes`);
+logInfo("🔐 Multi-tenancy enabled with automatic tenant filtering");
+logInfo("============================================================\n");

@@ -3,7 +3,7 @@
  * Paragraph-aware text chunking
  */
 
-import { RawChunk } from "../types";
+import type { RawChunk } from "../types";
 
 export class TextChunker {
   constructor(private maxChunkSize: number = 1200) {}

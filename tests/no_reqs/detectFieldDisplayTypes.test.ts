@@ -331,7 +331,7 @@ describe("updateCollectionMetadata() — field_display_types merge", () => {
   it("🔒 CRITICAL: should never leak other tenants field types into the merged result", () => {
     // Simulate a previous tenant's data arriving as an empty existing + an update
     // that only contains the current tenant's fields — no cross-contamination
-    const tenantAExisting = { revenue: "chart_bar", email: "person" };
+    const _tenantAExisting = { revenue: "chart_bar", email: "person" };
     const tenantBUpdate = { product_image: "image", due_date: "event" };
 
     const result = simulateMerge({}, tenantBUpdate);  // tenant B starts fresh

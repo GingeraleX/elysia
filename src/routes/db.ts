@@ -9,15 +9,15 @@
  *   DELETE /:user_id/delete_tree/:conv_id       → delete a conversation
  */
 
-import { Elysia } from "elysia";
-import { WeaviateService } from "../weaviate/service";
+import type { Elysia } from "elysia";
+import type { WeaviateService } from "../weaviate/service";
 
 export default function createDbRoutes(app: Elysia, weaviateService: WeaviateService) {
   return app.group("/db", (app) =>
     app
 
       // ── GET /:user_id/saved_trees ─────────────────────────────────────────
-      .get("/:user_id/saved_trees", async ({ params, set }: any) => {
+      .get("/:user_id/saved_trees", async ({ params }) => {
         const { user_id } = params;
         const headers = { "Cache-Control": "no-cache" };
 
@@ -48,7 +48,7 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
       })
 
       // ── GET /:user_id/load_tree/:conversation_id ──────────────────────────
-      .get("/:user_id/load_tree/:conversation_id", async ({ params, set }: any) => {
+      .get("/:user_id/load_tree/:conversation_id", async ({ params }) => {
         const { user_id, conversation_id } = params;
         const headers = { "Cache-Control": "no-cache" };
 
@@ -69,9 +69,9 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
       })
 
       // ── POST /:user_id/save_tree/:conversation_id ─────────────────────────
-      .post("/:user_id/save_tree/:conversation_id", async ({ params, body, set }: any) => {
+      .post("/:user_id/save_tree/:conversation_id", async ({ params, body, set }) => {
         const { user_id, conversation_id } = params;
-        const { title = "Untitled", rebuild = [] } = (body as any) ?? {};
+        const { title = "Untitled", rebuild = [] } = (body as { title?: string; rebuild?: unknown[] }) ?? {};
 
         try {
           // Guests persist under the showcase tenant, keyed by their device
@@ -94,7 +94,7 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
       })
 
       // ── DELETE /:user_id/delete_tree/:conversation_id ─────────────────────
-      .delete("/:user_id/delete_tree/:conversation_id", async ({ params, set }: any) => {
+      .delete("/:user_id/delete_tree/:conversation_id", async ({ params, set }) => {
         const { user_id, conversation_id } = params;
 
         try {

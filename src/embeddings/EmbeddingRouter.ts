@@ -3,11 +3,12 @@
  * Routes files to appropriate handlers based on MIME type
  */
 
-import { EmbeddingHandler } from "./types";
+import type { EmbeddingHandler } from "./types";
 import { TextHandler } from "./handlers/TextHandler";
 import { CsvHandler } from "./handlers/CsvHandler";
 import { JsonHandler } from "./handlers/JsonHandler";
 import { PdfHandler } from "./handlers/PdfHandler";
+import { logInfo } from "../services/PipelineLogger";
 
 export class EmbeddingRouter {
   private handlers: EmbeddingHandler[] = [
@@ -21,11 +22,11 @@ export class EmbeddingRouter {
     // Normalize MIME type - remove charset and parameters
     const baseMime = mime.split(';')[0].trim().toLowerCase();
     
-    console.log(`[EmbeddingRouter] Resolving MIME: "${mime}" -> "${baseMime}"`);
+    logInfo(`[EmbeddingRouter] Resolving MIME: "${mime}" -> "${baseMime}"`);
     
     const handler = this.handlers.find((h) => {
       const supports = h.supports(baseMime);
-      console.log(`  [${h.constructor.name}] supports("${baseMime}") = ${supports}`);
+      logInfo(`  [${h.constructor.name}] supports("${baseMime}") = ${supports}`);
       return supports;
     });
     
@@ -33,7 +34,7 @@ export class EmbeddingRouter {
       throw new Error(`❌ Unsupported file type: ${baseMime} (original: ${mime})`);
     }
     
-    console.log(`✅ Using handler: ${handler.constructor.name}`);
+    logInfo(`✅ Using handler: ${handler.constructor.name}`);
     return handler;
   }
 

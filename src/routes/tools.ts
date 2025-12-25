@@ -21,7 +21,7 @@
  * validates and reports — see add_branch below.
  */
 
-import { Elysia } from "elysia";
+import type { Elysia } from "elysia";
 import { isWebSearchConfigured } from "../services/SearxngService";
 import {
   TOOL_SPECS,
@@ -31,6 +31,7 @@ import {
   setToolEnabled,
   type ToolName,
 } from "../services/ToolRegistry";
+import { logInfo } from "../services/PipelineLogger";
 
 function isValidTool(id: unknown): id is ToolName {
   return typeof id === "string" && id in TOOL_SPECS;
@@ -40,8 +41,8 @@ export default function createToolsRoutes(app: Elysia) {
   return app
 
     // GET /tools/available — registered tools for this deployment + user state
-    .get("/tools/available", ({ query }: any) => {
-      const userId: string | undefined = query?.user_id || undefined;
+    .get("/tools/available", ({ query }) => {
+      const userId: string | undefined = (query as { user_id?: string })?.user_id || undefined;
       const webSearch = isWebSearchConfigured();
       const disabled = disabledToolsFor(userId);
 
@@ -72,7 +73,7 @@ export default function createToolsRoutes(app: Elysia) {
     })
 
     // POST /tools/:user_id/add — re-enable a removed tool
-    .post("/tools/:user_id/add", ({ params, body, set }: any) => {
+    .post("/tools/:user_id/add", ({ params, body, set }) => {
       const { user_id } = params;
       const { tool_id } = (body ?? {}) as { tool_id?: string };
 
@@ -82,12 +83,12 @@ export default function createToolsRoutes(app: Elysia) {
       }
 
       setToolEnabled(user_id, tool_id, true);
-      console.log(`🔧 Tool enabled: ${tool_id} for ${user_id}`);
+      logInfo(`🔧 Tool enabled: ${tool_id} for ${user_id}`);
       return { success: true, error: "", tools: enabledTools(user_id) };
     })
 
     // POST /tools/:user_id/remove — drop a tool from this user's prompt
-    .post("/tools/:user_id/remove", ({ params, body, set }: any) => {
+    .post("/tools/:user_id/remove", ({ params, body, set }) => {
       const { user_id } = params;
       const { tool_id } = (body ?? {}) as { tool_id?: string };
 
@@ -97,14 +98,14 @@ export default function createToolsRoutes(app: Elysia) {
       }
 
       setToolEnabled(user_id, tool_id, false);
-      console.log(`🔧 Tool disabled: ${tool_id} for ${user_id}`);
+      logInfo(`🔧 Tool disabled: ${tool_id} for ${user_id}`);
       return { success: true, error: "", tools: enabledTools(user_id) };
     })
 
     // POST /tools/:user_id/add_branch — no-op by design (flat tree)
     // Kept for API compatibility with the reference; returns the current state
     // instead of silently accepting a configuration nothing enforces.
-    .post("/tools/:user_id/add_branch", ({ params, body, set }: any) => {
+    .post("/tools/:user_id/add_branch", ({ params, body, set }) => {
       const { user_id } = params;
       const { branch_id, tool_id } = (body ?? {}) as { branch_id?: string; tool_id?: string };
 
@@ -121,7 +122,7 @@ export default function createToolsRoutes(app: Elysia) {
     })
 
     // POST /tools/:user_id/remove_branch — same reasoning as add_branch
-    .post("/tools/:user_id/remove_branch", ({ params, body, set }: any) => {
+    .post("/tools/:user_id/remove_branch", ({ params, body, set }) => {
       const { user_id } = params;
       const { branch_id } = (body ?? {}) as { branch_id?: string };
 

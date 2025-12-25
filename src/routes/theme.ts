@@ -9,9 +9,10 @@
  *   GET /public/branding   — resolves domain → white-label config
  */
 
-import { Elysia, t } from "elysia";
+import type { Elysia} from "elysia";
+import { t } from "elysia";
 import { ThemeService, normaliseDomain } from "../services/themeService";
-import { WeaviateService } from "../weaviate/service";
+import type { WeaviateService } from "../weaviate/service";
 
 function getTenantIdFromJwt(headers: Record<string, string | undefined>): string | null {
   const auth = headers["authorization"] ?? headers["Authorization"] ?? "";
@@ -52,7 +53,7 @@ function isAdmin(headers: Record<string, string | undefined>): boolean {
  * so the frontend has one payload to merge either way.
  */
 function publicWhiteLabel(themeJson: string): Record<string, unknown> {
-  let wl: Record<string, any> = {};
+  let wl: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(themeJson);
     wl = parsed?.whiteLabel ?? {};
@@ -76,7 +77,7 @@ function publicWhiteLabel(themeJson: string): Record<string, unknown> {
   };
 }
 
-export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService): Elysia {
+export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService) {
   const themeService = new ThemeService(weaviateService);
 
   return app
@@ -99,7 +100,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     //
     // Returns ONLY public white-label fields — never tenant IDs, tokens,
     // private config, or any data that could leak across tenants.
-    .get("/public/branding", async ({ headers, query }: any) => {
+    .get("/public/branding", async ({ headers, query }) => {
       if (query?.guest === "1" || query?.guest === "true") {
         const guestTenantId = await weaviateService.getShowcaseTenantId();
         const record = guestTenantId ? await themeService.getActiveTheme(guestTenantId) : null;
@@ -139,7 +140,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
 
 
     // ── GET /settings/theme — list all presets for tenant ──────────────────
-    .get("/settings/theme", async ({ headers, set }: any) => {
+    .get("/settings/theme", async ({ headers, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
       if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
 
@@ -148,7 +149,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     })
 
     // ── GET /settings/theme/active — resolve active theme ──────────────────
-    .get("/settings/theme/active", async ({ headers }: any) => {
+    .get("/settings/theme/active", async ({ headers }) => {
       const tenantId = getTenantIdFromJwt(headers);
       if (!tenantId) {
         // Unauthenticated: return only public white-label fields
@@ -178,7 +179,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     })
 
     // ── GET /settings/theme/css-vars — return CSS variable map ─────────────
-    .get("/settings/theme/css-vars", async ({ headers }: any) => {
+    .get("/settings/theme/css-vars", async ({ headers }) => {
       const tenantId = getTenantIdFromJwt(headers);
       if (!tenantId) return { success: true, vars: {} };
 
@@ -187,7 +188,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     })
 
     // ── POST /settings/theme — create new preset [ADMIN/OWNER] ─────────────
-    .post("/settings/theme", async ({ headers, body, set }: any) => {
+    .post("/settings/theme", async ({ headers, body, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
       if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
       if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden: ADMIN role required" }; }
@@ -210,7 +211,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     })
 
     // ── PUT /settings/theme/:id — update preset [ADMIN/OWNER] ──────────────
-    .put("/settings/theme/:id", async ({ headers, params, body, set }: any) => {
+    .put("/settings/theme/:id", async ({ headers, params, body, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
       if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
       if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
@@ -231,7 +232,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     })
 
     // ── DELETE /settings/theme/:id — delete preset [ADMIN/OWNER] ───────────
-    .delete("/settings/theme/:id", async ({ headers, params, set }: any) => {
+    .delete("/settings/theme/:id", async ({ headers, params, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
       if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
       if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
@@ -241,7 +242,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     })
 
     // ── PUT /settings/theme/:id/default — set default [ADMIN/OWNER] ────────
-    .put("/settings/theme/:id/default", async ({ headers, params, set }: any) => {
+    .put("/settings/theme/:id/default", async ({ headers, params, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
       if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
       if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
@@ -251,7 +252,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     })
 
     // ── PUT /settings/theme/whitelabel — update white-label [ADMIN/OWNER] ──
-    .put("/settings/theme/whitelabel", async ({ headers, body, set }: any) => {
+    .put("/settings/theme/whitelabel", async ({ headers, body, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
       if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
       if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }

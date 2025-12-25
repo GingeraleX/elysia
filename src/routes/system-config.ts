@@ -4,7 +4,9 @@
  * Including URLs, ports, gRPC, agent styles, and other parameters
  */
 
-import { Elysia, t } from "elysia";
+import type { Elysia} from "elysia";
+import { t } from "elysia";
+import { logInfo } from "../services/PipelineLogger";
 
 // In-memory store for system config (would be persisted to env/DB in production)
 let systemConfig = {
@@ -245,7 +247,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * Returns the current system configuration (sensitive keys masked)
    */
   app.get("/system/config", async () => {
-    console.log(`\n⚙️  FETCHING SYSTEM CONFIGURATION`);
+    logInfo(`\n⚙️  FETCHING SYSTEM CONFIGURATION`);
 
     // Return config with sensitive keys masked
     const maskedConfig = {
@@ -306,7 +308,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
   app.get("/system/config/:section", async ({ params, set }) => {
     const { section } = params;
     
-    console.log(`\n⚙️  FETCHING CONFIG SECTION: ${section}`);
+    logInfo(`\n⚙️  FETCHING CONFIG SECTION: ${section}`);
 
     if (!(section in systemConfig)) {
       console.warn(`⚠️  Unknown config section: ${section}`);
@@ -323,24 +325,24 @@ export const createSystemConfigRoutes = (app: Elysia) => {
     if (section === "apiKeys") {
       sectionConfig = {
         ...sectionConfig,
-        openaiKey: (sectionConfig as any).openaiKey ? "***" : null,
-        anthropicKey: (sectionConfig as any).anthropicKey ? "***" : null,
-        huggingfaceKey: (sectionConfig as any).huggingfaceKey ? "***" : null,
-        weaviateApiKey: (sectionConfig as any).weaviateApiKey ? "***" : null,
-        storageWeaviateApiKey: (sectionConfig as any).storageWeaviateApiKey ? "***" : null,
+        openaiKey: (sectionConfig as Record<string, unknown>).openaiKey ? "***" : null,
+        anthropicKey: (sectionConfig as Record<string, unknown>).anthropicKey ? "***" : null,
+        huggingfaceKey: (sectionConfig as Record<string, unknown>).huggingfaceKey ? "***" : null,
+        weaviateApiKey: (sectionConfig as Record<string, unknown>).weaviateApiKey ? "***" : null,
+        storageWeaviateApiKey: (sectionConfig as Record<string, unknown>).storageWeaviateApiKey ? "***" : null,
         customKeys: {},
       };
     }
     if (section === "weaviate") {
       sectionConfig = {
         ...sectionConfig,
-        apiKey: (sectionConfig as any).apiKey ? "***" : null,
+        apiKey: (sectionConfig as Record<string, unknown>).apiKey ? "***" : null,
       };
     }
     if (section === "storage") {
       sectionConfig = {
         ...sectionConfig,
-        apiKey: (sectionConfig as any).apiKey ? "***" : null,
+        apiKey: (sectionConfig as Record<string, unknown>).apiKey ? "***" : null,
       };
     }
     if (section === "auth") {
@@ -352,7 +354,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
     if (section === "weaviateService") {
       sectionConfig = {
         ...sectionConfig,
-        apiKey: (sectionConfig as any).apiKey ? "***" : null,
+        apiKey: (sectionConfig as Record<string, unknown>).apiKey ? "***" : null,
       };
     }
 
@@ -371,9 +373,9 @@ export const createSystemConfigRoutes = (app: Elysia) => {
     "/system/config/:section",
     async ({ params, body, set }) => {
       const { section } = params;
-      const updates = body as any;
+      const updates = body;
 
-      console.log(`\n⚙️  UPDATING CONFIG SECTION: ${section}`);
+      logInfo(`\n⚙️  UPDATING CONFIG SECTION: ${section}`);
 
       if (!(section in systemConfig)) {
         console.warn(`⚠️  Unknown config section: ${section}`);
@@ -398,7 +400,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
           // Update standard API keys
           Object.keys(updates).forEach(key => {
             if (key in systemConfig.apiKeys) {
-              (systemConfig.apiKeys as any)[key] = updates[key];
+              (systemConfig.apiKeys as Record<string, unknown>)[key] = updates[key];
             }
           });
         } else {
@@ -412,7 +414,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
           };
         }
 
-        console.log(`✅ Config section updated: ${section}`);
+        logInfo(`✅ Config section updated: ${section}`);
 
         return {
           success: true,
@@ -420,12 +422,13 @@ export const createSystemConfigRoutes = (app: Elysia) => {
           config: systemConfig[section as keyof typeof systemConfig],
           message: `${section} configuration updated successfully`,
         };
-      } catch (error: any) {
-        console.error(`❌ Error updating config: ${error.message}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`❌ Error updating config: ${message}`);
         set.status = 500;
         return {
           success: false,
-          error: error.message,
+          error: message,
         };
       }
     },
@@ -439,8 +442,8 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * POST /system/config/validate
    * Tests connectivity to all services
    */
-  app.post("/system/config/validate", async ({ set }) => {
-    console.log(`\n✅ VALIDATING SYSTEM CONFIGURATION`);
+  app.post("/system/config/validate", async () => {
+    logInfo(`\n✅ VALIDATING SYSTEM CONFIGURATION`);
 
     const validationResults = {
       weaviate: { healthy: false, message: "" },
@@ -478,7 +481,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
 
     const allHealthy = Object.values(validationResults).every(r => r.healthy);
 
-    console.log(`${allHealthy ? "✅" : "⚠️"} Validation complete`);
+    logInfo(`${allHealthy ? "✅" : "⚠️"} Validation complete`);
 
     return {
       success: allHealthy,
@@ -493,7 +496,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * GET /system/health
    */
   app.get("/system/health", async () => {
-    console.log(`\n💚 HEALTH CHECK`);
+    logInfo(`\n💚 HEALTH CHECK`);
 
     return {
       success: true,
@@ -512,7 +515,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * GET /system/config/schema
    */
   app.get("/system/config/schema", async () => {
-    console.log(`\n📋 FETCHING CONFIG SCHEMA`);
+    logInfo(`\n📋 FETCHING CONFIG SCHEMA`);
 
     return {
       success: true,

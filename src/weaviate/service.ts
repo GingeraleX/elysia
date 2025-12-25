@@ -4,15 +4,18 @@
  */
 
 import weaviate from "weaviate-ts-client";
+import type { WeaviateClient, WhereFilter, Property } from "weaviate-ts-client";
 import { WEAVIATE_CLASSES } from "./schemas";
-import {
+import type {
   BackendConfig,
   FrontendConfig,
+  Settings} from "../config/defaults";
+import {
   defaultBackendConfig,
   defaultFrontendConfig,
-  defaultSettings,
-  Settings,
+  defaultSettings
 } from "../config/defaults";
+import { logInfo } from "../services/PipelineLogger";
 
 /**
  * Owner of the nightly showcase fixtures.
@@ -35,8 +38,233 @@ function isGuestIdentity(userId: string): boolean {
   return id.length > 0 && !UUID_USER_RE.test(id) && id !== SHOWCASE_FIXTURE_USER_ID;
 }
 
+/** Lower-cased message of an unknown thrown value, for retry classification. */
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message.toLowerCase();
+  return String(error ?? "").toLowerCase();
+}
+
+// ─── Weaviate row / result shapes ────────────────────────────────────────────
+// The GraphQL builders in weaviate-ts-client return `Promise<any>`, and the
+// schema types model `properties` as an open object while the server really
+// returns an array. These interfaces describe the runtime shapes the service
+// reads, so callers get real types instead of `any`.
+
+/** Metadata Weaviate attaches to a GraphQL row under `_additional`. */
+interface WeaviateAdditional {
+  id?: string;
+  distance?: number;
+  score?: number;
+}
+
+/** A property definition inside a Weaviate class schema. */
+interface SchemaProperty {
+  name: string;
+  dataType?: string | string[];
+  tokenization?: string;
+  description?: string;
+  [key: string]: unknown;
+}
+
+/** A Weaviate class as the schema API really returns it (properties is an array). */
+interface SchemaClass {
+  class?: string;
+  name?: string;
+  description?: string;
+  vectorIndexType?: string;
+  properties?: SchemaProperty[];
+  [key: string]: unknown;
+}
+
+/** Envelope returned by the schema getter. */
+interface SchemaResponse {
+  classes?: SchemaClass[];
+}
+
+/** A class definition declared in WEAVIATE_CLASSES. */
+interface ClassDefinition {
+  name: string;
+  description?: string;
+  vectorIndexType?: string;
+  properties: SchemaProperty[];
+}
+
+/** An exported Weaviate data object (used by the tokenization migration). */
+interface ExportedObject {
+  id: string;
+  properties?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** A data object row read back from a GraphQL Get. */
+interface WeaviateDataObject {
+  _additional?: WeaviateAdditional;
+  [key: string]: unknown;
+}
+
+/** A stored Collection registry row. */
+interface CollectionRow {
+  uuid?: string;
+  tenant_id?: string;
+  name: string;
+  weaviate_collection_name: string;
+  owner_user_id?: string;
+  record_count?: number;
+  status?: string;
+  embedder_provider?: string;
+  embedder_model?: string;
+  vector_field?: string;
+  metadata_json?: string;
+  created_at?: string;
+  updated_at?: string;
+  _additional?: WeaviateAdditional;
+  [key: string]: unknown;
+}
+
+/** A stored Tenant row. */
+interface TenantRow {
+  uuid?: string;
+  name?: string;
+  owner_user_id?: string;
+  created_at?: string;
+  [key: string]: unknown;
+}
+
+/** A UserTenantRole membership row; tenant_id is always present at runtime. */
+interface UserTenantRoleRow {
+  uuid?: string;
+  user_id?: string;
+  tenant_id: string;
+  role_id?: string;
+  assigned_at?: string;
+  [key: string]: unknown;
+}
+
+/** A TenantConfig registry row (list metadata). */
+interface TenantConfigRow {
+  uuid?: string;
+  tenant_id?: string;
+  user_id?: string;
+  config_name?: string;
+  is_default?: boolean;
+  updated_at?: string;
+  created_at?: string;
+  _additional?: WeaviateAdditional;
+  [key: string]: unknown;
+}
+
+/** A stored Conversation row (matches the shape diagnostics.ts consumes). */
+interface ConversationRow {
+  uuid: string;
+  user_id: string;
+  tenant_id?: string | null;
+  title?: string | null;
+  tree_data?: unknown;
+  last_update_time?: string;
+  created_at?: string;
+  [key: string]: unknown;
+}
+
+/** One turn of a stored conversation transcript. */
+interface Turn {
+  query_id?: string;
+  role?: string;
+  type?: string;
+  content?: string;
+  text?: string;
+  timestamp?: string;
+  duration_ms?: number;
+  base_model?: string;
+  complex_model?: string;
+  tool?: string;
+  reasoning?: string;
+  collections?: unknown;
+  [key: string]: unknown;
+}
+
+/** A stored Analysis (collection metadata) row. */
+interface AnalysisRow {
+  uuid?: string;
+  collection_id?: string;
+  tenant_id?: string;
+  field_metadata?: string;
+  field_display_types?: string;
+  summary?: string;
+  sample_records?: string;
+  field_count?: number;
+  analyzed_at?: string;
+  _additional?: WeaviateAdditional;
+  [key: string]: unknown;
+}
+
+/** A stored Feedback (vote) row. */
+interface FeedbackRow {
+  user_id: string;
+  conversation_id: string;
+  query_id: string;
+  tenant_id?: string | null;
+  feedback?: number;
+  created_at?: string;
+  _additional?: WeaviateAdditional;
+  [key: string]: unknown;
+}
+
+/** The Analysis-derived metadata blob returned to the Data Dashboard. */
+interface CollectionMetadata {
+  name: string;
+  fields: Record<string, unknown>;
+  mappings: Record<string, Record<string, string>>;
+  field_display_types: Record<string, string>;
+  length: number;
+  summary: string;
+  named_vectors: unknown[];
+  vectorizer: { vectorizer: string; model: string };
+}
+
+/** One row of the evaluation board — a vote joined back to its transcript. */
+interface FeedbackListItem {
+  _uuid?: string;
+  user_id?: string;
+  conversation_id?: string;
+  query_id?: string;
+  feedback: number;
+  feedback_date: string;
+  user_prompt: string;
+  assistant_response: string;
+  conversation_history: { role?: string; content: string }[];
+  time_taken_seconds: number | null;
+  base_lm_used: string | null;
+  complex_lm_used: string | null;
+  route: string[];
+  reasoning: string;
+  collections: unknown;
+  tasks_completed: unknown[];
+  action_information: unknown[];
+}
+
+/** A leaf or compound filter as sent by the Data page. */
+interface FilterConfig {
+  type?: string;
+  filters?: FilterConfig[];
+  property?: string;
+  field?: string;
+  operator?: string;
+  value?: unknown;
+  [key: string]: unknown;
+}
+
+/** A Weaviate GraphQL where-clause built from a FilterConfig. */
+type WhereClause = Record<string, unknown>;
+
+/** Config passed to createDocument to resolve the target collection. */
+interface DocumentConfig {
+  weaviateCollectionName?: string;
+  weaviateTenancyField?: string;
+  [key: string]: unknown;
+}
+
 export class WeaviateService {
-  private client: any;
+  private client: WeaviateClient;
   private weaviateUrl: string;
   /** Guests whose showcase rows are being written right now (two tabs, one seed). */
   private showcaseSeeding = new Set<string>();
@@ -60,18 +288,18 @@ export class WeaviateService {
    * Polls the health endpoint until Weaviate is ready
    */
   async waitForWeaviate(maxAttempts: number = 30, delayMs: number = 1000): Promise<void> {
-    console.log("🔄 Waiting for Weaviate to be ready...");
+    logInfo("🔄 Waiting for Weaviate to be ready...");
     
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const response = await fetch(`${this.weaviateUrl}/v1/.well-known/ready`);
         if (response.ok) {
-          console.log(`✅ Weaviate is ready (attempt ${attempt}/${maxAttempts})`);
+          logInfo(`✅ Weaviate is ready (attempt ${attempt}/${maxAttempts})`);
           return;
         }
-      } catch (error) {
+      } catch {
         if (attempt % 5 === 0) {
-          console.log(`⏳ Still waiting for Weaviate... (${attempt}/${maxAttempts})`);
+          logInfo(`⏳ Still waiting for Weaviate... (${attempt}/${maxAttempts})`);
         }
         await new Promise(resolve => setTimeout(resolve, delayMs));
       }
@@ -90,8 +318,8 @@ export class WeaviateService {
    * it cannot be altered on an existing property.
    */
   async initializeSchema(): Promise<void> {
-    console.log("\n📊 INITIALIZING WEAVIATE SCHEMA");
-    console.log("=".repeat(60));
+    logInfo("\n📊 INITIALIZING WEAVIATE SCHEMA");
+    logInfo("=".repeat(60));
 
     try {
       await this.waitForWeaviate();
@@ -100,29 +328,30 @@ export class WeaviateService {
       throw error;
     }
 
-    const getSchemaWithRetry = async (maxRetries = 5): Promise<any> => {
+    const getSchemaWithRetry = async (maxRetries = 5): Promise<SchemaResponse> => {
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-          return await this.client.schema.getter().do();
-        } catch (error: any) {
-          const errorStr = error?.message?.toLowerCase() || error?.toString?.().toLowerCase() || "";
+          return (await this.client.schema.getter().do()) as unknown as SchemaResponse;
+        } catch (error: unknown) {
+          const errorStr = errorMessage(error);
           const isLeaderError = errorStr.includes("leader not found");
           const isConnectionError = errorStr.includes("econnreset") ||
             errorStr.includes("socket") || errorStr.includes("connection");
           if ((isLeaderError || isConnectionError) && attempt < maxRetries) {
             const backoffMs = Math.pow(2, attempt - 1) * 500;
-            console.log(`⚠️  ${isLeaderError ? "Leader not found" : "Connection reset"} (attempt ${attempt}/${maxRetries}), retrying in ${backoffMs}ms...`);
+            logInfo(`⚠️  ${isLeaderError ? "Leader not found" : "Connection reset"} (attempt ${attempt}/${maxRetries}), retrying in ${backoffMs}ms...`);
             await new Promise(resolve => setTimeout(resolve, backoffMs));
             continue;
           }
           throw error;
         }
       }
+      throw new Error("Max schema retries exceeded");
     };
 
     // Helper: check if any filterable text prop is missing tokenization:"field"
-    const needsTokenizationFix = (existingClass: any, desiredProps: any[]): boolean => {
-      const existingPropMap: Record<string, any> = {};
+    const needsTokenizationFix = (existingClass: SchemaClass, desiredProps: SchemaProperty[]): boolean => {
+      const existingPropMap: Record<string, SchemaProperty> = {};
       for (const p of (existingClass.properties || [])) {
         existingPropMap[p.name] = p;
       }
@@ -139,15 +368,15 @@ export class WeaviateService {
     };
 
     // Helper: export all objects from a class (paginated)
-    const exportObjects = async (className: string): Promise<any[]> => {
-      const objects: any[] = [];
+    const exportObjects = async (className: string): Promise<ExportedObject[]> => {
+      const objects: ExportedObject[] = [];
       let cursor: string | undefined;
-      while (true) {
+      for (;;) {
         try {
           let query = this.client.data.getter().withClassName(className).withLimit(100);
           if (cursor) query = query.withAfter(cursor);
           const res = await query.do();
-          const batch: any[] = res.objects || [];
+          const batch = (res.objects || []) as unknown as ExportedObject[];
           if (batch.length === 0) break;
           objects.push(...batch);
           cursor = batch[batch.length - 1].id;
@@ -160,7 +389,7 @@ export class WeaviateService {
     };
 
     // Helper: re-import exported objects into a (just recreated) class
-    const reimportObjects = async (className: string, objects: any[]): Promise<void> => {
+    const reimportObjects = async (className: string, objects: ExportedObject[]): Promise<void> => {
       if (objects.length === 0) return;
       // batch in groups of 50
       for (let i = 0; i < objects.length; i += 50) {
@@ -171,10 +400,10 @@ export class WeaviateService {
               .creator()
               .withClassName(className)
               .withId(obj.id)              // preserve original Weaviate ID
-              .withProperties(obj.properties)
+              .withProperties(obj.properties ?? {})
               .do();
-          } catch (e: any) {
-            console.warn(`  ⚠️  Re-import failed for ${className}/${obj.id}: ${e?.message}`);
+          } catch (e: unknown) {
+            console.warn(`  ⚠️  Re-import failed for ${className}/${obj.id}: ${e instanceof Error ? e.message : String(e)}`);
           }
         }
       }
@@ -182,76 +411,77 @@ export class WeaviateService {
 
     try {
       const existingSchema = await getSchemaWithRetry();
-      const existingClassMap: Record<string, any> = {};
+      const existingClassMap: Record<string, SchemaClass> = {};
       for (const cls of (existingSchema.classes || [])) {
-        existingClassMap[cls.class] = cls;
+        if (cls.class) existingClassMap[cls.class] = cls;
       }
 
-      for (const [, classConfig] of Object.entries(WEAVIATE_CLASSES)) {
-        const className = (classConfig as any).name;
-        const desiredProps: any[] = (classConfig as any).properties || [];
+      for (const [, rawConfig] of Object.entries(WEAVIATE_CLASSES)) {
+        const classConfig = rawConfig as unknown as ClassDefinition;
+        const className = classConfig.name;
+        const desiredProps: SchemaProperty[] = classConfig.properties || [];
         const existingClass = existingClassMap[className];
 
         if (!existingClass) {
           // Fresh create
-          console.log(`→ Creating ${className}...`);
+          logInfo(`→ Creating ${className}...`);
           await this.client.schema.classCreator().withClass({
             class: className,
-            description: (classConfig as any).description,
+            description: classConfig.description,
             vectorizer: "none",
-            vectorIndexType: (classConfig as any).vectorIndexType || "hnsw",
+            vectorIndexType: classConfig.vectorIndexType || "hnsw",
             properties: desiredProps,
           }).do();
-          console.log(`✓ ${className} created`);
+          logInfo(`✓ ${className} created`);
 
         } else if (needsTokenizationFix(existingClass, desiredProps)) {
           // Tokenization mismatch — must drop + recreate (Weaviate doesn't allow altering tokenization)
-          console.log(`→ ${className}: tokenization mismatch detected — migrating (export → drop → recreate → reimport)...`);
+          logInfo(`→ ${className}: tokenization mismatch detected — migrating (export → drop → recreate → reimport)...`);
           const exported = await exportObjects(className);
-          console.log(`  Exported ${exported.length} objects`);
+          logInfo(`  Exported ${exported.length} objects`);
 
           await this.client.schema.classDeleter().withClassName(className).do();
-          console.log(`  Dropped old ${className} class`);
+          logInfo(`  Dropped old ${className} class`);
 
           await this.client.schema.classCreator().withClass({
             class: className,
-            description: (classConfig as any).description,
+            description: classConfig.description,
             vectorizer: "none",
-            vectorIndexType: (classConfig as any).vectorIndexType || "hnsw",
+            vectorIndexType: classConfig.vectorIndexType || "hnsw",
             properties: desiredProps,
           }).do();
-          console.log(`  Recreated ${className} with correct tokenization`);
+          logInfo(`  Recreated ${className} with correct tokenization`);
 
           await reimportObjects(className, exported);
-          console.log(`✓ ${className} migrated (${exported.length} objects reimported)`);
+          logInfo(`✓ ${className} migrated (${exported.length} objects reimported)`);
 
         } else {
           // Add any new properties that are missing
-          const existingPropNames = new Set((existingClass.properties || []).map((p: any) => p.name));
-          const missing = desiredProps.filter((p: any) => !existingPropNames.has(p.name));
+          const existingPropNames = new Set((existingClass.properties || []).map((p) => p.name));
+          const missing = desiredProps.filter((p) => !existingPropNames.has(p.name));
           if (missing.length > 0) {
-            console.log(`→ Migrating ${className}: adding ${missing.map((p: any) => p.name).join(", ")}...`);
+            logInfo(`→ Migrating ${className}: adding ${missing.map((p) => p.name).join(", ")}...`);
             for (const prop of missing) {
               try {
                 await this.client.schema.propertyCreator()
                   .withClassName(className)
-                  .withProperty(prop)
+                  .withProperty(prop as unknown as Property)
                   .do();
-              } catch (e: any) {
-                if (!e?.message?.includes("already exists")) {
-                  console.warn(`⚠️  Could not add property ${prop.name} to ${className}: ${e?.message}`);
+              } catch (e: unknown) {
+                if (!(e instanceof Error) || !e.message.includes("already exists")) {
+                  console.warn(`⚠️  Could not add property ${prop.name} to ${className}: ${e instanceof Error ? e.message : String(e)}`);
                 }
               }
             }
-            console.log(`✓ ${className} migrated`);
+            logInfo(`✓ ${className} migrated`);
           } else {
-            console.log(`✓ ${className} already exists (up to date)`);
+            logInfo(`✓ ${className} already exists (up to date)`);
           }
         }
       }
 
-      console.log("=".repeat(60));
-      console.log("✅ SCHEMA INITIALIZATION COMPLETE\n");
+      logInfo("=".repeat(60));
+      logInfo("✅ SCHEMA INITIALIZATION COMPLETE\n");
     } catch (error) {
       console.error("❌ Schema initialization failed:", error);
       throw error;
@@ -325,7 +555,7 @@ export class WeaviateService {
   async findCollectionMetadata(
     weaviateCollectionName: string,
     tenantId: string
-  ): Promise<any | null> {
+  ): Promise<CollectionRow | null> {
     return this.retryOperation(async () => {
       const result = await this.client.graphql
         .get()
@@ -340,7 +570,7 @@ export class WeaviateService {
         .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status embedder_provider embedder_model metadata_json created_at _additional { id }")
         .do();
 
-      const rows: any[] = result.data?.Get?.Collection || [];
+      const rows = (result.data?.Get?.Collection || []) as CollectionRow[];
       if (rows.length === 0) return null;
 
       rows.sort((a, b) =>
@@ -358,7 +588,7 @@ export class WeaviateService {
    * not the tenant). The row carries `tenant_id`/`owner_user_id`, so reading it
    * here is how the owning tenant gets discovered.
    */
-  async getCollectionRegistryEntry(weaviateCollectionName: string): Promise<any | null> {
+  async getCollectionRegistryEntry(weaviateCollectionName: string): Promise<CollectionRow | null> {
     return this.retryOperation(async () => {
       const result = await this.client.graphql
         .get()
@@ -371,7 +601,7 @@ export class WeaviateService {
         .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status metadata_json created_at _additional { id }")
         .do();
 
-      const rows: any[] = result.data?.Get?.Collection || [];
+      const rows = (result.data?.Get?.Collection || []) as CollectionRow[];
       if (rows.length === 0) return null;
       rows.sort((a, b) =>
         String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
@@ -395,12 +625,12 @@ export class WeaviateService {
     metadata_json?: string;
   }): Promise<void> {
     return this.retryOperation(async () => {
-      console.log(`   [Weaviate] Creating Collection object:`);
-      console.log(`      ID: ${collection.id}`);
-      console.log(`      Name: ${collection.name}`);
-      console.log(`      Tenant: ${collection.tenant_id}`);
-      console.log(`      Owner: ${collection.owner_user_id}`);
-      console.log(`      Embedder: ${collection.embedder_provider}/${collection.embedder_model}`);
+      logInfo(`   [Weaviate] Creating Collection object:`);
+      logInfo(`      ID: ${collection.id}`);
+      logInfo(`      Name: ${collection.name}`);
+      logInfo(`      Tenant: ${collection.tenant_id}`);
+      logInfo(`      Owner: ${collection.owner_user_id}`);
+      logInfo(`      Embedder: ${collection.embedder_provider}/${collection.embedder_model}`);
       
       const result = await this.client.data
         .creator()
@@ -422,8 +652,7 @@ export class WeaviateService {
         })
         .do();
       
-      console.log(`   [Weaviate] Collection object created with ID: ${result.id}`);
-      return result;
+      logInfo(`   [Weaviate] Collection object created with ID: ${result.id}`);
     });
   }
 
@@ -502,9 +731,9 @@ export class WeaviateService {
     id: string;
     collection_id: string;
     tenant_id: string;
-    field_metadata: any;
+    field_metadata: unknown;
     summary: string;
-    sample_records: any[];
+    sample_records: unknown[];
     field_count: number;
     field_display_types?: Record<string, string>;
   }): Promise<void> {
@@ -561,7 +790,7 @@ export class WeaviateService {
   /**
    * Get tenant data
    */
-  async getTenant(tenantId: string): Promise<any> {
+  async getTenant(tenantId: string): Promise<TenantRow | undefined> {
     return this.retryOperation(async () => {
       const result = await this.client.graphql
         .get()
@@ -574,14 +803,14 @@ export class WeaviateService {
         .withFields("uuid name owner_user_id created_at")
         .do();
 
-      return result.data?.Get?.Tenant?.[0];
+      return result.data?.Get?.Tenant?.[0] as TenantRow | undefined;
     });
   }
 
   /**
    * Get user's tenants (via UserTenantRole)
    */
-  async getUserTenants(userId: string): Promise<any[]> {
+  async getUserTenants(userId: string): Promise<UserTenantRoleRow[]> {
     return this.retryOperation(async () => {
       const result = await this.client.graphql
         .get()
@@ -594,7 +823,7 @@ export class WeaviateService {
         .withFields("uuid user_id tenant_id role_id assigned_at")
         .do();
 
-      return result.data?.Get?.UserTenantRole || [];
+      return (result.data?.Get?.UserTenantRole || []) as UserTenantRoleRow[];
     });
   }
 
@@ -618,7 +847,7 @@ export class WeaviateService {
         .do();
 
       const counts = new Map<string, number>();
-      for (const row of (result.data?.Get?.Collection || []) as any[]) {
+      for (const row of (result.data?.Get?.Collection || []) as CollectionRow[]) {
         const tenantId = row.tenant_id;
         if (!tenantId) continue;
         counts.set(tenantId, (counts.get(tenantId) ?? 0) + 1);
@@ -662,9 +891,9 @@ export class WeaviateService {
   /**
    * Get collections for tenant
    */
-  async getTenantCollections(tenantId: string): Promise<any[]> {
+  async getTenantCollections(tenantId: string): Promise<CollectionRow[]> {
     return this.retryOperation(async () => {
-      console.log(`   [Weaviate] Querying Collection class for tenant: ${tenantId}`);
+      logInfo(`   [Weaviate] Querying Collection class for tenant: ${tenantId}`);
       
       const result = await this.client.graphql
         .get()
@@ -677,11 +906,11 @@ export class WeaviateService {
         .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status embedder_provider embedder_model metadata_json created_at _additional { id }")
         .do();
 
-      const collections = result.data?.Get?.Collection || [];
-      console.log(`   [Weaviate] Query result: ${collections.length} collections found`);
+      const collections = (result.data?.Get?.Collection || []) as CollectionRow[];
+      logInfo(`   [Weaviate] Query result: ${collections.length} collections found`);
       
       if (collections.length > 0) {
-        console.log(`   [Weaviate] Collections:`, collections.map((c: any) => ({
+        logInfo(`   [Weaviate] Collections:`, collections.map((c) => ({
           name: c.name,
           tenant_id: c.tenant_id,
           uuid: c.uuid
@@ -693,7 +922,7 @@ export class WeaviateService {
       // fails (tokenization mismatch on the uuid field lookup in updateCollectionRecordCount).
       // A live Aggregate query is the only reliable source of truth.
       const enriched = await Promise.all(
-        collections.map(async (col: any) => {
+        collections.map(async (col) => {
           const dataClassName = col.weaviate_collection_name || col.name;
           if (!dataClassName) return col;
 
@@ -761,7 +990,7 @@ export class WeaviateService {
   /**
    * Get all configs for a tenant, returning BackendConfig list metadata
    */
-  async getTenantConfigs(tenantId: string): Promise<any[]> {
+  async getTenantConfigs(tenantId: string): Promise<TenantConfigRow[]> {
     return this.retryOperation(async () => {
       const result = await this.client.graphql
         .get()
@@ -774,7 +1003,7 @@ export class WeaviateService {
         .withFields("uuid tenant_id user_id config_name is_default updated_at _additional { id }")
         .do();
 
-      return result.data?.Get?.TenantConfig || [];
+      return (result.data?.Get?.TenantConfig || []) as TenantConfigRow[];
     });
   }
 
@@ -803,7 +1032,7 @@ export class WeaviateService {
           const parsed = JSON.parse(raw.settings_json);
           settings = { ...settings, ...parsed };
         }
-      } catch {}
+      } catch { /* ignore malformed settings_json */ }
 
       let frontendCfg = defaultFrontendConfig();
       try {
@@ -811,7 +1040,7 @@ export class WeaviateService {
           const parsed = JSON.parse(raw.frontend_config_json);
           frontendCfg = { ...frontendCfg, ...parsed };
         }
-      } catch {}
+      } catch { /* ignore malformed frontend_config_json */ }
 
       const backend: BackendConfig = {
         id: raw.uuid,
@@ -839,7 +1068,7 @@ export class WeaviateService {
     backend?: Partial<BackendConfig>;
     settings?: Partial<Settings>;
     frontend?: Partial<FrontendConfig>;
-  }): Promise<any> {
+  }): Promise<unknown> {
     return this.retryOperation(async () => {
       const existing = await this.getTenantConfig(config.id);
 
@@ -1021,7 +1250,7 @@ export class WeaviateService {
         lastUpdateTime: now,
       });
 
-      console.log(`[showcase] seeded ${fixtures.length} demo conversations + empty chat for guest ${userId.slice(0, 8)}…`);
+      logInfo(`[showcase] seeded ${fixtures.length} demo conversations + empty chat for guest ${userId.slice(0, 8)}…`);
       return true;
     } finally {
       this.showcaseSeeding.delete(userId);
@@ -1029,8 +1258,8 @@ export class WeaviateService {
   }
 
   /** Deep-enough copy of a transcript: fresh query ids, everything else verbatim. */
-  private cloneTurns(raw: unknown): any[] {
-    let parsed: any = raw;
+  private cloneTurns(raw: unknown): Turn[] {
+    let parsed: unknown = raw;
     if (typeof raw === "string") {
       try {
         parsed = JSON.parse(raw);
@@ -1041,13 +1270,14 @@ export class WeaviateService {
     if (!Array.isArray(parsed)) return [];
 
     const ids = new Map<string, string>();
-    return parsed.map((turn) => {
-      if (!turn || typeof turn !== "object") return turn;
-      const oldId = String(turn.query_id ?? "");
-      if (!oldId) return { ...turn };
+    return (parsed as unknown[]).map((turn) => {
+      if (!turn || typeof turn !== "object") return turn as Turn;
+      const record = turn as Turn;
+      const oldId = String(record.query_id ?? "");
+      if (!oldId) return { ...record };
       if (!ids.has(oldId)) ids.set(oldId, crypto.randomUUID());
       // The prompt and its answer share one query id; a vote is joined on it.
-      return { ...turn, query_id: ids.get(oldId) };
+      return { ...record, query_id: ids.get(oldId) };
     });
   }
 
@@ -1057,7 +1287,7 @@ export class WeaviateService {
     userId: string;
     tenantId: string;
     title: string;
-    turns: any[];
+    turns: unknown[];
     createdAt: string;
     lastUpdateTime: string;
   }): Promise<void> {
@@ -1087,8 +1317,8 @@ export class WeaviateService {
     tenantId?: string;
     userId?: string;
     limit?: number;
-  } = {}): Promise<any[]> {
-    const operands: any[] = [];
+  } = {}): Promise<ConversationRow[]> {
+    const operands: WhereFilter[] = [];
     if (opts.tenantId) {
       operands.push({ path: ["tenant_id"], operator: "Equal", valueString: opts.tenantId });
     }
@@ -1105,7 +1335,7 @@ export class WeaviateService {
       .withLimit(Math.min(opts.limit ?? 200, 5000))
       .do();
 
-    return result.data?.Get?.Conversation ?? [];
+    return (result.data?.Get?.Conversation ?? []) as ConversationRow[];
   }
 
   /**
@@ -1118,7 +1348,7 @@ export class WeaviateService {
   async loadConversationMeta(
     userId: string,
     conversationId: string
-  ): Promise<{ title: string; rebuild: any[] }> {
+  ): Promise<{ title: string; rebuild: Turn[] }> {
     return this.retryOperation(async () => {
       const result = await this.client.graphql
         .get()
@@ -1136,10 +1366,10 @@ export class WeaviateService {
       const conv = result.data?.Get?.Conversation?.[0];
       if (!conv) return { title: "", rebuild: [] };
 
-      let rebuild: any[] = [];
+      let rebuild: Turn[] = [];
       try {
         const parsed = JSON.parse(conv.tree_data || "[]");
-        rebuild = Array.isArray(parsed) ? parsed : [];
+        rebuild = Array.isArray(parsed) ? (parsed as Turn[]) : [];
       } catch {
         rebuild = [];
       }
@@ -1151,7 +1381,7 @@ export class WeaviateService {
    * Load a single conversation tree by conversation ID
    * Returns the rebuild data (array of messages)
    */
-  async loadTree(userId: string, conversationId: string): Promise<any[]> {
+  async loadTree(userId: string, conversationId: string): Promise<Turn[]> {
     return this.retryOperation(async () => {
       const result = await this.client.graphql
         .get()
@@ -1170,7 +1400,7 @@ export class WeaviateService {
       if (!conv) return [];
 
       try {
-        return JSON.parse(conv.tree_data || "[]");
+        return JSON.parse(conv.tree_data || "[]") as Turn[];
       } catch {
         return [];
       }
@@ -1185,7 +1415,7 @@ export class WeaviateService {
    * the identity that asked. Matching on the uuid (unique, generated by the
    * client) recovers the turns in that case.
    */
-  private async loadTreeById(conversationId: string): Promise<any[]> {
+  private async loadTreeById(conversationId: string): Promise<Turn[]> {
     try {
       const result = await this.client.graphql
         .get()
@@ -1198,7 +1428,7 @@ export class WeaviateService {
       const conv = result.data?.Get?.Conversation?.[0];
       if (!conv?.tree_data) return [];
       const parsed = JSON.parse(conv.tree_data);
-      return Array.isArray(parsed) ? parsed : [];
+      return Array.isArray(parsed) ? (parsed as Turn[]) : [];
     } catch {
       return [];
     }
@@ -1212,7 +1442,7 @@ export class WeaviateService {
     userId: string,
     tenantId: string,
     title: string,
-    treeData: any[]
+    treeData: unknown[]
   ): Promise<void> {
     return this.retryOperation(async () => {
       // Check if conversation already exists
@@ -1310,15 +1540,16 @@ export class WeaviateService {
    * greater_or_equal, less_or_equal, contains, not_contains
    * Compound: { type: "all" | "any", filters: [...] }
    */
-  private buildFilterClause(filterConfig: any): any {
+  private buildFilterClause(filterConfig: unknown): WhereClause | null {
     if (!filterConfig) return null;
+    const cfg = filterConfig as FilterConfig;
 
     // Compound filter: { type: "all" | "any", filters: [...] }
-    if (filterConfig.type === "all" || filterConfig.type === "any") {
-      const operator = filterConfig.type === "all" ? "And" : "Or";
-      const operands = (filterConfig.filters || [])
-        .map((f: any) => this.buildFilterClause(f))
-        .filter(Boolean);
+    if (cfg.type === "all" || cfg.type === "any") {
+      const operator = cfg.type === "all" ? "And" : "Or";
+      const operands = (cfg.filters || [])
+        .map((f) => this.buildFilterClause(f))
+        .filter((clause): clause is WhereClause => clause !== null);
       if (operands.length === 0) return null;
       if (operands.length === 1) return operands[0];
       return { operator, operands };
@@ -1326,7 +1557,7 @@ export class WeaviateService {
 
     // Leaf filter: { property, operator, value }. The frontend's Filter type
     // spells the target `field`, so accept both names.
-    const { property: rawProperty, field, operator: op, value } = filterConfig;
+    const { property: rawProperty, field, operator: op, value } = cfg;
     const property = rawProperty ?? field;
     if (!property || !op) return null;
 
@@ -1380,8 +1611,8 @@ export class WeaviateService {
     query?: string;
     sort_on?: string;
     ascending?: boolean;
-    filter_config?: any;
-  }): Promise<{ properties: any[]; items: any[] }> {
+    filter_config?: unknown;
+  }): Promise<{ properties: Record<string, string>; items: unknown[] }> {
     return this.retryOperation(async () => {
       const { collection_name, page_size = 20, page_number = 1, query = "", filter_config } = opts;
       const offset = (page_number - 1) * page_size;
@@ -1394,15 +1625,15 @@ export class WeaviateService {
       // and the LLM receiving no context to answer questions from the collection.
       let textOnlyProps: string[] = [];
       try {
-        const schema = await this.client.schema.classGetter().withClassName(collection_name).do();
-        const allProps: any[] = schema.properties || [];
-        schemaProps = allProps.map((p: any) => p.name);
+        const schema = (await this.client.schema.classGetter().withClassName(collection_name).do()) as unknown as SchemaClass;
+        const allProps: SchemaProperty[] = schema.properties || [];
+        schemaProps = allProps.map((p) => p.name);
         textOnlyProps = allProps
-          .filter((p: any) => {
+          .filter((p) => {
             const dt = Array.isArray(p.dataType) ? p.dataType[0] : p.dataType;
             return dt === "text" || dt === "string";
           })
-          .map((p: any) => p.name as string);
+          .map((p) => p.name);
       } catch {
         schemaProps = [];
         textOnlyProps = [];
@@ -1430,7 +1661,7 @@ export class WeaviateService {
       // Apply filter_config if provided
       const whereClause = this.buildFilterClause(filter_config);
       if (whereClause) {
-        gqlQuery = gqlQuery.withWhere(whereClause);
+        gqlQuery = gqlQuery.withWhere(whereClause as WhereFilter);
       }
 
       // Apply sorting — the Data page's column headers send sort_on/ascending.
@@ -1449,12 +1680,12 @@ export class WeaviateService {
       }
 
       const result = await gqlQuery.do();
-      const items = (result.data?.Get?.[collection_name] || []).map((obj: any) => {
+      const items = ((result.data?.Get?.[collection_name] || []) as WeaviateDataObject[]).map((obj) => {
         const { _additional, ...rest } = obj;
         return { ...rest, _uuid: _additional?.id };
       });
 
-      return { properties: propertiesMap as any, items };
+      return { properties: propertiesMap, items };
     });
   }
 
@@ -1474,15 +1705,15 @@ export class WeaviateService {
     alpha?: number; // 0 = pure BM25, 1 = pure vector, 0.5 = balanced hybrid
     /** Pre-computed query embedding — required for collections with vectorizer:"none" to enable the vector half of hybrid search */
     queryVector?: number[];
-  }): Promise<{ items: any[] }> {
+  }): Promise<{ items: unknown[] }> {
     return this.retryOperation(async () => {
       const { collection_name, query, limit = 5, alpha = 0.6, queryVector } = opts;
 
       // Get schema for field names
       let schemaProps: string[] = [];
       try {
-        const schema = await this.client.schema.classGetter().withClassName(collection_name).do();
-        schemaProps = (schema.properties || []).map((p: any) => p.name);
+        const schema = (await this.client.schema.classGetter().withClassName(collection_name).do()) as unknown as SchemaClass;
+        schemaProps = (schema.properties || []).map((p) => p.name);
       } catch {
         schemaProps = [];
       }
@@ -1502,7 +1733,7 @@ export class WeaviateService {
         .withLimit(limit)
         .do();
 
-      const items = (result.data?.Get?.[collection_name] || []).map((obj: any) => {
+      const items = ((result.data?.Get?.[collection_name] || []) as WeaviateDataObject[]).map((obj) => {
         const { _additional, ...rest } = obj;
         return {
           ...rest,
@@ -1519,7 +1750,7 @@ export class WeaviateService {
   /**
    * Get a single object by UUID from any Weaviate collection
    */
-  async getObjectById(collectionName: string, uuid: string): Promise<{ properties: any[]; item: any } | null> {
+  async getObjectById(collectionName: string, uuid: string): Promise<{ properties: { name: string; dataType: string }[]; item: Record<string, unknown> } | null> {
     return this.retryOperation(async () => {
       try {
         const obj = await this.client.data
@@ -1530,8 +1761,8 @@ export class WeaviateService {
 
         if (!obj) return null;
 
-        const properties = Object.keys(obj.properties || {}).map((name: string) => ({ name, dataType: "text" }));
-        return { properties, item: { ...obj.properties, _uuid: obj.id } };
+        const properties = Object.keys(obj.properties || {}).map((name) => ({ name, dataType: "text" }));
+        return { properties, item: { ...obj.properties, _uuid: obj.id } as Record<string, unknown> };
       } catch {
         return null;
       }
@@ -1541,7 +1772,7 @@ export class WeaviateService {
   /**
    * Get preprocessed metadata for a collection (stored in Analysis class)
    */
-  async getCollectionMetadata(collectionName: string): Promise<any | null> {
+  async getCollectionMetadata(collectionName: string): Promise<CollectionMetadata | null> {
     return this.retryOperation(async () => {
       const result = await this.client.graphql
         .get()
@@ -1551,20 +1782,22 @@ export class WeaviateService {
         .withLimit(1)
         .do();
 
-      const obj = result.data?.Get?.Analysis?.[0];
+      const obj = result.data?.Get?.Analysis?.[0] as AnalysisRow | undefined;
       if (!obj) return null;
 
-      let rawFields: any[] = [];
+      let rawFields: unknown[] = [];
       let fieldDisplayTypes: Record<string, string> = {};
-      try { rawFields = JSON.parse(obj.field_metadata || "[]"); } catch {}
-      try { fieldDisplayTypes = JSON.parse(obj.field_display_types || "{}"); } catch {}
+      try { rawFields = JSON.parse(obj.field_metadata || "[]") as unknown[]; } catch { /* ignore malformed field_metadata */ }
+      try { fieldDisplayTypes = JSON.parse(obj.field_display_types || "{}") as Record<string, string>; } catch { /* ignore malformed field_display_types */ }
 
       // Transform FieldStat[] array into { [fieldName]: MetadataField } dictionary
       // that the frontend MetadataCollection type expects
-      const fields: Record<string, any> = {};
-      for (const f of rawFields) {
-        const name = typeof f === "string" ? f : (f.name ?? f);
-        const stat = typeof f === "object" ? f : { name };
+      const fields: Record<string, unknown> = {};
+      for (const rawField of rawFields) {
+        const isObject = typeof rawField === "object" && rawField !== null;
+        const record = (isObject ? rawField : {}) as Record<string, unknown>;
+        const name = typeof rawField === "string" ? rawField : (record.name ?? rawField);
+        const stat: Record<string, unknown> = isObject ? record : { name };
         const inferredType = stat.inferred_type ?? stat.type ?? "text";
 
         // Build groups from top_values (frequency distribution)
@@ -1576,7 +1809,7 @@ export class WeaviateService {
           }
         }
 
-        fields[name] = {
+        fields[String(name)] = {
           type: inferredType,
           name,
           description: stat.description ?? "",
@@ -1618,10 +1851,11 @@ export class WeaviateService {
   /**
    * Update collection metadata
    */
-  async updateCollectionMetadata(collectionName: string, updates: any): Promise<any> {
+  async updateCollectionMetadata(collectionName: string, updates: object): Promise<CollectionMetadata | null> {
     return this.retryOperation(async () => {
       const existing = await this.getCollectionMetadata(collectionName);
       if (!existing) return null;
+      const patch = updates as Record<string, unknown>;
 
       // Re-fetch with id for update
       const result = await this.client.graphql
@@ -1635,15 +1869,15 @@ export class WeaviateService {
       const obj = result.data?.Get?.Analysis?.[0];
       if (!obj?._additional?.id) return existing;
 
-      const updatedFields = updates.fields || existing.fields;
-      const updatedSummary = updates.summary ?? existing.summary;
+      const updatedFields = (patch.fields as Record<string, unknown>) || existing.fields;
+      const updatedSummary = (patch.summary as string) ?? existing.summary;
       let updatedFieldDisplayTypes = existing.field_display_types ?? {};
-      if (updates.field_display_types) {
-        updatedFieldDisplayTypes = { ...updatedFieldDisplayTypes, ...updates.field_display_types };
+      if (patch.field_display_types) {
+        updatedFieldDisplayTypes = { ...updatedFieldDisplayTypes, ...(patch.field_display_types as Record<string, string>) };
       }
       // Also accept `mappings` (AnalysisResult shape) as field_display_types
-      if (updates.mappings && typeof updates.mappings === "object") {
-        updatedFieldDisplayTypes = { ...updatedFieldDisplayTypes, ...updates.mappings };
+      if (patch.mappings && typeof patch.mappings === "object") {
+        updatedFieldDisplayTypes = { ...updatedFieldDisplayTypes, ...(patch.mappings as Record<string, string>) };
       }
 
       await this.client.data
@@ -1695,7 +1929,7 @@ export class WeaviateService {
         .withLimit(10)
         .do();
 
-      const objects: any[] = result.data?.Get?.Collection || [];
+      const objects = (result.data?.Get?.Collection || []) as CollectionRow[];
       for (const obj of objects) {
         if (obj._additional?.id) {
           await this.client.data
@@ -1714,11 +1948,11 @@ export class WeaviateService {
   async deleteWeaviateClass(className: string): Promise<void> {
     try {
       await this.client.schema.classDeleter().withClassName(className).do();
-      console.log(`\u2705 Deleted Weaviate class: ${className}`);
+      logInfo(`\u2705 Deleted Weaviate class: ${className}`);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       if (msg.includes("not found") || msg.includes("doesn't exist") || msg.includes("404")) {
-        console.log(`\u2139\uFE0F  Class ${className} not found (already deleted or never created)`);
+        logInfo(`\u2139\uFE0F  Class ${className} not found (already deleted or never created)`);
         return;
       }
       throw error;
@@ -1752,7 +1986,7 @@ export class WeaviateService {
         .withProperties({ metadata_json: newMetadataJson })
         .do();
 
-      console.log(`[WeaviateService] Updated metadata_json for "${collectionName}"`);
+      logInfo(`[WeaviateService] Updated metadata_json for "${collectionName}"`);
     });
   }
 
@@ -1760,10 +1994,10 @@ export class WeaviateService {
    * Create a document in a tenant collection (with tenant isolation)
    */
   async createDocument(
-    config: any,
+    config: DocumentConfig,
     tenantId: string,
-    documentData: any
-  ): Promise<any> {
+    documentData: Record<string, unknown>
+  ): Promise<unknown> {
     // Use the collection name from config or from the document's intended collection
     const collectionName = config.weaviateCollectionName || "Documents";
     const tenancyField = config.weaviateTenancyField || "tenant_id";
@@ -1962,7 +2196,7 @@ export class WeaviateService {
     filter?: string;
     /** When set (even to ""), only votes belonging to this tenant are returned; null/undefined = no scope. */
     tenant_id?: string | null;
-  } = {}): Promise<{ properties: Record<string, string>; items: any[]; total: number }> {
+  } = {}): Promise<{ properties: Record<string, string>; items: FeedbackListItem[]; total: number }> {
     const pageSize = Math.min(Math.max(Math.trunc(opts.page_size ?? 20), 1), 200);
     const pageNumber = Math.max(Math.trunc(opts.page_number ?? 1), 1);
     const feedbackFilter = opts.filter ?? "all";
@@ -1982,13 +2216,13 @@ export class WeaviateService {
         .do()
     );
 
-    const rows: any[] = result?.data?.Get?.Feedback || [];
+    const rows = (result?.data?.Get?.Feedback || []) as FeedbackRow[];
 
     // Votes written before the Feedback class had tenant_id carry none. Resolve
     // them from the voter (cached per user), and patch the row in the
     // background so the backfill completes the first time each row is seen.
     const tenantByVoter = new Map<string, string | null>();
-    const tenantOf = async (row: any): Promise<string | null> => {
+    const tenantOf = async (row: FeedbackRow): Promise<string | null> => {
       if (row.tenant_id) return String(row.tenant_id);
       if (!tenantByVoter.has(row.user_id)) {
         let resolved: string | null = null;
@@ -2020,11 +2254,11 @@ export class WeaviateService {
     };
 
     // Several votes usually share one conversation — load each transcript once.
-    const transcripts = new Map<string, any[]>();
-    const transcriptFor = async (userId: string, conversationId: string): Promise<any[]> => {
+    const transcripts = new Map<string, Turn[]>();
+    const transcriptFor = async (userId: string, conversationId: string): Promise<Turn[]> => {
       const key = `${userId}:${conversationId}`;
       if (!transcripts.has(key)) {
-        let turns: any[] = [];
+        let turns: Turn[] = [];
         try {
           const loaded = await this.loadTree(userId, conversationId);
           turns = Array.isArray(loaded) ? loaded : [];
@@ -2040,7 +2274,7 @@ export class WeaviateService {
       return transcripts.get(key)!;
     };
 
-    const items: any[] = [];
+    const items: FeedbackListItem[] = [];
 
     for (const row of rows) {
       const value = Number(row.feedback ?? 0);
@@ -2055,11 +2289,11 @@ export class WeaviateService {
 
       const turns = await transcriptFor(row.user_id, row.conversation_id);
       const userIndex = turns.findIndex(
-        (turn: any) => turn?.query_id === row.query_id && turn?.role === "user"
+        (turn) => turn?.query_id === row.query_id && turn?.role === "user"
       );
       const userTurn = userIndex >= 0 ? turns[userIndex] : null;
       const assistantIndex = turns.findIndex(
-        (turn: any) => turn?.query_id === row.query_id && turn?.role === "assistant"
+        (turn) => turn?.query_id === row.query_id && turn?.role === "assistant"
       );
       const assistantTurn = assistantIndex >= 0 ? turns[assistantIndex] : null;
 
@@ -2068,8 +2302,8 @@ export class WeaviateService {
       const historyEnd = assistantIndex >= 0 ? assistantIndex + 1 : turns.length;
       const conversationHistory = turns
         .slice(0, historyEnd)
-        .filter((turn: any) => turn?.role === "user" || turn?.role === "assistant")
-        .map((turn: any) => ({ role: turn.role, content: String(turn.content ?? "") }));
+        .filter((turn) => turn?.role === "user" || turn?.role === "assistant")
+        .map((turn) => ({ role: turn.role, content: String(turn.content ?? "") }));
 
       // duration_ms is recorded by the query pipeline; older turns stored both
       // halves with the same timestamp, so there is no duration to recover.
@@ -2102,7 +2336,7 @@ export class WeaviateService {
       });
     }
 
-    items.sort((a: any, b: any) => {
+    items.sort((a, b) => {
       const aValue =
         sortOn === "time_taken_seconds"
           ? a.time_taken_seconds ?? 0
@@ -2141,8 +2375,8 @@ export class WeaviateService {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         return await operation();
-      } catch (error: any) {
-        const errorStr = error?.message?.toLowerCase() || error?.toString?.().toLowerCase() || "";
+      } catch (error: unknown) {
+        const errorStr = errorMessage(error);
         const isLeaderError = errorStr.includes("leader not found");
         const isConnectionError = errorStr.includes("econnreset") || 
                                  errorStr.includes("socket") || 
@@ -2151,7 +2385,7 @@ export class WeaviateService {
         if ((isLeaderError || isConnectionError) && attempt < maxRetries) {
           const backoffMs = Math.pow(2, attempt - 1) * 300; // Exponential backoff: 300ms, 600ms, 1.2s
           const reason = isLeaderError ? "Leader error" : "Connection error";
-          console.log(`⚠️  Weaviate ${reason} (attempt ${attempt}/${maxRetries}), retrying in ${backoffMs}ms...`);
+          logInfo(`⚠️  Weaviate ${reason} (attempt ${attempt}/${maxRetries}), retrying in ${backoffMs}ms...`);
           await new Promise(resolve => setTimeout(resolve, backoffMs));
           continue;
         }

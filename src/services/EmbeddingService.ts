@@ -4,6 +4,12 @@
  */
 
 import { pipeline } from "@xenova/transformers";
+import { logInfo } from "../services/PipelineLogger";
+
+type FeatureExtractor = (
+  text: string,
+  options: { pooling: string; normalize: boolean }
+) => Promise<{ data: ArrayLike<number> }>;
 
 export interface EmbeddingResult {
   text: string;
@@ -19,7 +25,7 @@ const KNOWN_DIMS: Record<string, number> = {
 };
 
 export class EmbeddingService {
-  private extractor: any = null;
+  private extractor: FeatureExtractor | null = null;
   private isInitializing = false;
 
   /** Default local embed model — matches LOCAL_EMBED_MODELS[0] in modelRegistry.ts */
@@ -62,6 +68,7 @@ export class EmbeddingService {
     if (!this.extractor) {
       throw new Error(`Failed to initialize embedding model: ${this.MODEL}`);
     }
+    const extractor = this.extractor;
 
     const results: number[][] = [];
 
@@ -70,7 +77,7 @@ export class EmbeddingService {
       const batchResults = await Promise.all(
         batch.map(async (text) => {
           try {
-            const result = await this.extractor(text, {
+            const result = await extractor(text, {
               pooling: "mean",
               normalize: true,
             });
@@ -85,7 +92,7 @@ export class EmbeddingService {
       results.push(...batchResults);
 
       const progress = Math.min(i + this.BATCH_SIZE, texts.length);
-      console.log(`   📊 Embedded: ${progress}/${texts.length}`);
+      logInfo(`   📊 Embedded: ${progress}/${texts.length}`);
     }
 
     return results;
@@ -96,9 +103,9 @@ export class EmbeddingService {
 
     this.isInitializing = true;
     try {
-      console.log(`⏳ Loading embedding model: ${this.MODEL}`);
-      this.extractor = await pipeline("feature-extraction", this.MODEL);
-      console.log(`✅ Model loaded successfully`);
+      logInfo(`⏳ Loading embedding model: ${this.MODEL}`);
+      this.extractor = (await pipeline("feature-extraction", this.MODEL)) as unknown as FeatureExtractor;
+      logInfo(`✅ Model loaded successfully`);
     } catch (error) {
       console.error(`❌ Failed to load model:`, error);
       throw error;

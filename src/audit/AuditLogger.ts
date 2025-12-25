@@ -11,7 +11,7 @@ export interface AuditRecord {
   fileId?: string;
   fileName?: string;
   status: "success" | "failure" | "warning";
-  details?: Record<string, any>;
+  details?: Record<string, unknown>;
 }
 
 export class AuditLogger {
@@ -90,7 +90,7 @@ export class AuditLogger {
     userId: string,
     organizationId: string,
     error: string,
-    details?: Record<string, any>
+    details?: Record<string, unknown>
   ): Promise<void> {
     await this.log({
       event: `${event}_error`,

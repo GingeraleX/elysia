@@ -225,10 +225,10 @@ describe("WS /ws/process_collection message routing", () => {
   });
 
   it("should route to collection analysis when files array is absent", () => {
-    const data = { type: "start", collection_name: "MyCollection" };
-    const isFilePath = (data as any).type === "start" && Array.isArray((data as any).files) && (data as any).files.length > 0;
+    const data: { type: string; collection_name?: string; files?: unknown[] } = { type: "start", collection_name: "MyCollection" };
+    const isFilePath = data.type === "start" && Array.isArray(data.files) && data.files.length > 0;
     expect(isFilePath).toBe(false);
-    expect((data as any).collection_name).toBe("MyCollection");
+    expect(data.collection_name).toBe("MyCollection");
   });
 
   it("should reject messages without type:start", () => {

@@ -3,7 +3,9 @@
  * Stores USER, ADMIN, and OWNER settings in Weaviate
  */
 
-import { Elysia, t } from "elysia";
+import type { Elysia} from "elysia";
+import { t } from "elysia";
+import { logInfo } from "../services/PipelineLogger";
 
 export const createSettingsRoutes = (app: Elysia) => {
   
@@ -15,15 +17,15 @@ export const createSettingsRoutes = (app: Elysia) => {
    * Get user settings
    * GET /settings/user/:userId
    */
-  app.get("/settings/user/:userId", async ({ params, weaviateService, set }: any) => {
+  app.get("/settings/user/:userId", async ({ params, set }) => {
     try {
       const { userId } = params;
 
-      console.log(`\n👤 FETCHING USER SETTINGS FOR: ${userId}`);
+      logInfo(`\n👤 FETCHING USER SETTINGS FOR: ${userId}`);
 
       // Try to get from Weaviate using a simple object with the client
       // For now, return defaults since we need to properly expose client in service
-      console.log(`⚠️  User settings not found, returning defaults`);
+      logInfo(`⚠️  User settings not found, returning defaults`);
       return {
         success: true,
         settings: {
@@ -48,10 +50,11 @@ export const createSettingsRoutes = (app: Elysia) => {
           updatedAt: new Date().toISOString(),
         },
       };
-    } catch (error: any) {
-      console.error("❌ Error fetching user settings:", error.message);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Error fetching user settings:", message);
       set.status = 500;
-      return { success: false, error: error.message };
+      return { success: false, error: message };
     }
   });
 
@@ -64,10 +67,10 @@ export const createSettingsRoutes = (app: Elysia) => {
     async ({ params, body, set }) => {
       try {
         const { userId } = params;
-        const updates = body as any;
+        const updates = body;
 
-        console.log(`\n👤 UPDATING USER SETTINGS FOR: ${userId}`);
-        console.log(`✅ User settings updated (stored in memory)`);
+        logInfo(`\n👤 UPDATING USER SETTINGS FOR: ${userId}`);
+        logInfo(`✅ User settings updated (stored in memory)`);
 
         return {
           success: true,
@@ -77,10 +80,11 @@ export const createSettingsRoutes = (app: Elysia) => {
             ...updates,
           },
         };
-      } catch (error: any) {
-        console.error("❌ Error updating user settings:", error.message);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("❌ Error updating user settings:", message);
         set.status = 500;
-        return { success: false, error: error.message };
+        return { success: false, error: message };
       }
     },
     {
@@ -116,8 +120,8 @@ export const createSettingsRoutes = (app: Elysia) => {
     try {
       const { tenantId } = params;
 
-      console.log(`\n🏢 FETCHING ADMIN SETTINGS FOR TENANT: ${tenantId}`);
-      console.log(`✅ Returning default admin settings`);
+      logInfo(`\n🏢 FETCHING ADMIN SETTINGS FOR TENANT: ${tenantId}`);
+      logInfo(`✅ Returning default admin settings`);
 
       return {
         success: true,
@@ -147,10 +151,11 @@ export const createSettingsRoutes = (app: Elysia) => {
           updatedAt: new Date().toISOString(),
         },
       };
-    } catch (error: any) {
-      console.error("❌ Error fetching admin settings:", error.message);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Error fetching admin settings:", message);
       set.status = 500;
-      return { success: false, error: error.message };
+      return { success: false, error: message };
     }
   });
 
@@ -163,10 +168,10 @@ export const createSettingsRoutes = (app: Elysia) => {
     async ({ params, body, set }) => {
       try {
         const { tenantId } = params;
-        const updates = body as any;
+        const updates = body;
 
-        console.log(`\n🏢 UPDATING ADMIN SETTINGS FOR TENANT: ${tenantId}`);
-        console.log(`✅ Admin settings updated (stored in memory)`);
+        logInfo(`\n🏢 UPDATING ADMIN SETTINGS FOR TENANT: ${tenantId}`);
+        logInfo(`✅ Admin settings updated (stored in memory)`);
 
         return {
           success: true,
@@ -176,10 +181,11 @@ export const createSettingsRoutes = (app: Elysia) => {
             ...updates,
           },
         };
-      } catch (error: any) {
-        console.error("❌ Error updating admin settings:", error.message);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("❌ Error updating admin settings:", message);
         set.status = 500;
-        return { success: false, error: error.message };
+        return { success: false, error: message };
       }
     },
     {
@@ -217,7 +223,7 @@ export const createSettingsRoutes = (app: Elysia) => {
    */
   app.get("/settings/owner", async () => {
     try {
-      console.log(`\n⚙️  FETCHING OWNER SETTINGS`);
+      logInfo(`\n⚙️  FETCHING OWNER SETTINGS`);
 
       return {
         success: true,
@@ -248,9 +254,10 @@ export const createSettingsRoutes = (app: Elysia) => {
           updatedAt: new Date().toISOString(),
         },
       };
-    } catch (error: any) {
-      console.error("❌ Error fetching owner settings:", error.message);
-      return { success: false, error: error.message };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Error fetching owner settings:", message);
+      return { success: false, error: message };
     }
   });
 
@@ -262,9 +269,9 @@ export const createSettingsRoutes = (app: Elysia) => {
     "/settings/owner",
     async ({ body, set }) => {
       try {
-        console.log(`\n⚙️  UPDATING OWNER SETTINGS`);
-        const updates = body as any;
-        console.log(`✅ Owner settings updated (stored in memory)`);
+        logInfo(`\n⚙️  UPDATING OWNER SETTINGS`);
+        const updates = body;
+        logInfo(`✅ Owner settings updated (stored in memory)`);
 
         return {
           success: true,
@@ -273,10 +280,11 @@ export const createSettingsRoutes = (app: Elysia) => {
             ...updates,
           },
         };
-      } catch (error: any) {
-        console.error("❌ Error updating owner settings:", error.message);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("❌ Error updating owner settings:", message);
         set.status = 500;
-        return { success: false, error: error.message };
+        return { success: false, error: message };
       }
     },
     {
