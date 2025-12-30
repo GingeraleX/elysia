@@ -27,6 +27,7 @@
  */
 
 import type { ModelEndpoint } from "./modelRegistry";
+import type { GraphReasoningKey } from "./graphModel";
 import {
   TOOL_DESCRIPTIONS,
   disabledToolsFor,
@@ -40,6 +41,19 @@ export interface AgentDecision {
   tool: ToolName;
   /** For retrieve_structured: which display type the caller should use */
   displayHint?: "ticket" | "ecommerce" | "document" | "conversation" | "message" | "table";
+  /**
+   * System-authored reasoning as a key into the locale's `graph.reasoning.*`
+   * resources. Set for every fast-path and fallback decision so the flow view
+   * localizes it instead of showing a hardcoded English sentence; the caller
+   * resolves it with `reasoningText(key, locale)`. When present, `reasoning`
+   * below is empty.
+   */
+  reasoningKey?: GraphReasoningKey;
+  /**
+   * Free-form reasoning produced by the routing LLM itself — the model's own
+   * words, not localizable. Empty for fast-path/fallback decisions, which carry
+   * a `reasoningKey` instead.
+   */
   reasoning: string;
   /** true when decision LLM could not determine intent or timed out — fall back to "query" */
   fallback: boolean;
@@ -111,7 +125,7 @@ function decideByKeyword(q: string, hasCollections: boolean): AgentDecision | nu
     /\bquanti\b/i, /\bquante\b/i,
   ];
   if (hasCollections && aggregatePatterns.some((p) => p.test(q))) {
-    return { tool: "aggregate", reasoning: "Aggregation keyword detected.", fallback: false };
+    return { tool: "aggregate", reasoningKey: "aggregateKeyword", reasoning: "", fallback: false };
   }
 
   // Visualization keywords → visualize (only if collections available)
@@ -124,7 +138,7 @@ function decideByKeyword(q: string, hasCollections: boolean): AgentDecision | nu
     /\bover time\b/i,
   ];
   if (hasCollections && visualizePatterns.some((p) => p.test(q))) {
-    return { tool: "visualize", reasoning: "Visualization keyword detected.", fallback: false };
+    return { tool: "visualize", reasoningKey: "visualizeKeyword", reasoning: "", fallback: false };
   }
 
   // Structured card retrieval — detect entity type and provide displayHint
@@ -138,29 +152,29 @@ function decideByKeyword(q: string, hasCollections: boolean): AgentDecision | nu
       /\b(elenca|mostrami|dammi).*(servi[cz]|prodott|record|item|voci|voice)\b/i, // "elenca i servizi"
     ];
     if (tablePatterns.some((p) => p.test(q))) {
-      return { tool: "retrieve_structured", displayHint: "table", reasoning: "Table/list request detected.", fallback: false };
+      return { tool: "retrieve_structured", displayHint: "table", reasoningKey: "tableRequest", reasoning: "", fallback: false };
     }
 
     if (/\b(issue|ticket|bug|task|pr|pull request|github)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "ticket", reasoning: "Ticket/issue retrieval detected.", fallback: false };
+      return { tool: "retrieve_structured", displayHint: "ticket", reasoningKey: "ticketRetrieval", reasoning: "", fallback: false };
     }
     if (/\b(product|item|dress|clothing|shoe|ecommerce|catalog|shop|buy|price)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "ecommerce", reasoning: "Product/ecommerce retrieval detected.", fallback: false };
+      return { tool: "retrieve_structured", displayHint: "ecommerce", reasoningKey: "productRetrieval", reasoning: "", fallback: false };
     }
     if (/\b(document|doc|article|wiki|page|pdf|chapter|section)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "document", reasoning: "Document retrieval detected.", fallback: false };
+      return { tool: "retrieve_structured", displayHint: "document", reasoningKey: "documentRetrieval", reasoning: "", fallback: false };
     }
     if (/\b(conversation|thread|chat|email chain|slack|channel)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "conversation", reasoning: "Thread/conversation retrieval detected.", fallback: false };
+      return { tool: "retrieve_structured", displayHint: "conversation", reasoningKey: "threadRetrieval", reasoning: "", fallback: false };
     }
     if (/\b(message|messages|dm|direct message|inbox|sent by|from:)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "message", reasoning: "Individual message retrieval detected.", fallback: false };
+      return { tool: "retrieve_structured", displayHint: "message", reasoningKey: "messageRetrieval", reasoning: "", fallback: false };
     }
   }
 
   // No collections available → always text_response
   if (!hasCollections) {
-    return { tool: "text_response", reasoning: "No collections selected — answering directly.", fallback: false };
+    return { tool: "text_response", reasoningKey: "noCollections", reasoning: "", fallback: false };
   }
 
   return null;
@@ -312,7 +326,7 @@ export async function decideIntent(
     /^what can you do/i, /^help me$/i, /^what do you know/i,
   ];
   if (identityPatterns.some((p) => p.test(q))) {
-    return { tool: "text_response", reasoning: "Identity or greeting — no retrieval needed.", fallback: false };
+    return { tool: "text_response", reasoningKey: "identityGreeting", reasoning: "", fallback: false };
   }
 
   // Conversational / meta requests (language change, style, clarification) → text_response
@@ -329,7 +343,7 @@ export async function decideIntent(
     /^(si|sì|no|yes|nope|yep|sure|of course|certo|esatto)\.?$/i,   // affirmations
   ];
   if (conversationalPatterns.some((p) => p.test(q))) {
-    return { tool: "text_response", reasoning: "Conversational or meta request — no retrieval needed.", fallback: false };
+    return { tool: "text_response", reasoningKey: "conversationalMeta", reasoning: "", fallback: false };
   }
 
   // Explicit internet phrasing ("search the web", "google it", "cerca online")
@@ -343,7 +357,7 @@ export async function decideIntent(
       /\bgoogle\b/i,
     ];
     if (explicitWebPatterns.some((p) => p.test(q))) {
-      return { tool: "web_search", reasoning: "Explicit internet request.", fallback: false };
+      return { tool: "web_search", reasoningKey: "explicitWeb", reasoning: "", fallback: false };
     }
   }
 
@@ -355,7 +369,8 @@ export async function decideIntent(
   if (webSearch && hasCollections && can("query") && looksInternal(q)) {
     return {
       tool: "query",
-      reasoning: "Business data question (pricing/offers/documents) — searching the knowledge base.",
+      reasoningKey: "internalBusinessData",
+      reasoning: "",
       fallback: false,
     };
   }
@@ -454,7 +469,7 @@ export async function decideIntent(
   }
 
   if (recovered) {
-    return { tool: recovered, reasoning: "Recovered from a non-JSON routing answer.", fallback: false };
+    return { tool: recovered, reasoningKey: "recoveredNonJson", reasoning: "", fallback: false };
   }
 
   // Fall back to a tool that can still produce an answer. Logged: a silent
@@ -473,7 +488,8 @@ export async function decideIntent(
 
   return {
     tool: fallbackTool,
-    reasoning: hasCollections ? "Fallback — LLM routing unavailable." : "Fallback — routing LLM unavailable.",
+    reasoningKey: hasCollections ? "fallbackDocuments" : "fallbackDefault",
+    reasoning: "",
     fallback: true,
   };
 }

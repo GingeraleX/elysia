@@ -25,6 +25,7 @@ import { searchWeb, buildWebSearchContext, toWebSourceCard, isWebSearchConfigure
 import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/IngestionEngine";
 import { sanitizeTitle } from "./services/ConversationTitle";
 import { toolLabel, leafNodeId, type GraphNode, type GraphPayload, type EdgePayload } from "./services/turnGraph";
+import { reasoningText } from "./services/graphModel";
 import { retrievalQuery } from "./services/queryContext";
 import { preprocessFile } from "./services/ingestion/FilePreprocessor";
 import { analyseCollection } from "./services/CollectionAnalysisService";
@@ -1804,11 +1805,17 @@ const app = new Elysia()
         { webSearch: webSearchAvailable, userId: user_id }
       );
 
+      // System-authored routing reasons resolve through the locale; when the
+      // routing model answered with its own prose, that text is used verbatim.
+      const decisionReasoning = decision.reasoningKey
+        ? reasoningText(decision.reasoningKey, uiLocale)
+        : decision.reasoning;
+
       plog("INTENT_DECIDED", {
         tool: decision.tool,
         displayHint: decision.displayHint,
         fallback: decision.fallback,
-        reasoning: decision.reasoning?.slice(0, 120),
+        reasoning: decisionReasoning.slice(0, 120),
         decisionModel: decisionEp.model,
         collections: collection_names.length,
       });
@@ -1838,11 +1845,11 @@ const app = new Elysia()
             objects: [{ text, ref_ids: [] }] } });
       };
       turnNodes[decision.tool] = { id: decision.tool, name: toolLabel(decision.tool),
-        description: decision.reasoning || null, instruction: null,
+        description: decisionReasoning || null, instruction: null,
         is_branch: decision.tool !== "text_response", is_root: false };
-      sendThinking(decision.reasoning, "decision");
+      sendThinking(decisionReasoning, "decision");
       // text_response answers on this same node, so its single hop is also its last.
-      sendEdge("root", decision.tool, decision.reasoning, decision.tool === "text_response");
+      sendEdge("root", decision.tool, decisionReasoning, decision.tool === "text_response");
 
       // ── Step 1: Tool execution — status → fetch/aggregate → tree_update ──
       // Mirrors: Tool.status sent before each tool runs, TreeUpdate sent after.
@@ -1861,7 +1868,7 @@ const app = new Elysia()
           payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "text_response",
-            reasoning: decision.reasoning, reset: false } });
+            reasoning: decisionReasoning, reset: false } });
 
       } else if (decision.tool === "aggregate") {
         // Aggregation path — mirrors Aggregate tool (status: "Aggregating…")
@@ -1870,7 +1877,7 @@ const app = new Elysia()
           payload: { text: wsMsg.chat.statusAggregating, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "aggregate",
-            reasoning: decision.reasoning, reset: false } });
+            reasoning: decisionReasoning, reset: false } });
 
         for (const colName of collection_names) {
           try {
@@ -1906,7 +1913,7 @@ const app = new Elysia()
           payload: { text: wsMsg.chat.statusVisualizing, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "visualize",
-            reasoning: decision.reasoning, reset: false } });
+            reasoning: decisionReasoning, reset: false } });
 
         for (const colName of collection_names) {
           try {
@@ -1954,7 +1961,7 @@ const app = new Elysia()
           payload: { text: wsMsg.chat.statusRetrieving, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "retrieve_structured",
-            reasoning: decision.reasoning, reset: false } });
+            reasoning: decisionReasoning, reset: false } });
 
         const resultType = decision.displayHint ?? "document";
         for (const colName of collection_names) {
@@ -2055,7 +2062,7 @@ const app = new Elysia()
           payload: { text: wsMsg.chat.statusQuerying, error: "" } });
         send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
           payload: { node: "root", tree_index: treeIdx, decision: "query",
-            reasoning: decision.reasoning, reset: false } });
+            reasoning: decisionReasoning, reset: false } });
 
         // ── Pre-embed the query for hybrid vector search ───────────────────
         // Collections ingested with vectorizer:"none" + explicit vectors need the
@@ -2453,7 +2460,7 @@ const app = new Elysia()
           is_root: false,
         };
         sendThinking(toolMessage, decision.tool);
-        sendEdge(decision.tool, answeredLeafId, toolMessage || decision.reasoning, true);
+        sendEdge(decision.tool, answeredLeafId, toolMessage || decisionReasoning, true);
       }
       send({ type: "graph", id: query_id, user_id, conversation_id, query_id,
         payload: { nodes: turnNodes, edges: turnEdges } as GraphPayload });
@@ -2563,8 +2570,8 @@ const app = new Elysia()
               tool_node: answeredLeafId,
               // Tools that never send a tool-node update (text_response) keep the
               // decision reasoning as their node text, so every turn has one.
-              tool_message: toolMessage || decision.reasoning || "",
-              reasoning: decision.reasoning ?? "",
+              tool_message: toolMessage || decisionReasoning || "",
+              reasoning: decisionReasoning,
               base_model: baseEp.model,
               complex_model: complexEp.model,
               collections: collection_names,
