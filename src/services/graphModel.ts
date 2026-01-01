@@ -24,12 +24,17 @@ import {
   type RegistryOptions,
   type ToolName,
 } from "./ToolRegistry";
-import { leafNodeId } from "./turnGraph";
 import type { GraphNode, GraphPayload } from "./turnGraph";
 
-// The leaf-id convention lives here for consumers of the graph service; it is
-// re-exported so callers import it from one place.
-export { leafNodeId };
+/**
+ * The node id a tool's answer hangs off.
+ *
+ * `text_response` answers on its own node — the tool *is* the leaf — while every
+ * retrieval tool splits into `<tool>` and `<tool>_text_response`. The available
+ * graph and its traversal edges share this convention, so the flow view lines up.
+ */
+export const leafNodeId = (tool: string): string =>
+  tool === "text_response" ? "text_response" : `${tool}_text_response`;
 
 /**
  * Reasoning keys the intent router can emit in place of a hardcoded string.

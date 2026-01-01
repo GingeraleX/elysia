@@ -24,8 +24,8 @@ import { decideIntent } from "./services/AgentService";
 import { searchWeb, buildWebSearchContext, toWebSourceCard, isWebSearchConfigured, type WebSearchResult } from "./services/SearxngService";
 import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/IngestionEngine";
 import { sanitizeTitle } from "./services/ConversationTitle";
-import { toolLabel, leafNodeId, type GraphNode, type GraphPayload, type EdgePayload } from "./services/turnGraph";
-import { reasoningText } from "./services/graphModel";
+import type { EdgePayload } from "./services/turnGraph";
+import { buildAvailableGraph, reasoningText, leafNodeId } from "./services/graphModel";
 import { retrievalQuery } from "./services/queryContext";
 import { preprocessFile } from "./services/ingestion/FilePreprocessor";
 import { analyseCollection } from "./services/CollectionAnalysisService";
@@ -685,12 +685,12 @@ const app = new Elysia()
    * Initialize a conversation tree for a user
    * This is called when starting a new conversation or loading an existing one
    */
-  .post("/init/tree/:user_id/:conversation_id", async ({ params, body, weaviateService, set }) => {
+  .post("/init/tree/:user_id/:conversation_id", async ({ params, body, headers, weaviateService, set }) => {
     try {
       const { user_id, conversation_id } = params;
       const requestData = body;
 
-      logInfo(`\n🌳 INITIALIZING TREE FOR CONVERSATION: ${conversation_id}`);
+      logInfo(`\n🌳 INITIALIZING GRAPH FOR CONVERSATION: ${conversation_id}`);
       logInfo(`   User: ${user_id}`);
       logInfo(`   Low memory: ${requestData?.low_memory || false}`);
 
@@ -723,143 +723,34 @@ const app = new Elysia()
         return {
           conversation_id: conversation_id,
           error: "User has no associated tenants",
-          tree: null,
+          graph: null,
         };
       }
       logInfo(`✅ User authenticated with tenant: ${tenantId}`);
 
-      // Return a DecisionTreeNode tree that matches frontend/app/types/objects.ts DecisionTreeNode
-      // Mirrors the tree structure returned by remote/elysia init/tree/:user_id/:conversation_id
-      // FlowDisplay uses this as base_tree; updateTree() traverses it on each tree_update message.
-      // Node IDs must match the decision keys used in /ws/query tree_update payloads.
-      // Registered tools are unique per branch: React Flow maps React nodes by
-      // id, so duplicated ids (every branch used to own a "text_response"
-      // child) made the flow view highlight the wrong Write Response node and
-      // broke the turn-to-turn leaf lookup.
-      const baseTree = {
-        id: "root",
-        name: "Query Router",
-        description: "Routes your query to the most appropriate tool",
-        instruction: "",
-        reasoning: "",
-        branch: false,
-        options: {
-          text_response: {
-            id: "text_response",
-            name: "Text Response",
-            description: "Answers conversational questions and greetings directly",
-            instruction: "",
-            reasoning: "",
-            branch: false,
-            options: {},
-          },
-          query: {
-            id: "query",
-            name: "Search Documents",
-            description: "Retrieves relevant records via vector search, then synthesises an answer",
-            instruction: "",
-            reasoning: "",
-            branch: false,
-            options: {
-              query_text_response: {
-                id: "query_text_response",
-                name: "Write Response",
-                description: "Generates a direct answer from the retrieved documents",
-                instruction: "",
-                reasoning: "",
-                branch: false,
-                options: {},
-              },
-            },
-          },
-          aggregate: {
-            id: "aggregate",
-            name: "Aggregate",
-            description: "Performs statistical aggregation: count, sum, average, group-by",
-            instruction: "",
-            reasoning: "",
-            branch: false,
-            options: {
-              aggregate_text_response: {
-                id: "aggregate_text_response",
-                name: "Write Response",
-                description: "Summarises the aggregated statistics",
-                instruction: "",
-                reasoning: "",
-                branch: false,
-                options: {},
-              },
-            },
-          },
-          visualize: {
-            id: "visualize",
-            name: "Visualise",
-            description: "Retrieves data and renders it as a bar chart, line chart, or scatter plot",
-            instruction: "",
-            reasoning: "",
-            branch: false,
-            options: {
-              visualize_text_response: {
-                id: "visualize_text_response",
-                name: "Write Response",
-                description: "Describes the visualised data in natural language",
-                instruction: "",
-                reasoning: "",
-                branch: false,
-                options: {},
-              },
-            },
-          },
-          retrieve_structured: {
-            id: "retrieve_structured",
-            name: "Base.query",
-            description: "Retrieves and displays records as structured cards (tickets, products, documents)",
-            instruction: "",
-            reasoning: "",
-            branch: false,
-            options: {
-              retrieve_structured_text_response: {
-                id: "retrieve_structured_text_response",
-                name: "Write Response",
-                description: "Generates context around the retrieved records",
-                instruction: "",
-                reasoning: "",
-                branch: false,
-                options: {},
-              },
-            },
-          },
-          // Registered whenever the deployment has SearXNG credentials; there is
-          // no UI toggle and the decision agent picks it on its own.
-          web_search: {
-            id: "web_search",
-            name: "Web Search",
-            description:
-              "Searches the live internet through the SearXNG instance (search.arcanode.io) " +
-              "and answers from the pages found, with citations.",
-            instruction: "",
-            reasoning: "",
-            branch: false,
-            options: {
-              web_search_text_response: {
-                id: "web_search_text_response",
-                name: "Write Response",
-                description: "Writes the answer from the web results, with citations",
-                instruction: "",
-                reasoning: "",
-                branch: false,
-                options: {},
-              },
-            },
-          },
-        },
-      };
+      // ── Graph/preset initialization ────────────────────────────────────────
+      // The nested base_tree this route used to hand back is gone: the flow view
+      // now speaks the same `graph` + `edge` protocol as a live turn. Init seeds
+      // the complete canonical catalog the deployment can run — the root, every
+      // registered tool, and each retrieval tool's answer leaf — resolved through
+      // the caller's locale so a node name is never hardcoded English. Each turn
+      // then emits its own `graph` narrowed to that turn's real availability (the
+      // collection selection); Web Search is omitted here exactly as it is at
+      // runtime when the deployment has no SearXNG credentials, so init never
+      // advertises a branch the agent cannot take. `preset_id` records which graph
+      // produced it (canonical until tenant presets land).
+      const locale = detectLocale(headers["accept-language"]);
+      const graph = buildAvailableGraph(
+        { hasCollections: true, webSearch: isWebSearchConfigured(), userId: user_id },
+        locale
+      );
 
-      logInfo(`✅ Tree initialized for conversation`);
+      logInfo(`✅ Graph initialized for conversation (${Object.keys(graph.nodes).length} nodes, preset: canonical)`);
 
       return {
         conversation_id: conversation_id,
-        tree: baseTree,
+        graph,
+        preset_id: "canonical",
         error: "",
       };
     } catch (error) {
@@ -869,7 +760,7 @@ const app = new Elysia()
       return {
         conversation_id: params.conversation_id,
         error: message,
-        tree: null,
+        graph: null,
       };
     }
   }, {
@@ -1820,39 +1711,52 @@ const app = new Elysia()
         collections: collection_names.length,
       });
 
-      // ── Graph + thinking emission, for the 0.3 frontend ───────────────────
-      // `tree_update` (sent per tool below) stays the source our own flow view
-      // reads. These two additions let the 0.3 frontend draw the same turn: it
-      // dropped tree_update in favour of `graph` / `edge`, and fills its
-      // thinking panel from text messages flagged `metadata.reasoning`.
-      const turnNodes: Record<string, GraphNode> = {
-        root: { id: "root", name: toolLabel("root"), description: null,
-          instruction: null, is_branch: true, is_root: true },
-      };
-      const turnEdges: [string, string][] = [];
+      // ── Flow-view protocol: the available graph once, then an edge per hop ──
+      // The complete graph for this turn is built from the tool registry + the
+      // UI locale and emitted once, before any traversal, so the flow view can
+      // lay out every branch the router could have taken. Decision reasoning
+      // rides on the traversal edges below, never on a node description; the
+      // reasoning panel reads the `metadata.reasoning` thinking lines.
+      const availableGraph = buildAvailableGraph(
+        { hasCollections: collection_names.length > 0, webSearch: webSearchAvailable, userId: user_id },
+        uiLocale
+      );
+      // The hops this turn actually takes, collected for persistence + replay.
+      const turnEdges: EdgePayload[] = [];
       const sendEdge = (from: string, to: string, reasoning: string, resetTree: boolean) => {
-        turnEdges.push([from, to]);
-        send({ type: "edge", id: query_id, user_id, conversation_id, query_id,
-          payload: { from, to, reasoning, tree_index: treeIdx, reset_tree: resetTree } as EdgePayload });
+        const edge: EdgePayload = { from, to, reasoning, tree_index: treeIdx, reset_tree: resetTree };
+        turnEdges.push(edge);
+        send({ type: "edge", id: query_id, user_id, conversation_id, query_id, payload: edge });
       };
       const sendThinking = (text: string, tool: string) => {
         if (!text) return;
         // payload.type "text", not "response": our renderer only paints
         // "response" payloads, so a thinking line cannot leak into the answer
-        // body while both frontends read this socket.
+        // body while the reasoning panel reads this socket.
         send({ type: "text", id: query_id, user_id, conversation_id, query_id,
           payload: { type: "text", metadata: { reasoning: true, tool_name: tool, title: null },
             objects: [{ text, ref_ids: [] }] } });
       };
-      turnNodes[decision.tool] = { id: decision.tool, name: toolLabel(decision.tool),
-        description: decisionReasoning || null, instruction: null,
-        is_branch: decision.tool !== "text_response", is_root: false };
-      sendThinking(decisionReasoning, "decision");
-      // text_response answers on this same node, so its single hop is also its last.
-      sendEdge("root", decision.tool, decisionReasoning, decision.tool === "text_response");
 
-      // ── Step 1: Tool execution — status → fetch/aggregate → tree_update ──
-      // Mirrors: Tool.status sent before each tool runs, TreeUpdate sent after.
+      // Emit the available graph once, before the first edge, then log it.
+      send({ type: "graph", id: query_id, user_id, conversation_id, query_id, payload: availableGraph });
+      plog("GRAPH_EMITTED", {
+        query_id,
+        tool: decision.tool,
+        nodes: Object.keys(availableGraph.nodes).length,
+        structuralEdges: availableGraph.edges.length,
+      });
+
+      // Hop 1 — root → the chosen tool. Only the first edge of a turn carries
+      // reset semantics: the flow view starts a fresh traversal here. The leaf
+      // this turn answers on is known up front (text_response is its own leaf).
+      const answeredLeafId = leafNodeId(decision.tool);
+      sendThinking(decisionReasoning, "decision");
+      sendEdge("root", decision.tool, decisionReasoning, true);
+
+      // ── Step 1: Tool execution — status → fetch/aggregate/visualize ──────
+      // Mirrors: Tool.status sent before each tool runs; the tool → answer hop
+      // is emitted once the outcome text is known, before the answer streams.
       const envRecords: EnvRecord[] = [];
       // Web search results, when the decision agent routed this turn to the internet.
       let webResults: WebSearchResult[] = [];
@@ -1866,18 +1770,12 @@ const app = new Elysia()
         // Mirrors: FakeTextResponse tool (status: "Writing response…")
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "root", tree_index: treeIdx, decision: "text_response",
-            reasoning: decisionReasoning, reset: false } });
 
       } else if (decision.tool === "aggregate") {
         // Aggregation path — mirrors Aggregate tool (status: "Aggregating…")
         // Fetches larger page and lets the LLM summarize statistics.
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusAggregating, error: "" } });
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "root", tree_index: treeIdx, decision: "aggregate",
-            reasoning: decisionReasoning, reset: false } });
 
         for (const colName of collection_names) {
           try {
@@ -1900,9 +1798,6 @@ const app = new Elysia()
         }
 
         toolMessage = wsMsg.chat.reasoningAggregated.replace("{records}", String(envRecords.length));
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "aggregate", tree_index: treeIdx, decision: "aggregate_text_response",
-            reasoning: toolMessage, reset: false } });
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
 
@@ -1911,9 +1806,6 @@ const app = new Elysia()
         // Fetches records, tries to build a bar chart; falls back to table.
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusVisualizing, error: "" } });
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "root", tree_index: treeIdx, decision: "visualize",
-            reasoning: decisionReasoning, reset: false } });
 
         for (const colName of collection_names) {
           try {
@@ -1948,9 +1840,6 @@ const app = new Elysia()
         toolMessage = wsMsg.chat.reasoningVisualized
           .replace("{records}", String(envRecords.length))
           .replace("{collections}", String(collection_names.length));
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "visualize", tree_index: treeIdx, decision: "visualize_text_response",
-            reasoning: toolMessage, reset: false } });
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
 
@@ -1959,9 +1848,6 @@ const app = new Elysia()
         // Returns records as typed cards: tickets, products, documents, messages, conversations.
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusRetrieving, error: "" } });
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "root", tree_index: treeIdx, decision: "retrieve_structured",
-            reasoning: decisionReasoning, reset: false } });
 
         const resultType = decision.displayHint ?? "document";
         for (const colName of collection_names) {
@@ -1993,9 +1879,6 @@ const app = new Elysia()
         toolMessage = wsMsg.chat.reasoningRetrievedAs
           .replace("{records}", String(envRecords.length))
           .replace("{type}", resultType);
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "retrieve_structured", tree_index: treeIdx, decision: "retrieve_structured_text_response",
-            reasoning: toolMessage, reset: false } });
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
 
@@ -2017,21 +1900,15 @@ const app = new Elysia()
           durationMs: Date.now() - searchTs,
         }, webSearchError ? "warn" : "info");
 
-        // The tree update follows the search because its reasoning is the search
-        // itself — what was sent to SearXNG and how many pages came back. That
-        // text is what the node's details panel shows; a generic "route chosen"
-        // line would leave the new branch unexplained in the flow view.
-        // Truncated: the panel is 24rem wide.
+        // The outcome text follows the search because its reasoning is the
+        // search itself — what was sent to SearXNG and how many pages came back.
+        // It becomes the web_search → answer edge reasoning, so the branch is
+        // explained in the flow view. Truncated: the panel is 24rem wide.
         const searchedFor = query.length > 80 ? `${query.slice(0, 77)}…` : query;
-        const searchReasoning = (webResults.length > 0
+        toolMessage = (webResults.length > 0
           ? wsMsg.chat.reasoningWebSearched.replace("{results}", String(webResults.length))
           : wsMsg.chat.reasoningWebNone
         ).replace("{query}", () => searchedFor);
-        toolMessage = searchReasoning;
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "root", tree_index: treeIdx, decision: "web_search",
-            reasoning: searchReasoning,
-            reset: false } });
 
         if (webSearchError) {
           // Degrade, don't break: the answer is written from the model's own
@@ -2048,11 +1925,6 @@ const app = new Elysia()
                 return_type: "objects", output_type: "original" } } });
         }
 
-        // Marks the branch complete so consecutive turns link up in the flow.
-        // No reasoning here: the tool node above already carries the outcome.
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "web_search", tree_index: treeIdx, decision: "web_search_text_response",
-            reasoning: "", reset: false } });
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
 
@@ -2060,9 +1932,6 @@ const app = new Elysia()
         // "query" path — mirrors Query tool (status: "Querying…") + Retrieval objects
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusQuerying, error: "" } });
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "root", tree_index: treeIdx, decision: "query",
-            reasoning: decisionReasoning, reset: false } });
 
         // ── Pre-embed the query for hybrid vector search ───────────────────
         // Collections ingested with vectorizer:"none" + explicit vectors need the
@@ -2120,12 +1989,17 @@ const app = new Elysia()
         toolMessage = wsMsg.chat.reasoningRetrieved
           .replace("{records}", String(envRecords.length))
           .replace("{collections}", String(collection_names.length));
-        send({ type: "tree_update", id: query_id, user_id, conversation_id, query_id,
-          payload: { node: "query", tree_index: treeIdx, decision: "query_text_response",
-            reasoning: toolMessage,
-            reset: false } });
         send({ type: "status", id: query_id, user_id, conversation_id, query_id,
           payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
+      }
+
+      // Hop 2 — tool → answer leaf, carrying the outcome as reasoning. Emitted
+      // before the answer streams so the reasoning precedes what it explains,
+      // and never with reset (only the turn's first edge resets). text_response
+      // already closed on its single root → leaf hop above.
+      if (decision.tool !== "text_response") {
+        sendThinking(toolMessage, decision.tool);
+        sendEdge(decision.tool, answeredLeafId, toolMessage || decisionReasoning, false);
       }
 
       // ── Build LLM system message from retrieved records ───────────────────
@@ -2425,45 +2299,9 @@ const app = new Elysia()
       // The answer is final from here on (title generation and persistence
       // happen afterwards), so this is the honest end-of-answer timestamp.
       const answeredAt = Date.now();
-      // Final tree_update — mirrors the last TreeUpdate before Completed() in tree.py async_run()
-      // reset:true signals end of tree iteration; ConversationContext uses this to push new tree copy
-      // Target the leaf that actually answered. Node ids are unique per branch, so
-      // this cannot land on a sibling the way the old shared "text_response" id
-      // did (which marked Text Response as the chosen path on every turn).
-      const answeredLeafId =
-        leafNodeId(decision.tool);
-      send({
-        type: "tree_update",
-        id: query_id,
-        user_id,
-        conversation_id,
-        query_id,
-        payload: {
-          node: answeredLeafId,
-          tree_index: treeIdx,
-          decision: "end",
-          reasoning: "Response complete.",
-          reset: true,
-        },
-      });
-
-      // Leaf hop + the turn's graph. A text_response turn already closed on its
-      // single hop, so only the retrieval tools add `<tool>` → `<tool>_text_response`
-      // here, with the outcome text as the edge reasoning and as a thinking line.
-      if (decision.tool !== "text_response") {
-        turnNodes[answeredLeafId] = {
-          id: answeredLeafId,
-          name: `${toolLabel(decision.tool)} answer`,
-          description: toolMessage || null,
-          instruction: null,
-          is_branch: false,
-          is_root: false,
-        };
-        sendThinking(toolMessage, decision.tool);
-        sendEdge(decision.tool, answeredLeafId, toolMessage || decisionReasoning, true);
-      }
-      send({ type: "graph", id: query_id, user_id, conversation_id, query_id,
-        payload: { nodes: turnNodes, edges: turnEdges } as GraphPayload });
+      // The traversal is already complete: the graph was emitted once up front
+      // and every hop went out as an `edge` before the answer streamed, so there
+      // is no retrospective final graph or tree_update to send here.
 
       // ── Title: generated once on the first turn, preserved afterwards ─────
       // Generated AFTER the answer so it can name the topic rather than echo the
@@ -2554,10 +2392,12 @@ const app = new Elysia()
         // it stays private to the device that asked.
         const tenantId = await weaviateService.resolveTenantForUser(user_id);
         if (tenantId) {
-          // Turns carry the metadata the flow view is rebuilt from on reload:
-          // which tool ran, which leaf it landed on, and the outcome text the
-          // node's details panel shows. Readers treat all of it as optional so
-          // transcripts saved before these fields existed still load.
+          // The assistant turn carries the flow view as structured data, not as
+          // transcript messages: `graph` is the immutable snapshot of what could
+          // run this turn, `edges` are the hops it actually took (with their
+          // reasoning + reset flags), and `preset_id` records which graph preset
+          // produced it. Readers treat all of it as optional, and none of it is
+          // appended to the message transcript.
           const updatedTree = [
             ...previousTurns,
             { role: "user", content: query, query_id, timestamp: new Date(queryStartedAt).toISOString() },
@@ -2572,6 +2412,13 @@ const app = new Elysia()
               // decision reasoning as their node text, so every turn has one.
               tool_message: toolMessage || decisionReasoning || "",
               reasoning: decisionReasoning,
+              // Flow-view snapshot: the available graph, the traversal actually
+              // taken, and the preset that produced it (canonical until tenant
+              // presets land). Versioned so a later shape can be migrated.
+              graph: availableGraph,
+              graph_version: 1,
+              edges: turnEdges,
+              preset_id: "canonical",
               base_model: baseEp.model,
               complex_model: complexEp.model,
               collections: collection_names,
