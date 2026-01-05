@@ -1,0 +1,141 @@
+/**
+ * graphModel.test.ts — canonical flow-view graph, built from ToolRegistry.
+ *
+ * Offline (no Weaviate/Postgres/model): the graph is a pure projection of the
+ * deployment's registered tools + the locale resources, so completeness, leaf
+ * convention, branch/root flags, authored metadata and localization are all
+ * assertable without a running stack.
+ */
+
+import { describe, it, expect } from "bun:test";
+import {
+  buildAvailableGraph,
+  leafNodeId,
+  rootLabel,
+  toolNodeLabel,
+  leafLabel,
+  reasoningText,
+} from "../../src/services/graphModel";
+import { setToolEnabled } from "../../src/services/ToolRegistry";
+
+const ALL = { hasCollections: true, webSearch: true };
+
+describe("graphModel.leafNodeId", () => {
+  it("text_response is its own leaf", () => {
+    expect(leafNodeId("text_response")).toBe("text_response");
+  });
+  it("retrieval tools split into <tool>_text_response", () => {
+    expect(leafNodeId("query")).toBe("query_text_response");
+    expect(leafNodeId("aggregate")).toBe("aggregate_text_response");
+    expect(leafNodeId("web_search")).toBe("web_search_text_response");
+  });
+});
+
+describe("graphModel.buildAvailableGraph — completeness", () => {
+  it("builds root + every tool + a leaf per retrieval tool when all are available", () => {
+    const g = buildAvailableGraph(ALL, "en");
+    // root + 6 tools + 5 leaves (every tool except text_response, which is its own leaf)
+    expect(Object.keys(g.nodes)).toHaveLength(12);
+    expect(g.nodes.root).toBeDefined();
+    for (const tool of [
+      "text_response",
+      "query",
+      "aggregate",
+      "visualize",
+      "retrieve_structured",
+      "web_search",
+    ]) {
+      expect(g.nodes[tool]).toBeDefined();
+    }
+    for (const tool of ["query", "aggregate", "visualize", "retrieve_structured", "web_search"]) {
+      expect(g.nodes[`${tool}_text_response`]).toBeDefined();
+    }
+    // 6 root→tool edges + 5 tool→leaf edges
+    expect(g.edges).toHaveLength(11);
+    expect(g.edges).toContainEqual(["root", "query"]);
+    expect(g.edges).toContainEqual(["query", "query_text_response"]);
+  });
+
+  it("offers only text_response with no collections and no web search", () => {
+    const g = buildAvailableGraph({ hasCollections: false, webSearch: false }, "en");
+    expect(Object.keys(g.nodes).sort()).toEqual(["root", "text_response"]);
+    expect(g.edges).toEqual([["root", "text_response"]]);
+  });
+
+  it("drops web_search when SearXNG is unavailable but keeps the knowledge tools", () => {
+    const g = buildAvailableGraph({ hasCollections: true, webSearch: false }, "en");
+    expect(g.nodes.web_search).toBeUndefined();
+    expect(g.nodes.query).toBeDefined();
+    // root + 5 tools + 4 leaves
+    expect(Object.keys(g.nodes)).toHaveLength(10);
+  });
+
+  it("hides a tool the user disabled so the graph matches what the router can pick", () => {
+    const userId = "test-graph-user";
+    setToolEnabled(userId, "web_search", false);
+    try {
+      const g = buildAvailableGraph({ ...ALL, userId }, "en");
+      expect(g.nodes.web_search).toBeUndefined();
+      expect(g.nodes.web_search_text_response).toBeUndefined();
+      expect(g.edges).not.toContainEqual(["root", "web_search"]);
+    } finally {
+      setToolEnabled(userId, "web_search", true);
+    }
+  });
+});
+
+describe("graphModel.buildAvailableGraph — authored metadata & flags", () => {
+  it("marks the root as root + branch, and never bakes reasoning into a node", () => {
+    const g = buildAvailableGraph(ALL, "en");
+    expect(g.nodes.root.is_root).toBe(true);
+    expect(g.nodes.root.is_branch).toBe(true);
+    expect(g.nodes.root.description).toBeNull();
+    // No node carries a `reasoning` field — that lives on traversal edges only.
+    for (const node of Object.values(g.nodes)) {
+      expect("reasoning" in node).toBe(false);
+    }
+  });
+
+  it("gives tool nodes the authored docstring and leaves a null description", () => {
+    const g = buildAvailableGraph(ALL, "en");
+    expect(g.nodes.query.is_branch).toBe(true);
+    expect(g.nodes.query.is_root).toBe(false);
+    expect(typeof g.nodes.query.description).toBe("string");
+    expect((g.nodes.query.description ?? "").length).toBeGreaterThan(20);
+    // text_response answers on itself → not a branch
+    expect(g.nodes.text_response.is_branch).toBe(false);
+    const leaf = g.nodes.query_text_response;
+    expect(leaf.is_branch).toBe(false);
+    expect(leaf.is_root).toBe(false);
+    expect(leaf.description).toBeNull();
+  });
+});
+
+describe("graphModel — localization", () => {
+  it("resolves node labels per locale, never hardcoded English", () => {
+    expect(rootLabel("en")).toBe("Root");
+    expect(rootLabel("it")).toBe("Radice");
+    expect(toolNodeLabel("query", "en")).toBe("Search Documents");
+    expect(toolNodeLabel("query", "it")).toBe("Cerca documenti");
+    expect(leafLabel("aggregate", "en")).toBe("Aggregate answer");
+    expect(leafLabel("aggregate", "it")).toBe("Aggrega risposta");
+  });
+
+  it("builds an Italian graph with Italian node names", () => {
+    const g = buildAvailableGraph(ALL, "it");
+    expect(g.nodes.root.name).toBe("Radice");
+    expect(g.nodes.text_response.name).toBe("Risposta testuale");
+    expect(g.nodes.web_search.name).toBe("Ricerca web");
+    expect(g.nodes.query_text_response.name).toBe("Cerca documenti risposta");
+  });
+
+  it("resolves router reasoning keys to localized text", () => {
+    expect(reasoningText("identityGreeting", "en")).toBe(
+      "Identity or greeting — no retrieval needed."
+    );
+    expect(reasoningText("identityGreeting", "it")).toBe(
+      "Identità o saluto — nessun recupero necessario."
+    );
+    expect(reasoningText("aggregateKeyword", "en")).toBe("Aggregation keyword detected.");
+  });
+});

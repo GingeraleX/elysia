@@ -92,6 +92,48 @@ export interface Messages {
     /** Appended to the answer when the LLM stalled mid-stream. */
     streamCutShort: string;
   };
+  /**
+   * Flow-view graph protocol — localized node labels plus the routing-decision
+   * reasoning carried on traversal edges. Keys in `tools`/`reasoning` are stable
+   * machine ids (they match ToolRegistry's ToolName and the router's fast paths),
+   * never shown to the user; only the resolved strings are. This is the single
+   * source the graph service and the intent router read, so a node label or a
+   * decision reason is translated in exactly one place per locale.
+   */
+  graph: {
+    /** Root decision node label. */
+    root: string;
+    /** Suffix for a tool's answer leaf: rendered as "{label} {answerSuffix}". */
+    answerSuffix: string;
+    /** Per-tool node labels; keys match ToolRegistry's ToolName. */
+    tools: {
+      text_response: string;
+      query: string;
+      aggregate: string;
+      visualize: string;
+      retrieve_structured: string;
+      web_search: string;
+    };
+    /** Routing-decision reasoning (replaces the router's hardcoded English). */
+    reasoning: {
+      aggregateKeyword: string;
+      visualizeKeyword: string;
+      tableRequest: string;
+      ticketRetrieval: string;
+      productRetrieval: string;
+      documentRetrieval: string;
+      threadRetrieval: string;
+      messageRetrieval: string;
+      noCollections: string;
+      identityGreeting: string;
+      conversationalMeta: string;
+      explicitWeb: string;
+      internalBusinessData: string;
+      recoveredNonJson: string;
+      fallbackDocuments: string;
+      fallbackDefault: string;
+    };
+  };
   /** Super-admin user & role management (/admin/users*) */
   users: {
     ownerOnly: string;

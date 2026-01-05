@@ -1,16 +1,16 @@
 /**
- * The 0.3 frontend's flow-view contract.
+ * The flow-view wire contract — the sole runtime graph protocol.
  *
- * That frontend dropped `tree_update` and renders the conversation graph from
- * two message types instead: `graph` (the whole node set plus edges) and `edge`
- * (one hop, carrying the reasoning shown in the node's details panel and
- * replayed as a thinking entry when a transcript is reloaded). Shapes mirror
- * `GraphPayload` / `EdgePayload` / `TreeNode` in the upstream frontend's
+ * The conversation graph travels as two message types: `graph` (the whole
+ * available node set plus its structural edges, emitted once before traversal)
+ * and `edge` (one hop, carrying the reasoning shown in the node's details panel
+ * and replayed as a thinking entry when a transcript is reloaded). Shapes mirror
+ * `GraphPayload` / `EdgePayload` / `GraphNode` in the frontend's
  * `app/types/chat.ts` and `app/types/objects.ts`.
  *
- * The Bun backend emits these *alongside* `tree_update`, which stays the source
- * our own flow view reads. Emitting both is what lets the two frontends coexist
- * during the migration; dropping either breaks one of them.
+ * `tree_update` and the nested base-tree projection are gone: this file now
+ * holds only the wire types, while `graphModel.ts` builds the graph the handler
+ * emits and owns the leaf-id convention the traversal edges share.
  */
 
 export type GraphNode = {
@@ -34,34 +34,3 @@ export type EdgePayload = {
   tree_index: number;
   reset_tree: boolean;
 };
-
-/**
- * Flow-view labels, one map for every node the backend can produce.
- *
- * These are the only strings the graph carries that a user reads, so a
- * localization pass later has exactly one place to touch. Ids stay machine
- * shaped (`aggregate_text_response`) because the frontend keys nodes by them;
- * only `name` is display text.
- */
-export const TOOL_LABELS: Record<string, string> = {
-  root: "Root",
-  text_response: "Text response",
-  aggregate: "Aggregate",
-  visualize: "Visualize",
-  retrieve_structured: "Retrieve",
-  web_search: "Web search",
-  query: "Query",
-};
-
-export const toolLabel = (tool: string): string => TOOL_LABELS[tool] ?? tool;
-
-/**
- * The node id a tool's answer hangs off.
- *
- * `text_response` answers on its own node — the tool *is* the leaf — while every
- * retrieval tool splits into `<tool>` and `<tool>_text_response`. The tree
- * updates use the same convention, so the flow view lines up whichever source
- * it is reading.
- */
-export const leafNodeId = (tool: string): string =>
-  tool === "text_response" ? "text_response" : `${tool}_text_response`;
