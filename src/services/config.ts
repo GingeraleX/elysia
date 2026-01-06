@@ -134,9 +134,13 @@ export async function verifyTenantAccess(
   userId: string,
   requestedTenantId: string
 ) {
+  // Only scalar columns are needed here. `include: { tenant: true }` used to sit
+  // on this query, but tenants live in Weaviate, not PostgreSQL — User has no
+  // `tenant` relation, so Prisma rejected the include at query build time and
+  // every call threw. `injectTenantConfig` swallows that error and returns the
+  // guest config, so authenticated requests were quietly served as guests.
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    include: { tenant: true },
   });
 
   if (!user) {
