@@ -493,8 +493,13 @@ export async function runChatTurn({
         // payload.type "text", not "response": our renderer only paints
         // "response" payloads, so a thinking line cannot leak into the answer
         // body while the reasoning panel reads this socket.
+        //
+        // `source: "system"` marks this as the backend's own localized trace
+        // text, which the reasoning view sets apart from anything the model
+        // writes itself. Entries persisted before the field existed carry no
+        // value and are read as system text too.
         send({ type: "text", id: query_id, user_id, conversation_id, query_id,
-          payload: { type: "text", metadata: { reasoning: true, tool_name: tool, title: null },
+          payload: { type: "text", metadata: { reasoning: true, source: "system", tool_name: tool, title: null },
             objects: [{ text, ref_ids: [] }] } });
       };
 
