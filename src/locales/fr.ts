@@ -100,6 +100,14 @@ const fr: Messages = {
       fallbackDefault: "Repli — modèle de routage indisponible.",
     },
   },
+  audit: {
+    signInRequired: "L'audit brut est réservé aux comptes connectés et approuvés.",
+    notApproved: "L'audit brut est réservé aux comptes approuvés.",
+    noTenant: "Ce compte n'est rattaché à aucun tenant.",
+    tenantMismatch: "Accès refusé — l'audit brut est limité à votre propre tenant.",
+    disabled: "L'audit brut est désactivé pour ce tenant.",
+    expired: "Aucun audit brut disponible pour ce tour. Les audits bruts expirent 30 minutes après le tour.",
+  },
   users: {
     ownerOnly: "Accès refusé — cet endpoint exige le rôle OWNER.",
     userNotFound: "Utilisateur introuvable.",

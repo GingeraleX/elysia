@@ -100,6 +100,14 @@ const it: Messages = {
       fallbackDefault: "Fallback — modello di routing non disponibile.",
     },
   },
+  audit: {
+    signInRequired: "L'audit grezzo è disponibile solo per account autenticati e approvati.",
+    notApproved: "L'audit grezzo è disponibile solo per account approvati.",
+    noTenant: "Questo account non è associato a un tenant.",
+    tenantMismatch: "Accesso negato — l'audit grezzo è limitato al tuo tenant.",
+    disabled: "L'audit grezzo è disattivato per questo tenant.",
+    expired: "Nessun audit grezzo disponibile per questo turno. Gli audit grezzi scadono 30 minuti dopo il turno.",
+  },
   users: {
     ownerOnly: "Accesso negato — questo endpoint richiede il ruolo OWNER.",
     userNotFound: "Utente non trovato.",

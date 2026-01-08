@@ -100,6 +100,14 @@ const pt: Messages = {
       fallbackDefault: "Alternativa — modelo de roteamento indisponível.",
     },
   },
+  audit: {
+    signInRequired: "A auditoria bruta só está disponível para contas autenticadas e aprovadas.",
+    notApproved: "A auditoria bruta só está disponível para contas aprovadas.",
+    noTenant: "Esta conta não está associada a nenhum tenant.",
+    tenantMismatch: "Acesso negado — a auditoria bruta está limitada ao seu próprio tenant.",
+    disabled: "A auditoria bruta está desativada para este tenant.",
+    expired: "Não há auditoria bruta disponível para este turno. As auditorias brutas expiram 30 minutos após o turno.",
+  },
   users: {
     ownerOnly: "Acesso negado — este endpoint exige a função OWNER.",
     userNotFound: "Usuário não encontrado.",

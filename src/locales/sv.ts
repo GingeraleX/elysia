@@ -102,6 +102,14 @@ const sv: Messages = {
       fallbackDefault: "Reserv — routeringsmodell otillgänglig.",
     },
   },
+  audit: {
+    signInRequired: "Rårevision är endast tillgänglig för inloggade, godkända konton.",
+    notApproved: "Rårevision är endast tillgänglig för godkända konton.",
+    noTenant: "Det här kontot tillhör ingen tenant.",
+    tenantMismatch: "Åtkomst nekad — rårevision är begränsad till din egen tenant.",
+    disabled: "Rårevision är inaktiverad för den här tenanten.",
+    expired: "Ingen rårevision finns för den här omgången. Rårevision upphör 30 minuter efter omgången.",
+  },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
     userNotFound: "User not found.",
