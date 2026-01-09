@@ -148,5 +148,23 @@ export interface Messages {
     statusUpdated: string;
     invalidStatus: string;
   };
+  /**
+   * Raw-turn audit. Served over an authenticated REST endpoint, never through
+   * the socket or a saved transcript, and never persisted.
+   */
+  audit: {
+    /** No verified session, or a caller-supplied id — never authorizes. */
+    signInRequired: string;
+    /** Account exists but is PENDING/REJECTED. */
+    notApproved: string;
+    /** Account carries no tenant, so nothing can be scoped. */
+    noTenant: string;
+    /** Requested tenant is not the caller's. */
+    tenantMismatch: string;
+    /** The tenant has not opted in. */
+    disabled: string;
+    /** Buffered turn is gone: never recorded, or older than the TTL. */
+    expired: string;
+  };
 }
 

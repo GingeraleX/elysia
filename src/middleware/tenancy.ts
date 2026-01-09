@@ -1,16 +1,23 @@
 /**
- * Multi-Tenancy Access Control Middleware
- * 
- * Enforces:
- * - Users can only access their own tenant's data
- * - OWNER can access any tenant
- * - Guests have extremely limited access
- * - All requests include tenant context
+ * Bearer-token verification and role guards.
+ *
+ * What this module is: `extractToken` / `verifyToken` (used by every route that
+ * needs to know who is calling) and the `require*` guards.
+ *
+ * What this module is NOT: the tenancy filter. Tenant isolation is enforced in
+ * `weaviate/service.ts`, where every query carries its `tenant_id` predicate;
+ * a route that reads Weaviate through that service cannot reach another
+ * tenant's rows regardless of what this middleware did or did not inject.
+ *
+ * It used to derive a per-request `config` by calling into a service that
+ * queried a Prisma model which does not exist — so that field always resolved
+ * to the guest fallback. Both the field and the service are gone: identity is
+ * the verified token, and per-tenant configuration is read from Weaviate where
+ * it actually lives.
  */
 
 import type { Elysia} from "elysia";
 import { jwtVerify } from "jose";
-import { injectTenantConfig } from "../services/config";
 
 
 /**
@@ -31,7 +38,6 @@ export interface TenantContext {
   tenantId?: string;
   role: string;
   isGuest: boolean;
-  config?: Awaited<ReturnType<typeof injectTenantConfig>>;
 }
 
 /**
@@ -74,7 +80,6 @@ export function createTenancyMiddleware(app: Elysia) {
     let context: TenantContext = {
       role: "GUEST",
       isGuest: true,
-      config: undefined,
     };
 
     if (token) {
@@ -86,15 +91,10 @@ export function createTenancyMiddleware(app: Elysia) {
           tenantId: payload.tenantId,
           role: payload.role,
           isGuest: false,
-          config: await injectTenantConfig(payload.userId, payload.tenantId),
         };
-      } else {
-        // Invalid token, treat as guest
-        context.config = await injectTenantConfig();
       }
-    } else {
-      // No token, treat as guest with restrictive config
-      context.config = await injectTenantConfig();
+      // An invalid or expired token keeps the GUEST default above. The guards
+      // below then refuse anything that needs a real session.
     }
 
     return { tenantContext: context };

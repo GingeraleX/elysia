@@ -30,6 +30,13 @@ export interface Settings {
   CLOUD_OCR_MODEL: string | null;
   /** Local extraction/OCR model — overrides LOCAL_COMPLEX_MODEL for ingestion only. null = use LOCAL_COMPLEX_MODEL */
   LOCAL_OCR_MODEL: string | null;
+  /**
+   * Raw-turn audit (raw prompt, provider/model, raw response) for this tenant.
+   * Absent or false means disabled, which is the default: the semantic trace is
+   * still emitted to everyone, but the raw material is neither buffered nor
+   * served. Nothing here is ever persisted — see services/rawAudit.
+   */
+  RAW_AUDIT_ENABLED?: boolean;
   // Processing mode
   PROCESSING_MODE: "cloud" | "local";
   WCD_URL: string;

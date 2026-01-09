@@ -100,6 +100,14 @@ const en: Messages = {
       fallbackDefault: "Fallback — routing model unavailable.",
     },
   },
+  audit: {
+    signInRequired: "Raw audit is only available to signed-in, approved accounts.",
+    notApproved: "Raw audit is only available to approved accounts.",
+    noTenant: "This account is not attached to a tenant.",
+    tenantMismatch: "Forbidden — raw audit is scoped to your own tenant.",
+    disabled: "Raw audit is disabled for this tenant.",
+    expired: "No raw audit is available for this turn. Raw audits expire 30 minutes after the turn.",
+  },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
     userNotFound: "User not found.",

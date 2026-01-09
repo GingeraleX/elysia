@@ -102,6 +102,14 @@ const ja: Messages = {
       fallbackDefault: "フォールバック — ルーティングモデルを利用できません。",
     },
   },
+  audit: {
+    signInRequired: "生の監査は、サインイン済みで承認されたアカウントでのみ利用できます。",
+    notApproved: "生の監査は承認済みアカウントでのみ利用できます。",
+    noTenant: "このアカウントはテナントに属していません。",
+    tenantMismatch: "アクセス拒否 — 生の監査は自テナントに限定されます。",
+    disabled: "このテナントでは生の監査が無効です。",
+    expired: "このターンの生の監査はありません。生の監査はターン後30分で失効します。",
+  },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
     userNotFound: "User not found.",

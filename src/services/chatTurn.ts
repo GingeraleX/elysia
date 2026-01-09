@@ -29,6 +29,7 @@ import {
 import { plog, plogSection, logInfo } from "./PipelineLogger";
 import { detectLocale, getMessages } from "../locales";
 import { consumeGuestMessage, clientIp } from "./guestQuota";
+import { recordRawAudit } from "./rawAudit";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -493,8 +494,13 @@ export async function runChatTurn({
         // payload.type "text", not "response": our renderer only paints
         // "response" payloads, so a thinking line cannot leak into the answer
         // body while the reasoning panel reads this socket.
+        //
+        // `source: "system"` marks this as the backend's own localized trace
+        // text, which the reasoning view sets apart from anything the model
+        // writes itself. Entries persisted before the field existed carry no
+        // value and are read as system text too.
         send({ type: "text", id: query_id, user_id, conversation_id, query_id,
-          payload: { type: "text", metadata: { reasoning: true, tool_name: tool, title: null },
+          payload: { type: "text", metadata: { reasoning: true, source: "system", tool_name: tool, title: null },
             objects: [{ text, ref_ids: [] }] } });
       };
 
@@ -1059,6 +1065,46 @@ export async function runChatTurn({
       // The answer is final from here on (title generation and persistence
       // happen afterwards), so this is the honest end-of-answer timestamp.
       const answeredAt = Date.now();
+
+      // ── Raw audit (ephemeral, opt-in) ─────────────────────────────────────
+      // The semantic trace already went out as localized lines anyone can read.
+      // The raw prompt, the provider/model and the raw answer are a different
+      // class of data: they are buffered only when this tenant has opted in
+      // (`RAW_AUDIT_ENABLED`, off by default), only in memory, and only for the
+      // TTL the audit route advertises. None of it is written with the turn.
+      if (rawSettings?.RAW_AUDIT_ENABLED === true) {
+        try {
+          const auditTenantId =
+            await weaviateService.resolveTenantForUser(user_id);
+          if (auditTenantId) {
+            recordRawAudit({
+              tenantId: auditTenantId,
+              userId: user_id,
+              conversationId: conversation_id,
+              queryId: query_id,
+              tool: decision.tool,
+              provider: complexEp.provider,
+              model: complexEp.model,
+              prompt: systemMessage,
+              response: fullResponse,
+              contextRecords: envRecords.length,
+              contextChars: envRecords.reduce(
+                (sum, r) => sum + String(r.content ?? "").length,
+                0
+              ),
+            });
+            // Counts only — never the prompt or the answer.
+            plog("RAW_AUDIT_BUFFERED", {
+              query_id,
+              tool: decision.tool,
+              promptChars: systemMessage.length,
+              responseChars: fullResponse.length,
+            });
+          }
+        } catch {
+          // Auditing is best-effort: it must never break the answer.
+        }
+      }
       // The traversal is already complete: the graph was emitted once up front
       // and every hop went out as an `edge` before the answer streamed, so there
       // is no retrospective final graph or tree_update to send here.

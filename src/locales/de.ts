@@ -100,6 +100,14 @@ const de: Messages = {
       fallbackDefault: "Fallback — Routing-Modell nicht verfügbar.",
     },
   },
+  audit: {
+    signInRequired: "Rohe Audits sind nur für angemeldete, freigegebene Konten verfügbar.",
+    notApproved: "Rohe Audits sind nur für freigegebene Konten verfügbar.",
+    noTenant: "Dieses Konto ist keinem Mandanten zugeordnet.",
+    tenantMismatch: "Zugriff verweigert — rohe Audits sind auf den eigenen Mandanten beschränkt.",
+    disabled: "Rohe Audits sind für diesen Mandanten deaktiviert.",
+    expired: "Für diesen Durchlauf ist kein rohes Audit verfügbar. Rohe Audits verfallen 30 Minuten nach dem Durchlauf.",
+  },
   users: {
     ownerOnly: "Zugriff verweigert — dieser Endpunkt erfordert die Rolle OWNER.",
     userNotFound: "Benutzer nicht gefunden.",

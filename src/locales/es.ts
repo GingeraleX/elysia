@@ -100,6 +100,14 @@ const es: Messages = {
       fallbackDefault: "Alternativa — modelo de enrutamiento no disponible.",
     },
   },
+  audit: {
+    signInRequired: "La auditoría sin procesar solo está disponible para cuentas autenticadas y aprobadas.",
+    notApproved: "La auditoría sin procesar solo está disponible para cuentas aprobadas.",
+    noTenant: "Esta cuenta no está asociada a ningún tenant.",
+    tenantMismatch: "Acceso denegado: la auditoría sin procesar se limita a su propio tenant.",
+    disabled: "La auditoría sin procesar está desactivada para este tenant.",
+    expired: "No hay auditoría sin procesar para este turno. Caducan 30 minutos después del turno.",
+  },
   users: {
     ownerOnly: "Acceso denegado — este endpoint requiere el rol OWNER.",
     userNotFound: "Usuario no encontrado.",

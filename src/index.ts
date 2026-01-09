@@ -17,6 +17,7 @@ import { createDiagnosticsRoutes } from "./routes/diagnostics";
 import { createApiRoutes, applyModelConfig, syncSlotState, processingMode, stackMode } from "./routes/api";
 import createTreeConfigRoutes from "./routes/tree-config";
 import createDbRoutes from "./routes/db";
+import createAuditRoutes from "./routes/audit";
 import { buildModelsResponse } from "./services/modelRegistry";
 import { isWebSearchConfigured } from "./services/SearxngService";
 import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/IngestionEngine";
@@ -2104,6 +2105,7 @@ try {
   createApiRoutes(routeApp, weaviateService);
   createTreeConfigRoutes(routeApp, weaviateService);
   createDbRoutes(routeApp, weaviateService);
+  createAuditRoutes(routeApp, weaviateService);
 } catch (e) {
   console.warn("Failed to load routes:", e);
 }

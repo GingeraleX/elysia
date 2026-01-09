@@ -102,6 +102,14 @@ const nl: Messages = {
       fallbackDefault: "Terugval — routeringsmodel niet beschikbaar.",
     },
   },
+  audit: {
+    signInRequired: "Ruwe audit is alleen beschikbaar voor aangemelde, goedgekeurde accounts.",
+    notApproved: "Ruwe audit is alleen beschikbaar voor goedgekeurde accounts.",
+    noTenant: "Dit account is aan geen enkele tenant gekoppeld.",
+    tenantMismatch: "Toegang geweigerd — ruwe audit is beperkt tot je eigen tenant.",
+    disabled: "Ruwe audit is uitgeschakeld voor deze tenant.",
+    expired: "Er is geen ruwe audit voor deze beurt. Ruwe audits verlopen 30 minuten na de beurt.",
+  },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
     userNotFound: "User not found.",

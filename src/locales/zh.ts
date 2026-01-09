@@ -102,6 +102,14 @@ const zh: Messages = {
       fallbackDefault: "回退 — 路由模型不可用。",
     },
   },
+  audit: {
+    signInRequired: "原始审计仅对已登录且已批准的账户开放。",
+    notApproved: "原始审计仅对已批准的账户开放。",
+    noTenant: "此账户未关联任何租户。",
+    tenantMismatch: "禁止访问 — 原始审计仅限您所属的租户。",
+    disabled: "此租户已禁用原始审计。",
+    expired: "本轮没有可用的原始审计。原始审计在轮次结束后 30 分钟过期。",
+  },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
     userNotFound: "User not found.",
