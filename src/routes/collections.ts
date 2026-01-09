@@ -14,12 +14,13 @@ import type { Elysia} from "elysia";
 import { t } from "elysia";
 import type { WeaviateService } from "../weaviate/service";
 import { analyseCollection } from "../services/CollectionAnalysisService";
-import { PrismaClient } from "@prisma/client";
+// The process-wide client. This route used to construct its own `PrismaClient`,
+// which meant a second connection pool and a second place to configure — the
+// architecture rule is that `services/prisma.ts` holds the only instance.
+import prisma from "../services/prisma";
 import fs from "fs";
 import path from "path";
 import { logInfo } from "../services/PipelineLogger";
-
-const prisma = new PrismaClient();
 
 // Ensure temp directory exists
 const tempDir = "/tmp/enviria-uploads";
