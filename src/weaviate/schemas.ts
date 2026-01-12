@@ -188,6 +188,39 @@ export const WEAVIATE_CLASSES = {
       { name: "updated_at",            dataType: ["date"] },
     ],
   },
+  /**
+   * Tenant-authored flow graphs. One row is a named preset: the node set the
+   * decision tree may traverse, its structural edges, and who wrote it.
+   *
+   * Domain data belongs in Weaviate, not Prisma — and deliberately not in the
+   * restart-scoped tool-toggle map in `services/ToolRegistry`, which is a
+   * per-user opt-out for a single process, not a durable tenant capability.
+   *
+   * The canonical preset is NOT a row: it is synthesised from `ToolRegistry` on
+   * demand, so it can never drift from the tools the pipeline actually
+   * implements, and it is never frozen in the language of whoever seeded it.
+   */
+  GRAPH_PRESET: {
+    name: "GraphPreset",
+    description: "Tenant-authored decision-tree graph presets",
+    vectorIndexType: "hnsw",
+    properties: [
+      { name: "uuid",           dataType: ["text"],    tokenization: "field" },
+      { name: "tenant_id",      dataType: ["text"],    tokenization: "field" },
+      { name: "name",           dataType: ["text"],    tokenization: "word"  },
+      { name: "is_default",     dataType: ["boolean"] },
+      { name: "nodes_json",     dataType: ["text"],    tokenization: "word",
+        description: "JSON: { [nodeId]: { id, name, description, instruction, is_branch, is_root } }" },
+      { name: "edges_json",     dataType: ["text"],    tokenization: "word",
+        description: "JSON: [[from, to], ...] structural edges" },
+      { name: "author_id",      dataType: ["text"],    tokenization: "field",
+        description: "User id of the OWNER/ADMIN who last wrote this preset" },
+      { name: "schema_version", dataType: ["int"],
+        description: "Shape version of nodes_json/edges_json" },
+      { name: "created_at",     dataType: ["date"] },
+      { name: "updated_at",     dataType: ["date"] },
+    ],
+  },
 };
 
 export type WeaviateClass = keyof typeof WEAVIATE_CLASSES;
