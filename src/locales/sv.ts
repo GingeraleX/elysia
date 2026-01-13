@@ -110,6 +110,18 @@ const sv: Messages = {
     disabled: "Rårevision är inaktiverad för den här tenanten.",
     expired: "Ingen rårevision finns för den här omgången. Rårevision upphör 30 minuter efter omgången.",
   },
+  presets: {
+    canonicalName: "Standard (alla verktyg)",
+    signInRequired: "Logga in för att använda presets.",
+    notApproved: "Ditt konto väntar på godkännande.",
+    tenantMismatch: "Åtkomst nekad — den preseten tillhör en annan tenant.",
+    roleRequired: "Endast en OWNER eller en tenant-ADMIN kan ändra presets.",
+    defaultOnly: "Gäster kan bara använda tenantens standardpreset.",
+    notFound: "Preset hittades inte.",
+    invalid: "Preset-grafen är ogiltig.",
+    nameRequired: "Ett presetnamn krävs.",
+    readOnly: "Den kanoniska preseten kan inte ändras.",
+  },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
     userNotFound: "User not found.",

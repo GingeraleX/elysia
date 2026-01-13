@@ -166,5 +166,22 @@ export interface Messages {
     /** Buffered turn is gone: never recorded, or older than the TTL. */
     expired: string;
   };
+  /**
+   * Tenant-authored flow graph presets. Served over authenticated REST routes;
+   * denied actions resolve through these messages.
+   */
+  presets: {
+    /** Name of the synthesised preset built from ToolRegistry. */
+    canonicalName: string;
+    signInRequired: string;
+    notApproved: string;
+    tenantMismatch: string;
+    roleRequired: string;
+    defaultOnly: string;
+    notFound: string;
+    invalid: string;
+    nameRequired: string;
+    readOnly: string;
+  };
 }
 

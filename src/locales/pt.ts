@@ -108,6 +108,18 @@ const pt: Messages = {
     disabled: "A auditoria bruta está desativada para este tenant.",
     expired: "Não há auditoria bruta disponível para este turno. As auditorias brutas expiram 30 minutos após o turno.",
   },
+  presets: {
+    canonicalName: "Padrão (todas as ferramentas)",
+    signInRequired: "Inicie sessão para usar presets.",
+    notApproved: "A sua conta está à espera de aprovação.",
+    tenantMismatch: "Acesso negado — esse preset pertence a outro tenant.",
+    roleRequired: "Apenas um OWNER ou um ADMIN do tenant pode alterar presets.",
+    defaultOnly: "Os convidados só podem usar o preset padrão do tenant.",
+    notFound: "Preset não encontrado.",
+    invalid: "O grafo do preset é inválido.",
+    nameRequired: "É necessário um nome de preset.",
+    readOnly: "O preset canónico não pode ser modificado.",
+  },
   users: {
     ownerOnly: "Acesso negado — este endpoint exige a função OWNER.",
     userNotFound: "Usuário não encontrado.",

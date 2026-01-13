@@ -108,6 +108,18 @@ const de: Messages = {
     disabled: "Rohe Audits sind für diesen Mandanten deaktiviert.",
     expired: "Für diesen Durchlauf ist kein rohes Audit verfügbar. Rohe Audits verfallen 30 Minuten nach dem Durchlauf.",
   },
+  presets: {
+    canonicalName: "Standard (alle Tools)",
+    signInRequired: "Melde dich an, um Presets zu verwenden.",
+    notApproved: "Dein Konto wartet auf Freigabe.",
+    tenantMismatch: "Zugriff verweigert — dieses Preset gehört zu einem anderen Mandanten.",
+    roleRequired: "Nur ein OWNER oder ein Mandanten-ADMIN kann Presets ändern.",
+    defaultOnly: "Gäste können nur das Standard-Preset des Mandanten verwenden.",
+    notFound: "Preset nicht gefunden.",
+    invalid: "Der Preset-Graph ist ungültig.",
+    nameRequired: "Ein Preset-Name ist erforderlich.",
+    readOnly: "Das kanonische Preset kann nicht geändert werden.",
+  },
   users: {
     ownerOnly: "Zugriff verweigert — dieser Endpunkt erfordert die Rolle OWNER.",
     userNotFound: "Benutzer nicht gefunden.",

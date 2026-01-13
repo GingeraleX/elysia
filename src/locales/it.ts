@@ -108,6 +108,18 @@ const it: Messages = {
     disabled: "L'audit grezzo è disattivato per questo tenant.",
     expired: "Nessun audit grezzo disponibile per questo turno. Gli audit grezzi scadono 30 minuti dopo il turno.",
   },
+  presets: {
+    canonicalName: "Predefinito (tutti gli strumenti)",
+    signInRequired: "Accedi per usare i preset.",
+    notApproved: "Il tuo account è in attesa di approvazione.",
+    tenantMismatch: "Accesso negato — quel preset appartiene a un altro tenant.",
+    roleRequired: "Solo un OWNER o un ADMIN del tenant può modificare i preset.",
+    defaultOnly: "Gli ospiti possono usare solo il preset predefinito del tenant.",
+    notFound: "Preset non trovato.",
+    invalid: "Il grafo del preset non è valido.",
+    nameRequired: "Il nome del preset è obbligatorio.",
+    readOnly: "Il preset canonico non può essere modificato.",
+  },
   users: {
     ownerOnly: "Accesso negato — questo endpoint richiede il ruolo OWNER.",
     userNotFound: "Utente non trovato.",

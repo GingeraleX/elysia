@@ -110,6 +110,18 @@ const zh: Messages = {
     disabled: "此租户已禁用原始审计。",
     expired: "本轮没有可用的原始审计。原始审计在轮次结束后 30 分钟过期。",
   },
+  presets: {
+    canonicalName: "默认（所有工具）",
+    signInRequired: "请登录后使用预设。",
+    notApproved: "您的账户正在等待审核。",
+    tenantMismatch: "禁止访问 — 该预设属于其他租户。",
+    roleRequired: "只有 OWNER 或租户 ADMIN 才能修改预设。",
+    defaultOnly: "访客只能使用租户的默认预设。",
+    notFound: "未找到预设。",
+    invalid: "预设图无效。",
+    nameRequired: "预设名称是必填项。",
+    readOnly: "规范预设不可修改。",
+  },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
     userNotFound: "User not found.",

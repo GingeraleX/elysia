@@ -108,6 +108,18 @@ const es: Messages = {
     disabled: "La auditoría sin procesar está desactivada para este tenant.",
     expired: "No hay auditoría sin procesar para este turno. Caducan 30 minutos después del turno.",
   },
+  presets: {
+    canonicalName: "Predeterminado (todas las herramientas)",
+    signInRequired: "Inicia sesión para usar los presets.",
+    notApproved: "Tu cuenta está pendiente de aprobación.",
+    tenantMismatch: "Acceso denegado: ese preset pertenece a otro tenant.",
+    roleRequired: "Solo un OWNER o un ADMIN del tenant puede modificar los presets.",
+    defaultOnly: "Los invitados solo pueden usar el preset predeterminado del tenant.",
+    notFound: "Preset no encontrado.",
+    invalid: "El grafo del preset no es válido.",
+    nameRequired: "Se requiere un nombre de preset.",
+    readOnly: "El preset canónico no se puede modificar.",
+  },
   users: {
     ownerOnly: "Acceso denegado — este endpoint requiere el rol OWNER.",
     userNotFound: "Usuario no encontrado.",
