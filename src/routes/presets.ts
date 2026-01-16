@@ -18,6 +18,12 @@
  *
  * The canonical preset is synthesised from `ToolRegistry` on read. It is never
  * a row, so it cannot drift from the implemented tools or freeze a locale.
+ *
+ * Input validation is deliberate rather than `t.*`: Elysia's type schema cannot
+ * express "exactly one root, no loops, one parent per node", so the graph goes
+ * through `parsePresetGraph` — which is stricter than a schema and unit-tested —
+ * and the scalars beside it are checked inline so every rejection returns a
+ * localized message and a machine-readable code instead of a generic 422.
  */
 
 import type { Elysia } from "elysia";
