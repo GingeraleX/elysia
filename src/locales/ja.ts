@@ -42,6 +42,8 @@ const ja: Messages = {
   // NOTE: chat section intentionally untranslated (frontend picker exposes
   // en/it/de/fr/es/pt only) — falls back to English until translated.
   chat: {
+    /** Shown in the trace when a requested preset was rejected and canonical ran. */
+    presetUnavailable: "そのプリセットは利用できません — デフォルトのグラフを使用します。",
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",

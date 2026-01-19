@@ -42,6 +42,8 @@ const zh: Messages = {
   // NOTE: chat section intentionally untranslated (frontend picker exposes
   // en/it/de/fr/es/pt only) — falls back to English until translated.
   chat: {
+    /** Shown in the trace when a requested preset was rejected and canonical ran. */
+    presetUnavailable: "该预设不可用 — 使用默认图。",
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",

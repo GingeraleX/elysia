@@ -40,6 +40,8 @@ const it: Messages = {
     collectionNameRequired: "collection_name è obbligatorio",
   },
   chat: {
+    /** Shown in the trace when a requested preset was rejected and canonical ran. */
+    presetUnavailable: "Quel preset non è disponibile — uso il grafo predefinito.",
     statusThinking: "Sto pensando…",
     statusWritingResponse: "Sto scrivendo la risposta…",
     statusAggregating: "Aggregazione dati…",

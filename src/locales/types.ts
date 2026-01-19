@@ -47,6 +47,8 @@ export interface Messages {
   };
   /** Chat pipeline (/ws/query + suggestions) — statuses, errors and LLM prompts */
   chat: {
+    /** A requested graph preset was rejected; the canonical graph ran instead. */
+    presetUnavailable: string;
     statusThinking: string;
     statusWritingResponse: string;
     statusAggregating: string;

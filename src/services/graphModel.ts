@@ -21,6 +21,7 @@ import { getMessage, type Locale } from "../locales";
 import {
   isToolEnabledFor,
   registeredTools,
+  TOOL_SPECS,
   type RegistryOptions,
   type ToolName,
 } from "./ToolRegistry";
@@ -76,6 +77,54 @@ export const reasoningText = (key: GraphReasoningKey, locale: Locale): string =>
 export interface GraphBuildOptions extends RegistryOptions {
   /** Per-user opt-outs (POST /tools/:user_id/remove) hide a tool from the graph. */
   userId?: string;
+}
+
+/**
+ * Re-label a stored preset graph in the reader's locale.
+ *
+ * A preset persists the node names its author typed, which is right for the
+ * tenant's own custom nodes but wrong for the nodes this codebase owns: a
+ * preset authored in English must not force English labels on an Italian
+ * reader, exactly as `buildAvailableGraph` localizes them. So the well-known ids
+ * (root, tools, answer leaves) are re-resolved through the locale resources,
+ * while anything the tenant invented keeps its authored name.
+ *
+ * Structured to avoid an import cycle: the graph is taken by shape, so
+ * `presetValidation` can hand its own `PresetGraph` in without this module
+ * having to know about presets.
+ */
+export function localizePresetGraph(
+  graph: { nodes: Record<string, GraphNode>; edges: [string, string][] },
+  locale: Locale
+): { nodes: Record<string, GraphNode>; edges: [string, string][] } {
+  const nodes: Record<string, GraphNode> = {};
+
+  for (const [id, node] of Object.entries(graph.nodes)) {
+    const tool = TOOL_SPECS[id as ToolName];
+    if (id === "root") {
+      nodes[id] = { ...node, name: rootLabel(locale) };
+      continue;
+    }
+    if (tool) {
+      nodes[id] = {
+        ...node,
+        name: toolNodeLabel(id, locale),
+        // The docstring is the authored contract the router reads, so it is
+        // never paraphrased per locale.
+        description: tool.description,
+      };
+      continue;
+    }
+    const base = id.endsWith("_text_response") ? id.slice(0, -"_text_response".length) : "";
+    if (base && TOOL_SPECS[base as ToolName]) {
+      nodes[id] = { ...node, name: leafLabel(base, locale) };
+      continue;
+    }
+    // A tenant's own node: their label, their language.
+    nodes[id] = { ...node };
+  }
+
+  return { nodes, edges: graph.edges.map(([from, to]): [string, string] => [from, to]) };
 }
 
 /**
