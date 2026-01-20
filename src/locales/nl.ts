@@ -42,6 +42,8 @@ const nl: Messages = {
   // NOTE: chat section intentionally untranslated (frontend picker exposes
   // en/it/de/fr/es/pt only) — falls back to English until translated.
   chat: {
+    /** Shown in the trace when a requested preset was rejected and canonical ran. */
+    presetUnavailable: "Die preset is niet beschikbaar — de standaardgraaf wordt gebruikt.",
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",
@@ -109,6 +111,18 @@ const nl: Messages = {
     tenantMismatch: "Toegang geweigerd — ruwe audit is beperkt tot je eigen tenant.",
     disabled: "Ruwe audit is uitgeschakeld voor deze tenant.",
     expired: "Er is geen ruwe audit voor deze beurt. Ruwe audits verlopen 30 minuten na de beurt.",
+  },
+  presets: {
+    canonicalName: "Standaard (alle tools)",
+    signInRequired: "Meld je aan om presets te gebruiken.",
+    notApproved: "Je account wacht op goedkeuring.",
+    tenantMismatch: "Toegang geweigerd — die preset hoort bij een andere tenant.",
+    roleRequired: "Alleen een OWNER of een tenant-ADMIN kan presets wijzigen.",
+    defaultOnly: "Gasten kunnen alleen de standaardpreset van de tenant gebruiken.",
+    notFound: "Preset niet gevonden.",
+    invalid: "De preset-graaf is ongeldig.",
+    nameRequired: "Een presetnaam is vereist.",
+    readOnly: "De canonieke preset kan niet worden gewijzigd.",
   },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",

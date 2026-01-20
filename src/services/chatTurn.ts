@@ -17,7 +17,15 @@ import {
 } from "./SearxngService";
 import { sanitizeTitle } from "./ConversationTitle";
 import type { EdgePayload } from "./turnGraph";
-import { buildAvailableGraph, reasoningText, leafNodeId } from "./graphModel";
+import { reasoningText, leafNodeId } from "./graphModel";
+import {
+  canonicalTurnPreset,
+  presetLookupFor,
+  resolveTurnPreset,
+  type TurnPreset,
+} from "./presetResolver";
+import type { PresetViewer } from "./presetAuth";
+import { CANONICAL_PRESET_ID } from "./presetValidation";
 import { retrievalQuery } from "./queryContext";
 import { EmbeddingService } from "./EmbeddingService";
 import {
@@ -183,6 +191,35 @@ function toDocumentPayload(
     chunk_spans: [],
     _REF_ID: str(item._uuid ?? item._REF_ID),
   };
+}
+
+/**
+ * The caller, as the preset rules need to see them.
+ *
+ * `user_id` on the socket is a UUID for a signed-in account and a device
+ * fingerprint for a guest, so a lookup miss means "guest" — never an error and
+ * never a grant. The tenant comes from the membership resolved for this turn,
+ * falling back to the PostgreSQL column, which is the same precedence
+ * `routes/presets.ts` uses; reading it from the request instead would let a
+ * caller pick which tenant's presets they may select.
+ */
+async function loadTurnViewer(userId: string, tenantId: string | null): Promise<PresetViewer | null> {
+  try {
+    const row = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, role: true, status: true, tenantId: true },
+    });
+    if (!row) return null;
+    return {
+      userId: row.id,
+      role: row.role,
+      status: row.status,
+      tenantId: tenantId ?? row.tenantId,
+    };
+  } catch {
+    // An identity we cannot verify is a guest for authorization purposes.
+    return null;
+  }
 }
 
 /** Everything the turn needs from the socket layer and the process singletons. */
@@ -449,12 +486,46 @@ export async function runChatTurn({
       // web_search is registered as a tool whenever this deployment has SearXNG
       // credentials — the decision agent then routes to the internet on its own.
       const webSearchAvailable = isWebSearchConfigured();
+
+      // ── Active preset ────────────────────────────────────────────────────
+      // `preset_id` on the socket is a request, not a grant: it is authorized
+      // against the caller's role and tenant, loaded under that tenant, and
+      // re-validated before it is executed. A rejected or stale selection
+      // degrades to the canonical preset and says so; it never fails the turn.
+      const requestedPresetId = typeof data.preset_id === "string" ? data.preset_id : null;
+      const turnTenantId = await weaviateService.resolveTenantForUser(user_id).catch(() => null);
+      let turnPreset: TurnPreset;
+      try {
+        turnPreset = await resolveTurnPreset({
+          presets: presetLookupFor(weaviateService),
+          request: {
+            requestedPresetId,
+            viewer: await loadTurnViewer(user_id, turnTenantId),
+            tenantId: turnTenantId,
+            locale: uiLocale,
+          },
+        });
+      } catch (presetErr) {
+        console.warn("[preset] resolution failed, using canonical:", (presetErr as Error).message);
+        turnPreset = canonicalTurnPreset(uiLocale);
+      }
+      plog("PRESET_RESOLVED", {
+        requested: requestedPresetId ?? "(none)",
+        active: turnPreset.presetId,
+        source: turnPreset.source,
+        tools: turnPreset.tools.join(", "),
+        fallback: turnPreset.fallback ?? "",
+      }, turnPreset.fallback ? "warn" : "info");
+
+      // The router is offered only the tools the active preset exposes. A tool
+      // the tenant left out is not merely hidden from the picture — it can never
+      // be chosen, including through a fast-path heuristic.
       const decision = await decideIntent(
         query,
         collection_names.length > 0,
         conversationHistoryText,
         decisionEp,
-        { webSearch: webSearchAvailable, userId: user_id }
+        { webSearch: webSearchAvailable, userId: user_id, presetTools: turnPreset.tools }
       );
 
       // System-authored routing reasons resolve through the locale; when the
@@ -472,16 +543,31 @@ export async function runChatTurn({
         collections: collection_names.length,
       });
 
-      // ── Flow-view protocol: the available graph once, then an edge per hop ──
-      // The complete graph for this turn is built from the tool registry + the
-      // UI locale and emitted once, before any traversal, so the flow view can
-      // lay out every branch the router could have taken. Decision reasoning
-      // rides on the traversal edges below, never on a node description; the
-      // reasoning panel reads the `metadata.reasoning` thinking lines.
-      const availableGraph = buildAvailableGraph(
-        { hasCollections: collection_names.length > 0, webSearch: webSearchAvailable, userId: user_id },
-        uiLocale
-      );
+      // ── Flow-view protocol: the active graph once, then an edge per hop ─────
+      // The graph is the active preset: synthesized from the registry for
+      // canonical, or the tenant's stored nodes/edges re-labelled in the
+      // reader's locale. It is emitted once, before any traversal, so the flow
+      // view can lay out every branch the router could have taken. Decision
+      // reasoning rides on the traversal edges below, never on a node
+      // description; the reasoning panel reads the `metadata.reasoning` lines.
+      //
+      // An authored preset can put a leaf where the pipeline expects a branch,
+      // and then the traversal would emit an edge to a node the picture does not
+      // contain. That is a broken preset rather than a broken turn, so the graph
+      // falls back to canonical and the reason is recorded.
+      const answeredLeafId = leafNodeId(decision.tool);
+      const traversable =
+        !!turnPreset.graph.nodes[decision.tool] &&
+        (decision.tool === "text_response" || !!turnPreset.graph.nodes[answeredLeafId]);
+      const activeGraph = traversable ? turnPreset.graph : canonicalTurnPreset(uiLocale).graph;
+      const activePresetId = traversable ? turnPreset.presetId : CANONICAL_PRESET_ID;
+      if (!traversable) {
+        plog(
+          "PRESET_GRAPH_MISMATCH",
+          { preset: turnPreset.presetId, tool: decision.tool, leaf: answeredLeafId },
+          "warn"
+        );
+      }
       // The hops this turn actually takes, collected for persistence + replay.
       const turnEdges: EdgePayload[] = [];
       const sendEdge = (from: string, to: string, reasoning: string, resetTree: boolean) => {
@@ -504,19 +590,24 @@ export async function runChatTurn({
             objects: [{ text, ref_ids: [] }] } });
       };
 
-      // Emit the available graph once, before the first edge, then log it.
-      send({ type: "graph", id: query_id, user_id, conversation_id, query_id, payload: availableGraph });
+      // Emit the active graph once, before the first edge, then log it.
+      send({ type: "graph", id: query_id, user_id, conversation_id, query_id, payload: activeGraph });
       plog("GRAPH_EMITTED", {
         query_id,
         tool: decision.tool,
-        nodes: Object.keys(availableGraph.nodes).length,
-        structuralEdges: availableGraph.edges.length,
+        preset: activePresetId,
+        nodes: Object.keys(activeGraph.nodes).length,
+        structuralEdges: activeGraph.edges.length,
       });
 
       // Hop 1 — root → the chosen tool. Only the first edge of a turn carries
       // reset semantics: the flow view starts a fresh traversal here. The leaf
-      // this turn answers on is known up front (text_response is its own leaf).
-      const answeredLeafId = leafNodeId(decision.tool);
+      // this turn answers on was resolved together with the graph above.
+      if (turnPreset.fallback) {
+        // The caller asked for a preset that is not usable: say so in the trace
+        // instead of silently drawing a different tree.
+        sendThinking(wsMsg.chat.presetUnavailable, "preset");
+      }
       sendThinking(decisionReasoning, "decision");
       sendEdge("root", decision.tool, decisionReasoning, true);
 
@@ -1218,13 +1309,15 @@ export async function runChatTurn({
               // decision reasoning as their node text, so every turn has one.
               tool_message: toolMessage || decisionReasoning || "",
               reasoning: decisionReasoning,
-              // Flow-view snapshot: the available graph, the traversal actually
-              // taken, and the preset that produced it (canonical until tenant
-              // presets land). Versioned so a later shape can be migrated.
-              graph: availableGraph,
+              // Flow-view snapshot: the graph this turn actually emitted, the
+              // traversal it took, and the preset that produced it (the
+              // canonical id when a requested preset was rejected). Immutable
+              // once written: the preset can be edited later, this turn cannot
+              // change what it says. Versioned so a later shape can be migrated.
+              graph: activeGraph,
               graph_version: 1,
               edges: turnEdges,
-              preset_id: "canonical",
+              preset_id: activePresetId,
               base_model: baseEp.model,
               complex_model: complexEp.model,
               collections: collection_names,

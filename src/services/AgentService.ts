@@ -290,6 +290,14 @@ export interface DecisionOptions {
   webSearch?: boolean;
   /** Per-user opt-outs (POST /tools/:user_id/remove); empty for most callers. */
   userId?: string;
+  /**
+   * The tools the active graph preset allows. Undefined means "whatever the
+   * registry allows" (the canonical preset). A preset is a statement about
+   * which branches may be taken, so this narrows the candidate list rather
+   * than only hiding nodes from the picture: a tool the tenant left out is
+   * never offered to the router, not even through a fast-path regex.
+   */
+  presetTools?: ToolName[];
 }
 
 /**
@@ -313,19 +321,24 @@ export async function decideIntent(
   // and the prompt itself read from this list, so a disabled tool can never
   // come back through a regex.
   const disabled = disabledToolsFor(opts.userId);
-  const allowedTools = registeredToolNames({ hasCollections, webSearch }).filter(
-    (name) => !disabled.includes(name)
-  );
+  const presetTools = opts.presetTools;
+  const allowedTools = registeredToolNames({ hasCollections, webSearch })
+    .filter((name) => !disabled.includes(name))
+    .filter((name) => !presetTools || presetTools.includes(name));
   const can = (tool: ToolName) => allowedTools.includes(tool);
   // Fast-path heuristics — skip LLM call for obvious cases to save latency
   const q = userQuery.trim().toLowerCase();
 
-  // Identity / capability questions → always text_response, no LLM needed
+  // Identity / capability questions → always text_response, no LLM needed.
+  //
+  // `can` is checked here as well as at the keyword call site: an active preset
+  // that removed the direct-answer branch must not be re-entered through a
+  // regex, or the picture the preset drew would disagree with the branch run.
   const identityPatterns = [
     /^who are you/i, /^what (is|are) your name/i, /^(hi|hello|hey|ciao|salve|buongiorno)\b/i,
     /^what can you do/i, /^help me$/i, /^what do you know/i,
   ];
-  if (identityPatterns.some((p) => p.test(q))) {
+  if (can("text_response") && identityPatterns.some((p) => p.test(q))) {
     return { tool: "text_response", reasoningKey: "identityGreeting", reasoning: "", fallback: false };
   }
 
@@ -342,7 +355,7 @@ export async function decideIntent(
     /^(ok|okay|va bene|capito|grazie|thanks|thank you|prego)\.?$/i, // acknowledgements
     /^(si|sì|no|yes|nope|yep|sure|of course|certo|esatto)\.?$/i,   // affirmations
   ];
-  if (conversationalPatterns.some((p) => p.test(q))) {
+  if (can("text_response") && conversationalPatterns.some((p) => p.test(q))) {
     return { tool: "text_response", reasoningKey: "conversationalMeta", reasoning: "", fallback: false };
   }
 

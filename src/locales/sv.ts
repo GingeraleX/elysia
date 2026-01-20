@@ -42,6 +42,8 @@ const sv: Messages = {
   // NOTE: chat section intentionally untranslated (frontend picker exposes
   // en/it/de/fr/es/pt only) — falls back to English until translated.
   chat: {
+    /** Shown in the trace when a requested preset was rejected and canonical ran. */
+    presetUnavailable: "Den preseten är inte tillgänglig — standardgrafen används.",
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",
@@ -109,6 +111,18 @@ const sv: Messages = {
     tenantMismatch: "Åtkomst nekad — rårevision är begränsad till din egen tenant.",
     disabled: "Rårevision är inaktiverad för den här tenanten.",
     expired: "Ingen rårevision finns för den här omgången. Rårevision upphör 30 minuter efter omgången.",
+  },
+  presets: {
+    canonicalName: "Standard (alla verktyg)",
+    signInRequired: "Logga in för att använda presets.",
+    notApproved: "Ditt konto väntar på godkännande.",
+    tenantMismatch: "Åtkomst nekad — den preseten tillhör en annan tenant.",
+    roleRequired: "Endast en OWNER eller en tenant-ADMIN kan ändra presets.",
+    defaultOnly: "Gäster kan bara använda tenantens standardpreset.",
+    notFound: "Preset hittades inte.",
+    invalid: "Preset-grafen är ogiltig.",
+    nameRequired: "Ett presetnamn krävs.",
+    readOnly: "Den kanoniska preseten kan inte ändras.",
   },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",

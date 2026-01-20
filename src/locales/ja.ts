@@ -42,6 +42,8 @@ const ja: Messages = {
   // NOTE: chat section intentionally untranslated (frontend picker exposes
   // en/it/de/fr/es/pt only) — falls back to English until translated.
   chat: {
+    /** Shown in the trace when a requested preset was rejected and canonical ran. */
+    presetUnavailable: "そのプリセットは利用できません — デフォルトのグラフを使用します。",
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",
@@ -109,6 +111,18 @@ const ja: Messages = {
     tenantMismatch: "アクセス拒否 — 生の監査は自テナントに限定されます。",
     disabled: "このテナントでは生の監査が無効です。",
     expired: "このターンの生の監査はありません。生の監査はターン後30分で失効します。",
+  },
+  presets: {
+    canonicalName: "デフォルト（すべてのツール）",
+    signInRequired: "プリセットを使うにはサインインしてください。",
+    notApproved: "アカウントは承認待ちです。",
+    tenantMismatch: "アクセス拒否 — そのプリセットは別のテナントのものです。",
+    roleRequired: "プリセットを変更できるのは OWNER またはテナントの ADMIN だけです。",
+    defaultOnly: "ゲストはテナントのデフォルトプリセットのみ利用できます。",
+    notFound: "プリセットが見つかりません。",
+    invalid: "プリセットのグラフが無効です。",
+    nameRequired: "プリセット名は必須です。",
+    readOnly: "カノニカルプリセットは変更できません。",
   },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",

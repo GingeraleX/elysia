@@ -40,6 +40,8 @@ const fr: Messages = {
     collectionNameRequired: "collection_name est requis",
   },
   chat: {
+    /** Shown in the trace when a requested preset was rejected and canonical ran. */
+    presetUnavailable: "Ce preset n'est pas disponible — utilisation du graphe par défaut.",
     statusThinking: "Réflexion…",
     statusWritingResponse: "Rédaction de la réponse…",
     statusAggregating: "Agrégation…",
@@ -107,6 +109,18 @@ const fr: Messages = {
     tenantMismatch: "Accès refusé — l'audit brut est limité à votre propre tenant.",
     disabled: "L'audit brut est désactivé pour ce tenant.",
     expired: "Aucun audit brut disponible pour ce tour. Les audits bruts expirent 30 minutes après le tour.",
+  },
+  presets: {
+    canonicalName: "Par défaut (tous les outils)",
+    signInRequired: "Connectez-vous pour utiliser les presets.",
+    notApproved: "Votre compte est en attente d'approbation.",
+    tenantMismatch: "Accès refusé — ce preset appartient à un autre tenant.",
+    roleRequired: "Seul un OWNER ou un ADMIN du tenant peut modifier les presets.",
+    defaultOnly: "Les invités ne peuvent utiliser que le preset par défaut du tenant.",
+    notFound: "Preset introuvable.",
+    invalid: "Le graphe du preset est invalide.",
+    nameRequired: "Un nom de preset est requis.",
+    readOnly: "Le preset canonique ne peut pas être modifié.",
   },
   users: {
     ownerOnly: "Accès refusé — cet endpoint exige le rôle OWNER.",

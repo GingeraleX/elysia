@@ -18,10 +18,12 @@ import { createApiRoutes, applyModelConfig, syncSlotState, processingMode, stack
 import createTreeConfigRoutes from "./routes/tree-config";
 import createDbRoutes from "./routes/db";
 import createAuditRoutes from "./routes/audit";
+import createPresetRoutes from "./routes/presets";
 import { buildModelsResponse } from "./services/modelRegistry";
-import { isWebSearchConfigured } from "./services/SearxngService";
 import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/IngestionEngine";
-import { buildAvailableGraph } from "./services/graphModel";
+import { canonicalTurnPreset, presetLookupFor, resolveTurnPreset } from "./services/presetResolver";
+import type { PresetViewer } from "./services/presetAuth";
+import { extractToken, verifyToken } from "./middleware/tenancy";
 import { preprocessFile } from "./services/ingestion/FilePreprocessor";
 import { analyseCollection } from "./services/CollectionAnalysisService";
 import { EmbeddingService } from "./services/EmbeddingService";
@@ -581,27 +583,62 @@ const app = new Elysia()
 
       // ── Graph/preset initialization ────────────────────────────────────────
       // The nested base_tree this route used to hand back is gone: the flow view
-      // now speaks the same `graph` + `edge` protocol as a live turn. Init seeds
-      // the complete canonical catalog the deployment can run — the root, every
-      // registered tool, and each retrieval tool's answer leaf — resolved through
-      // the caller's locale so a node name is never hardcoded English. Each turn
-      // then emits its own `graph` narrowed to that turn's real availability (the
-      // collection selection); Web Search is omitted here exactly as it is at
-      // runtime when the deployment has no SearXNG credentials, so init never
-      // advertises a branch the agent cannot take. `preset_id` records which graph
-      // produced it (canonical until tenant presets land).
+      // speaks the same `graph` + `edge` protocol as a live turn. The graph here
+      // is the caller's active preset, resolved exactly the way a turn resolves
+      // it — authorized against the verified session, loaded under this tenant,
+      // re-validated — so init can never hand back a tree the next turn would
+      // refuse to draw. Without a usable selection it is the canonical catalog
+      // (root, every registered tool, each retrieval tool's answer leaf), built
+      // through the caller's locale so a node name is never hardcoded English.
       const locale = detectLocale(headers["accept-language"]);
-      const graph = buildAvailableGraph(
-        { hasCollections: true, webSearch: isWebSearchConfigured(), userId: user_id },
-        locale
-      );
+      const requestedPresetId =
+        typeof requestData?.preset_id === "string" ? requestData.preset_id : null;
 
-      logInfo(`✅ Graph initialized for conversation (${Object.keys(graph.nodes).length} nodes, preset: canonical)`);
+      // Identity comes from the verified token, never from the path `user_id`: a
+      // device fingerprint simply has no PostgreSQL row and stays a guest.
+      let viewer: PresetViewer | null = null;
+      try {
+        const token = extractToken(headers.authorization);
+        const payload = token ? await verifyToken(token) : null;
+        if (payload?.userId) {
+          const actor = await prisma.user.findUnique({
+            where: { id: payload.userId },
+            select: { id: true, role: true, status: true, tenantId: true },
+          });
+          if (actor) {
+            viewer = {
+              userId: actor.id,
+              role: actor.role,
+              status: actor.status,
+              tenantId: tenantId ?? actor.tenantId,
+            };
+          }
+        }
+      } catch {
+        viewer = null;
+      }
+
+      let preset;
+      try {
+        preset = await resolveTurnPreset({
+          presets: presetLookupFor(weaviateService),
+          request: { requestedPresetId, viewer, tenantId, locale },
+        });
+      } catch (presetErr) {
+        console.warn("[init/tree] preset resolution failed:", (presetErr as Error).message);
+        preset = canonicalTurnPreset(locale);
+      }
+
+      logInfo(
+        `✅ Graph initialized for conversation (${Object.keys(preset.graph.nodes).length} nodes, preset: ${preset.presetId}${preset.fallback ? `, fallback: ${preset.fallback}` : ""})`
+      );
 
       return {
         conversation_id: conversation_id,
-        graph,
-        preset_id: "canonical",
+        graph: preset.graph,
+        preset_id: preset.presetId,
+        preset_name: preset.name,
+        fallback_reason: preset.fallback ?? "",
         error: "",
       };
     } catch (error) {
@@ -617,6 +654,7 @@ const app = new Elysia()
   }, {
     body: t.Object({
       low_memory: t.Optional(t.Boolean()),
+      preset_id: t.Optional(t.String()),
     }),
   })
 
@@ -2106,6 +2144,7 @@ try {
   createTreeConfigRoutes(routeApp, weaviateService);
   createDbRoutes(routeApp, weaviateService);
   createAuditRoutes(routeApp, weaviateService);
+  createPresetRoutes(routeApp, weaviateService);
 } catch (e) {
   console.warn("Failed to load routes:", e);
 }

@@ -40,6 +40,8 @@ const en: Messages = {
     collectionNameRequired: "collection_name is required",
   },
   chat: {
+    /** Shown in the trace when a requested preset was rejected and canonical ran. */
+    presetUnavailable: "That preset is unavailable — using the default graph.",
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",
@@ -107,6 +109,18 @@ const en: Messages = {
     tenantMismatch: "Forbidden — raw audit is scoped to your own tenant.",
     disabled: "Raw audit is disabled for this tenant.",
     expired: "No raw audit is available for this turn. Raw audits expire 30 minutes after the turn.",
+  },
+  presets: {
+    canonicalName: "Default (all tools)",
+    signInRequired: "Sign in to use presets.",
+    notApproved: "Your account is waiting for approval.",
+    tenantMismatch: "Forbidden — that preset belongs to another tenant.",
+    roleRequired: "Only an OWNER or a tenant ADMIN can change presets.",
+    defaultOnly: "Guests can use the tenant default preset only.",
+    notFound: "Preset not found.",
+    invalid: "The preset graph is invalid.",
+    nameRequired: "A preset name is required.",
+    readOnly: "The canonical preset cannot be modified.",
   },
   users: {
     ownerOnly: "Forbidden — this endpoint requires the OWNER role.",
