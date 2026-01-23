@@ -38,6 +38,7 @@ import { plog, plogSection, logInfo } from "./PipelineLogger";
 import { detectLocale, getMessages } from "../locales";
 import { consumeGuestMessage, clientIp } from "./guestQuota";
 import { recordRawAudit } from "./rawAudit";
+import { buildViewEnvironment } from "./viewEnvironment";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -859,6 +860,48 @@ export async function runChatTurn({
         sendEdge(decision.tool, answeredLeafId, toolMessage || decisionReasoning, false);
       }
 
+      // ── View-environment trace: what the tool actually returned ───────────
+      // Upstream exposes a `view_environment` tool the decision agent calls to
+      // inspect the records before answering. The records are already in hand
+      // here, so the same evidence is emitted from the real outcome instead of
+      // costing an extra tool hop — and it goes out before the answer, so the
+      // reasoning view reads in the order it happened.
+      //
+      // Authorization is structural: these records came from this turn's
+      // tenant-filtered retrieval, and the payload takes nothing from the
+      // client. `buildViewEnvironment` drops credential-shaped columns and
+      // redacts every string; the result is live trace only and is never
+      // written with the transcript.
+      if (decision.tool !== "text_response") {
+        const viewPayload = buildViewEnvironment({
+          tools: [decision.tool],
+          metadata: [
+            ["collections", collection_names],
+            ["records", envRecords.length],
+          ],
+          records: envRecords as unknown as Array<Record<string, unknown>>,
+        });
+        if (viewPayload) {
+          send({
+            type: "view_environment",
+            id: query_id,
+            user_id,
+            conversation_id,
+            query_id,
+            payload: viewPayload,
+          });
+          // Counts only — the preview itself stays out of the logs.
+          plog("VIEW_ENVIRONMENT_EMITTED", {
+            query_id,
+            tool: decision.tool,
+            rows: viewPayload.environment_preview.length,
+            columns: viewPayload.environment_preview[0]
+              ? Object.keys(viewPayload.environment_preview[0]).length
+              : 0,
+          });
+        }
+      }
+
       // ── Build LLM system message from retrieved records ───────────────────
       // For retrieve_structured, the data has already been sent to the frontend
       // as a typed result message — tell the LLM NOT to emit a display_payload
@@ -899,6 +942,10 @@ export async function runChatTurn({
       // Track if the model sent reasoning_content (pure-thinking model with no content)
       let sawReasoningContentOnly = false;
       let reasoningContentChars = 0;
+      // Stream identity: upstream tags every streamed chunk with a stream id and
+      // a monotonically increasing index so a client can tell chunks apart from
+      // a later turn's and detect gaps. The turn's query id is the stream id.
+      let streamIndex = 0;
 
       // Timeout policy: generous windows for a queued local stack — 5 min to
       // first byte (the gpu gatekeeper may park the request), 2 min between
@@ -1062,6 +1109,8 @@ export async function runChatTurn({
                     user_id,
                     conversation_id,
                     query_id,
+                    stream_id: query_id,
+                    stream_index: streamIndex++,
                     payload: {
                       type: "response",
                       metadata: null,
@@ -1126,6 +1175,8 @@ export async function runChatTurn({
           user_id,
           conversation_id,
           query_id,
+          stream_id: query_id,
+          stream_index: streamIndex++,
           payload: { type: "response", metadata: null, objects: [{ text: cutNote }] },
         });
       }
@@ -1146,6 +1197,8 @@ export async function runChatTurn({
           user_id,
           conversation_id,
           query_id,
+          stream_id: query_id,
+          stream_index: streamIndex++,
           payload: {
             type: "response",
             metadata: null,
@@ -1153,6 +1206,25 @@ export async function runChatTurn({
           },
         });
       }
+
+      // End-of-stream marker (upstream's `end` chunk): the answer text is
+      // complete even though the turn is not — title generation, the audit and
+      // persistence all still run. Without this the client could only learn the
+      // answer was finished when the whole turn closed, so the streaming
+      // affordance outlived the stream it was describing.
+      send({
+        type: "text",
+        id: query_id,
+        user_id,
+        conversation_id,
+        query_id,
+        stream_id: query_id,
+        stream_end: true,
+        // `end` is its own payload type, mirroring upstream's end chunk: a
+        // consumer that does not know `stream_end` still cannot mistake this
+        // for an empty piece of the answer.
+        payload: { type: "end", metadata: null, objects: [] },
+      });
       // The answer is final from here on (title generation and persistence
       // happen afterwards), so this is the honest end-of-answer timestamp.
       const answeredAt = Date.now();
