@@ -1220,7 +1220,10 @@ export async function runChatTurn({
         query_id,
         stream_id: query_id,
         stream_end: true,
-        payload: { type: "response", metadata: null, objects: [] },
+        // `end` is its own payload type, mirroring upstream's end chunk: a
+        // consumer that does not know `stream_end` still cannot mistake this
+        // for an empty piece of the answer.
+        payload: { type: "end", metadata: null, objects: [] },
       });
       // The answer is final from here on (title generation and persistence
       // happen afterwards), so this is the honest end-of-answer timestamp.
