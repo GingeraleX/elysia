@@ -141,8 +141,14 @@ let systemConfig = {
   },
 
   // Authentication Configuration (existing)
+  //
+  // The signing secret is deliberately absent. It is read once at startup from
+  // `process.env.JWT_SECRET` (validated for length there, and startup fails
+  // without it); keeping a placeholder here advertised a secret this store
+  // cannot set and invited a future reader to wire the placeholder up for real.
+  // Presence is reported as a boolean instead of a value.
   auth: {
-    jwtSecret: process.env.JWT_SECRET || "your-secret-key-change-me",
+    jwtSecretConfigured: Boolean(process.env.JWT_SECRET),
     jwtExpiry: "24h",
     jwtAlgorithm: "HS256",
     refreshTokenExpiry: "7d",
@@ -279,7 +285,6 @@ export const createSystemConfigRoutes = (app: Elysia) => {
       database: systemConfig.database,
       auth: {
         ...systemConfig.auth,
-        jwtSecret: "***",
       },
       embeddings: {
         ...systemConfig.embeddings,
@@ -346,10 +351,8 @@ export const createSystemConfigRoutes = (app: Elysia) => {
       };
     }
     if (section === "auth") {
-      sectionConfig = {
-        ...sectionConfig,
-        jwtSecret: "***",
-      };
+      // Nothing to mask: the section carries a boolean, never a secret value.
+      sectionConfig = { ...sectionConfig };
     }
     if (section === "weaviateService") {
       sectionConfig = {
@@ -568,7 +571,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
         {
           name: "auth",
           description: "Authentication and security settings",
-          keys: ["jwtSecret", "jwtExpiry", "sessionTimeout", "passwordMinLength"],
+          keys: ["jwtSecretConfigured", "jwtExpiry", "sessionTimeout", "passwordMinLength"],
         },
         {
           name: "embeddings",
