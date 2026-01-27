@@ -564,8 +564,18 @@ python repo-brain.py
 **Solution:**
 Edit `repo-brain.py`:
 ```python
-INDEXED_EXTENSIONS = {'.py', '.ts', '.tsx', '.js', '.jsx', '.md', '.json', '.prisma', '.vue'}  # Add .vue
-EXCLUDED_DIRS = {'node_modules', '__pycache__', '.git'}  # Remove others if needed
+INDEXED_EXTENSIONS = {
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".md",
+    ".json",
+    ".prisma",
+    ".vue",
+}  # Add .vue
+EXCLUDED_DIRS = {"node_modules", "__pycache__", ".git"}  # Remove others if needed
 ```
 
 Then re-index.
