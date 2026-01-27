@@ -464,20 +464,14 @@ Compare results:
    Cursor generates:
    ```python
    def get_tenant_collections(client, tenant_id: str):
-       results = client.query.get(
-           "Collection",
-           ["name", "document_count", "tenant_id"]
-       ).with_where({
-           "path": ["tenant_id"],
-           "operator": "Equal",
-           "valueString": tenant_id
-       }).do()
-       
+       results = (
+           client.query.get("Collection", ["name", "document_count", "tenant_id"])
+           .with_where({"path": ["tenant_id"], "operator": "Equal", "valueString": tenant_id})
+           .do()
+       )
+
        collections = results["data"]["Get"]["Collection"]
-       return [
-           {"name": c["name"], "document_count": c["document_count"]}
-           for c in collections
-       ]
+       return [{"name": c["name"], "document_count": c["document_count"]} for c in collections]
    ```
 
 4. **Verify:**
