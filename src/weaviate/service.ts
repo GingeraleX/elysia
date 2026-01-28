@@ -269,7 +269,7 @@ export class WeaviateService {
   /** Guests whose showcase rows are being written right now (two tabs, one seed). */
   private showcaseSeeding = new Set<string>();
 
-  constructor(weaviateUrl?: string) {
+  constructor(weaviateUrl?: string, client?: WeaviateClient) {
     // Prefer explicit arg, then WEAVIATE_URL env, then WEAVIATE_HOST env, then fallback
     this.weaviateUrl =
       weaviateUrl ??
@@ -277,10 +277,16 @@ export class WeaviateService {
       (process.env.WEAVIATE_HOST
         ? `http://${process.env.WEAVIATE_HOST}:${process.env.WEAVIATE_PORT ?? "8080"}`
         : "http://localhost:8080");
-    this.client = weaviate.client({
-      scheme: this.weaviateUrl.startsWith("https") ? "https" : "http",
-      host: this.weaviateUrl.replace(/^https?:\/\//, ""),
-    });
+    // Injection seam: an explicit client lets a test exercise the real query
+    // builders — and therefore the inline `tenant_id` predicate every read
+    // carries — without a running Weaviate. Production always passes one
+    // argument and gets the networked client below.
+    this.client =
+      client ??
+      weaviate.client({
+        scheme: this.weaviateUrl.startsWith("https") ? "https" : "http",
+        host: this.weaviateUrl.replace(/^https?:\/\//, ""),
+      });
   }
 
   /**
