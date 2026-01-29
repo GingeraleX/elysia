@@ -91,7 +91,16 @@ export async function resolveCallerScope(
 
   if (!token) {
     // Guest: showcase tenant, and the named fingerprint is only a row scope —
-    // it can never select a tenant.
+    // it can never select a tenant. A fingerprint that happens to be an account
+    // id is not a fingerprint: an anonymous caller cannot act as an account, so
+    // naming one is a cross-tenant attempt (the guest rows live under the
+    // showcase tenant, the account's rows do not).
+    if (claimed) {
+      const namedAccount = await deps.findUser(claimed).catch(() => null);
+      if (namedAccount) {
+        return { ok: false, status: 403, denial: "tenant_mismatch" };
+      }
+    }
     const tenantId = await deps.showcaseTenantId().catch(() => null);
     return {
       ok: true,

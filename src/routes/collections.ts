@@ -14,10 +14,14 @@ import type { Elysia} from "elysia";
 import { t } from "elysia";
 import type { WeaviateService } from "../weaviate/service";
 import { analyseCollection } from "../services/CollectionAnalysisService";
-// The process-wide client. This route used to construct its own `PrismaClient`,
-// which meant a second connection pool and a second place to configure — the
-// architecture rule is that `services/prisma.ts` holds the only instance.
-import prisma from "../services/prisma";
+// User rows are read through `services/prisma.ts` only — by the caller-scope
+// guard, which is where the role/tenant lookup belongs. This module used to
+// query it directly to resolve a tenant from `:user_id`.
+import {
+  denialResponse,
+  resolveCallerScope,
+  scopeDepsFor,
+} from "../services/callerScope";
 import fs from "fs";
 import path from "path";
 import { logInfo } from "../services/PipelineLogger";
@@ -46,6 +50,44 @@ const MAPPING_TYPES: Record<string, { description: string; fields: Record<string
 };
 
 export default function createCollectionRoutes(app: Elysia, weaviateService: WeaviateService) {
+
+  /**
+   * The caller's scope, or the denial to answer with.
+   *
+   * These routes used to resolve the tenant of `params.user_id`, so naming
+   * another tenant's owner read that tenant. The scope is the single answer to
+   * "who is this and what may they touch": a guest lands in the showcase
+   * tenant, a member in their own, and naming someone else is a 403 unless the
+   * PostgreSQL row says OWNER.
+   */
+  async function callerScope(
+    headers: { authorization?: string } | undefined,
+    claimedUserId?: string,
+    action: "read" | "write" = "read"
+  ) {
+    return resolveCallerScope(
+      { authorization: headers?.authorization, claimedUserId, action },
+      scopeDepsFor(weaviateService)
+    );
+  }
+
+  /**
+   * True when the named collection is registered to that tenant.
+   *
+   * The metadata and object routes address a collection by name, and the
+   * registry is the only place that says which tenant a name belongs to — so
+   * this is a lookup, not a guess.
+   */
+  async function collectionVisible(
+    tenantId: string | null,
+    collectionName: string
+  ): Promise<boolean> {
+    if (!tenantId) return false;
+    const rows = await weaviateService.getTenantCollections(tenantId);
+    return rows.some(
+      (row) => (row.weaviate_collection_name || row.name) === collectionName
+    );
+  }
 
   /**
    * Detect a display type for each field using field-name keywords + sample-value heuristics.
@@ -152,29 +194,16 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // COLLECTION LISTING (matches reference /{user_id}/list)
     // ============================================
 
-    .get("/collections/:user_id/list", async ({ params, set }) => {
+    .get("/collections/:user_id/list", async ({ params, headers, set }) => {
       try {
         const { user_id } = params;
-        logInfo(`\n📋 FETCHING COLLECTIONS FOR USER: ${user_id}`);
-
-        // Resolve tenantId — try Weaviate first, fall back to Postgres
-        let tenantId: string | null = null;
-
-        const userTenants = await weaviateService.getUserTenants(user_id);
-        if (userTenants && userTenants.length > 0) {
-          tenantId = userTenants[0].tenant_id;
-        } else {
-          // Weaviate UserTenantRole missing or Weaviate unavailable — fall back to Postgres
-          console.warn(`[collections/list] getUserTenants returned empty for user ${user_id}, falling back to Postgres`);
-          const pgUser = await prisma.user.findUnique({ where: { id: user_id } });
-          if (pgUser?.tenantId) {
-            tenantId = pgUser.tenantId;
-            logInfo(`[collections/list] Resolved tenantId from Postgres: ${tenantId}`);
-          }
-        }
+        const scoped = await callerScope(headers, user_id);
+        if (!scoped.ok) return denialResponse(scoped.denial);
+        const tenantId = scoped.scope.tenantId;
+        logInfo(`\n📋 FETCHING COLLECTIONS FOR USER: ${scoped.scope.userId}`);
 
         if (!tenantId) {
-          console.warn(`[collections/list] No tenantId found for user ${user_id}`);
+          console.warn(`[collections/list] No tenant for caller ${scoped.scope.userId}`);
           return { collections: [], error: "" };
         }
 
@@ -225,18 +254,12 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     })
 
     // Also expose under /api/collections/:user_id
-    .get("/api/collections/:user_id", async ({ params, set }) => {
+    .get("/api/collections/:user_id", async ({ params, headers, set }) => {
       try {
         const { user_id } = params;
-
-        let tenantId: string | null = null;
-        const userTenants = await weaviateService.getUserTenants(user_id);
-        if (userTenants && userTenants.length > 0) {
-          tenantId = userTenants[0].tenant_id;
-        } else {
-          const pgUser = await prisma.user.findUnique({ where: { id: user_id } });
-          if (pgUser?.tenantId) tenantId = pgUser.tenantId;
-        }
+        const scoped = await callerScope(headers, user_id);
+        if (!scoped.ok) return denialResponse(scoped.denial);
+        const tenantId = scoped.scope.tenantId;
 
         if (!tenantId) {
           return { success: true, collections: [] };
@@ -267,28 +290,22 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // VIEW PAGINATED COLLECTION (matches reference /{user_id}/view/{collection_name})
     // ============================================
 
-    .post("/collections/:user_id/view/:collection_name", async ({ params, body, set }) => {
+    .post("/collections/:user_id/view/:collection_name", async ({ params, body, headers, set }) => {
       try {
         const { user_id, collection_name } = params;
+        const scoped = await callerScope(headers, user_id);
+        if (!scoped.ok) return denialResponse(scoped.denial);
         const { page_size = 20, page_number = 1, query = "", sort_on = "", ascending = true, filter_config } = (body as { page_size?: number; page_number?: number; query?: string; sort_on?: string; ascending?: boolean; filter_config?: unknown }) || {};
 
         logInfo(`\n📄 VIEW COLLECTION: ${collection_name} (user=${user_id}, page=${page_number})`);
 
-        // Get user's Weaviate connection settings from their config
-        //
-        // Membership gate: a guest has no tenant (device fingerprint), so the
-        // tenant lookup is empty. Guests may still browse the showcase tenant's
-        // collections — anything outside that registry stays off limits.
-        const userTenants = await weaviateService.getUserTenants(user_id);
-        if (!userTenants || userTenants.length === 0) {
-          const showcaseTenantId = await weaviateService.getShowcaseTenantId();
-          const showcaseEntry = showcaseTenantId
-            ? await weaviateService.findCollectionMetadata(collection_name, showcaseTenantId)
-            : null;
-          if (!showcaseEntry) {
-            return { properties: [], items: [], error: "User has no tenants" };
-          }
-          logInfo(`[collections/view] Guest read on showcase collection: ${collection_name}`);
+        // The scope already decided which tenant this caller may read: their
+        // own, or the showcase tenant when they are a guest. The collection has
+        // to be registered there — a name from another tenant is a 404, which
+        // is also what a name that does not exist gets.
+        if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
+          set.status = 404;
+          return { properties: [], items: [], error: "Collection not found" };
         }
 
         // Fetch paginated data from the named Weaviate collection
@@ -315,9 +332,17 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // GET SINGLE OBJECT
     // ============================================
 
-    .get("/collections/:user_id/get_object/:collection_name/:uuid", async ({ params, set }) => {
+    .get("/collections/:user_id/get_object/:collection_name/:uuid", async ({ params, headers, set }) => {
       try {
-        const { collection_name, uuid } = params;
+        const { user_id, collection_name, uuid } = params;
+        const scoped = await callerScope(headers, user_id);
+        if (!scoped.ok) return denialResponse(scoped.denial);
+        // The object is addressed by collection name + uuid only, so the
+        // registry is what stops one tenant reading another's row.
+        if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
+          set.status = 404;
+          return { properties: [], items: [], error: `No object found with UUID ${uuid}` };
+        }
         logInfo(`\n🔍 GET OBJECT: ${uuid} from ${collection_name}`);
 
         const result = await weaviateService.getObjectById(collection_name, uuid);
@@ -338,9 +363,15 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // COLLECTION METADATA (ELYSIA_METADATA__)
     // ============================================
 
-    .get("/collections/:user_id/metadata/:collection_name", async ({ params }) => {
+    .get("/collections/:user_id/metadata/:collection_name", async ({ params, headers, set }) => {
       try {
-        const { collection_name } = params;
+        const { user_id, collection_name } = params;
+        const scoped = await callerScope(headers, user_id);
+        if (!scoped.ok) return denialResponse(scoped.denial);
+        if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
+          set.status = 404;
+          return { metadata: {}, error: `Collection ${collection_name} not found` };
+        }
         logInfo(`\n📊 GET METADATA: ${collection_name}`);
 
         const metadata = await weaviateService.getCollectionMetadata(collection_name);
@@ -359,9 +390,15 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       }
     })
 
-    .patch("/collections/:user_id/metadata/:collection_name", async ({ params, body }) => {
+    .patch("/collections/:user_id/metadata/:collection_name", async ({ params, body, headers, set }) => {
       try {
-        const { collection_name } = params;
+        const { user_id, collection_name } = params;
+        const scoped = await callerScope(headers, user_id, "write");
+        if (!scoped.ok) return denialResponse(scoped.denial);
+        if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
+          set.status = 404;
+          return { metadata: {}, error: `Collection ${collection_name} not found` };
+        }
         const updates = body as Record<string, unknown>;
         logInfo(`\n✏️  UPDATE METADATA: ${collection_name}`);
 
@@ -374,9 +411,15 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       }
     })
 
-    .delete("/collections/:user_id/metadata/:collection_name", async ({ params }) => {
+    .delete("/collections/:user_id/metadata/:collection_name", async ({ params, headers, set }) => {
       try {
-        const { collection_name } = params;
+        const { user_id, collection_name } = params;
+        const scoped = await callerScope(headers, user_id, "write");
+        if (!scoped.ok) return denialResponse(scoped.denial);
+        if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
+          set.status = 404;
+          return { error: `Collection ${collection_name} not found` };
+        }
         logInfo(`\n🗑️  CLEAR ANALYSIS METADATA: ${collection_name}`);
 
         // Delete only the Analysis record — do NOT delete the Collection registry entry.
@@ -400,17 +443,22 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     // or any of the actual data objects stored in Weaviate.
     // ============================================
 
-    .delete("/collections/:user_id/metadata/delete/all", async ({ params, set }) => {
+    .delete("/collections/:user_id/metadata/delete/all", async ({ params, headers, set }) => {
       try {
         const { user_id } = params;
-        logInfo(`\n🧹 CLEAR ALL COLLECTION METADATA FOR USER: ${user_id}`);
+        const scoped = await callerScope(headers, user_id, "write");
+        if (!scoped.ok) return denialResponse(scoped.denial);
+        // Bulk destructive: guests browse the showcase tenant but never clear it.
+        if (scoped.scope.guest) {
+          set.status = 401;
+          return denialResponse("unauthenticated");
+        }
+        const tenantId = scoped.scope.tenantId;
+        logInfo(`\n🧹 CLEAR ALL COLLECTION METADATA: tenant=${tenantId}`);
 
-        const userTenants = await weaviateService.getUserTenants(user_id);
-        if (!userTenants || userTenants.length === 0) {
+        if (!tenantId) {
           return { error: "", cleared_count: 0, cleared: [] };
         }
-
-        const tenantId = userTenants[0].tenant_id;
         const allCollections = await weaviateService.getTenantCollections(tenantId);
 
         const cleared: string[] = [];

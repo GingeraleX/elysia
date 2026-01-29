@@ -88,12 +88,17 @@ describe("resolveCallerScope — unauthenticated callers", () => {
 
   it("never derives the tenant from the user id in the path", async () => {
     // The named id belongs to a real member of tenant A. A guest naming it must
-    // still land in the guest scope — this is the leak the route tests verify.
+    // be refused outright, not quietly served tenant A.
     const result = await resolveCallerScope({ claimedUserId: "user-a" }, deps());
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.scope.tenantId).toBe(SHOWCASE);
-    expect(result.scope.tenantId).not.toBe(TENANT_A);
+    expect(result).toMatchObject({ ok: false, status: 403, denial: "tenant_mismatch" });
+  });
+
+  it("refuses a guest naming an account even for a read", async () => {
+    const result = await resolveCallerScope(
+      { claimedUserId: "user-b", action: "read" },
+      deps()
+    );
+    expect(result).toMatchObject({ ok: false, denial: "tenant_mismatch" });
   });
 
   it("reports an unresolvable tenant as null rather than defaulting to a wider scope", async () => {
