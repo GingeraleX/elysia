@@ -5,12 +5,13 @@
 import type { Elysia} from "elysia";
 import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
+import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/callerScope";
 import { isSuperAdminEmail } from "../middleware/super-admin";
 import { logInfo } from "../services/PipelineLogger";
 
 export default function createFeedbackRoutes(app: Elysia, weaviateService: WeaviateService) {
   return app
-    .post("/feedback/add", async ({ body, set }) => {
+    .post("/feedback/add", async ({ body, headers, set }) => {
       try {
         const { user_id, conversation_id, query_id, feedback } = body as {
           user_id: string;
@@ -18,9 +19,21 @@ export default function createFeedbackRoutes(app: Elysia, weaviateService: Weavi
           query_id: string;
           feedback: number;
         };
-        logInfo(`\n👍 ADD FEEDBACK: user=${user_id} conv=${conversation_id} query=${query_id}`);
+        // The body names a user; the scope decides whether it may. A member can
+        // only vote as themselves, a guest only as their own fingerprint.
+        const scoped = await resolveCallerScope(
+          { authorization: headers.authorization, claimedUserId: user_id, action: "write" },
+          scopeDepsFor(weaviateService)
+        );
+        if (!scoped.ok) return denialResponse(scoped.denial);
+        logInfo(`\n👍 ADD FEEDBACK: user=${scoped.scope.userId} conv=${conversation_id} query=${query_id}`);
 
-        await weaviateService.saveFeedback({ user_id, conversation_id, query_id, feedback });
+        await weaviateService.saveFeedback({
+          user_id: scoped.scope.userId,
+          conversation_id,
+          query_id,
+          feedback,
+        });
         return { error: "" };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to add feedback";
@@ -30,16 +43,25 @@ export default function createFeedbackRoutes(app: Elysia, weaviateService: Weavi
       }
     })
 
-    .post("/feedback/remove", async ({ body, set }) => {
+    .post("/feedback/remove", async ({ body, headers, set }) => {
       try {
         const { user_id, conversation_id, query_id } = body as {
           user_id: string;
           conversation_id: string;
           query_id: string;
         };
-        logInfo(`\n👎 REMOVE FEEDBACK: user=${user_id} conv=${conversation_id} query=${query_id}`);
+        const scoped = await resolveCallerScope(
+          { authorization: headers.authorization, claimedUserId: user_id, action: "write" },
+          scopeDepsFor(weaviateService)
+        );
+        if (!scoped.ok) return denialResponse(scoped.denial);
+        logInfo(`\n👎 REMOVE FEEDBACK: user=${scoped.scope.userId} conv=${conversation_id} query=${query_id}`);
 
-        await weaviateService.deleteFeedback({ user_id, conversation_id, query_id });
+        await weaviateService.deleteFeedback({
+          user_id: scoped.scope.userId,
+          conversation_id,
+          query_id,
+        });
         return { error: "" };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to remove feedback";

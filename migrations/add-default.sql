@@ -1,2 +1,0 @@
-ALTER TABLE "TenantConfig" ADD COLUMN "default" BOOLEAN NOT NULL DEFAULT false;
-

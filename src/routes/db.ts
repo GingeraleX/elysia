@@ -11,20 +11,39 @@
 
 import type { Elysia } from "elysia";
 import type { WeaviateService } from "../weaviate/service";
+import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/callerScope";
 
 export default function createDbRoutes(app: Elysia, weaviateService: WeaviateService) {
+  /**
+   * Conversation rows are addressed by `:user_id` in the path, which used to be
+   * taken at face value: the tenant — and the rows — were whatever the path
+   * said. The scope resolves that once, so a guest can only reach guest rows in
+   * the showcase tenant and a member cannot name someone else at all.
+   */
+  const callerScope = async (
+    headers: { authorization?: string } | undefined,
+    claimedUserId?: string,
+    action: "read" | "write" = "read"
+  ) =>
+    resolveCallerScope(
+      { authorization: headers?.authorization, claimedUserId, action },
+      scopeDepsFor(weaviateService)
+    );
+
   return app.group("/db", (app) =>
     app
 
       // ── GET /:user_id/saved_trees ─────────────────────────────────────────
-      .get("/:user_id/saved_trees", async ({ params }) => {
+      .get("/:user_id/saved_trees", async ({ params, headers: reqHeaders }) => {
         const { user_id } = params;
         const headers = { "Cache-Control": "no-cache" };
 
         try {
-          // Resolve tenant — guests fall back to the showcase tenant so their
-          // conversation list works too. Empty list when nothing resolves.
-          const tenantId = await weaviateService.resolveTenantForUser(user_id);
+          // Guests resolve to the showcase tenant, so their list works without
+          // an account while never reaching another tenant's rows.
+          const scoped = await callerScope(reqHeaders, user_id);
+          if (!scoped.ok) return denialResponse(scoped.denial);
+          const tenantId = scoped.scope.tenantId;
           if (!tenantId) {
             return new Response(JSON.stringify({ trees: {}, error: "" }), {
               status: 200,
@@ -32,7 +51,7 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
             });
           }
 
-          const trees = await weaviateService.getSavedTrees(user_id, tenantId);
+          const trees = await weaviateService.getSavedTrees(scoped.scope.userId, tenantId);
           return new Response(JSON.stringify({ trees, error: "" }), {
             status: 200,
             headers: { ...headers, "Content-Type": "application/json" },
@@ -48,12 +67,14 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
       })
 
       // ── GET /:user_id/load_tree/:conversation_id ──────────────────────────
-      .get("/:user_id/load_tree/:conversation_id", async ({ params }) => {
+      .get("/:user_id/load_tree/:conversation_id", async ({ params, headers: reqHeaders }) => {
         const { user_id, conversation_id } = params;
         const headers = { "Cache-Control": "no-cache" };
 
         try {
-          const rebuild = await weaviateService.loadTree(user_id, conversation_id);
+          const scoped = await callerScope(reqHeaders, user_id);
+          if (!scoped.ok) return denialResponse(scoped.denial);
+          const rebuild = await weaviateService.loadTree(scoped.scope.userId, conversation_id);
           return new Response(JSON.stringify({ rebuild, error: "" }), {
             status: 200,
             headers: { ...headers, "Content-Type": "application/json" },
@@ -69,7 +90,7 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
       })
 
       // ── POST /:user_id/save_tree/:conversation_id ─────────────────────────
-      .post("/:user_id/save_tree/:conversation_id", async ({ params, body, set }) => {
+      .post("/:user_id/save_tree/:conversation_id", async ({ params, body, headers: reqHeaders, set }) => {
         const { user_id, conversation_id } = params;
         const { title = "Untitled", rebuild = [] } = (body as { title?: string; rebuild?: unknown[] }) ?? {};
 
@@ -77,13 +98,21 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
           // Guests persist under the showcase tenant, keyed by their device
           // fingerprint, so history stays isolated per visitor instead of
           // landing in a "default" tenant no reader ever queries.
-          const tenantId = await weaviateService.resolveTenantForUser(user_id);
+          const scoped = await callerScope(reqHeaders, user_id, "write");
+          if (!scoped.ok) return denialResponse(scoped.denial);
+          const tenantId = scoped.scope.tenantId;
           if (!tenantId) {
             set.status = 400;
             return { error: "User has no associated tenants" };
           }
 
-          await weaviateService.saveTree(conversation_id, user_id, tenantId, title, rebuild);
+          await weaviateService.saveTree(
+            conversation_id,
+            scoped.scope.userId,
+            tenantId,
+            title,
+            rebuild
+          );
           return { error: "" };
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
@@ -94,11 +123,13 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
       })
 
       // ── DELETE /:user_id/delete_tree/:conversation_id ─────────────────────
-      .delete("/:user_id/delete_tree/:conversation_id", async ({ params, set }) => {
+      .delete("/:user_id/delete_tree/:conversation_id", async ({ params, headers: reqHeaders, set }) => {
         const { user_id, conversation_id } = params;
 
         try {
-          await weaviateService.deleteTree(user_id, conversation_id);
+          const scoped = await callerScope(reqHeaders, user_id, "write");
+          if (!scoped.ok) return denialResponse(scoped.denial);
+          await weaviateService.deleteTree(scoped.scope.userId, conversation_id);
           return { error: "" };
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
