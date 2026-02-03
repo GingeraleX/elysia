@@ -11,7 +11,7 @@
 
 import type { Elysia} from "elysia";
 import { t } from "elysia";
-import { ThemeService, normaliseDomain } from "../services/themeService";
+import { ThemeService, normaliseDomain } from "../services/theme-service";
 import type { WeaviateService } from "../weaviate/service";
 
 function getTenantIdFromJwt(headers: Record<string, string | undefined>): string | null {

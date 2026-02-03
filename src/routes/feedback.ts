@@ -5,9 +5,9 @@
 import type { Elysia} from "elysia";
 import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
-import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/callerScope";
+import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
 import { isSuperAdminEmail } from "../middleware/super-admin";
-import { logInfo } from "../services/PipelineLogger";
+import { logInfo } from "../services/pipeline-logger";
 
 export default function createFeedbackRoutes(app: Elysia, weaviateService: WeaviateService) {
   return app

@@ -15,7 +15,7 @@ import {
   defaultFrontendConfig,
   defaultSettings
 } from "../config/defaults";
-import { logInfo } from "../services/PipelineLogger";
+import { logInfo } from "../services/pipeline-logger";
 
 /**
  * Owner of the nightly showcase fixtures.

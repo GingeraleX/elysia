@@ -28,7 +28,7 @@ import {
   RAW_AUDIT_TTL_MS,
   type RawAuditDenialReason,
   type RawAuditViewer,
-} from "../services/rawAudit";
+} from "../services/raw-audit";
 import { detectLocale, getMessages } from "../locales";
 import type { Messages } from "../locales/types";
 

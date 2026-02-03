@@ -19,17 +19,17 @@ import createDbRoutes from "./routes/db";
 import createAuditRoutes from "./routes/audit";
 import createPresetRoutes from "./routes/presets";
 import { createAuthRoutes } from "./routes/auth";
-import { buildModelsResponse } from "./services/modelRegistry";
-import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/IngestionEngine";
-import { canonicalTurnPreset, presetLookupFor, resolveTurnPreset } from "./services/presetResolver";
-import type { PresetViewer } from "./services/presetAuth";
+import { buildModelsResponse } from "./services/model-registry";
+import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/ingestion-engine";
+import { canonicalTurnPreset, presetLookupFor, resolveTurnPreset } from "./services/preset-resolver";
+import type { PresetViewer } from "./services/preset-auth";
 import { extractToken, verifyToken } from "./middleware/tenancy";
-import { preprocessFile } from "./services/ingestion/FilePreprocessor";
-import { analyseCollection } from "./services/CollectionAnalysisService";
-import { EmbeddingService } from "./services/EmbeddingService";
-import { setIngestionActive } from "./services/slotState";
-import type { ProcessingMode } from "./services/modelRegistry";
-import { resolveEmbedModel, LOCAL_EMBED_MODELS, CLOUD_EMBED_MODELS } from "./services/modelRegistry";
+import { preprocessFile } from "./services/ingestion/file-preprocessor";
+import { analyseCollection } from "./services/collection-analysis-service";
+import { EmbeddingService } from "./services/embedding-service";
+import { setIngestionActive } from "./services/slot-state";
+import type { ProcessingMode } from "./services/model-registry";
+import { resolveEmbedModel, LOCAL_EMBED_MODELS, CLOUD_EMBED_MODELS } from "./services/model-registry";
 import {
   defaultBackendConfig,
   defaultFrontendConfig,
@@ -38,10 +38,10 @@ import {
 import type { FrontendConfig } from "./config/defaults";
 
 import prisma from "./services/prisma";
-import { toWeaviateClassName } from "./services/collectionNameUtils";
-import { plog, plogSection, fmtBytes, b64Bytes, logInfo } from "./services/PipelineLogger";
+import { toWeaviateClassName } from "./services/collection-name-utils";
+import { plog, plogSection, fmtBytes, b64Bytes, logInfo } from "./services/pipeline-logger";
 import { detectLocale, getMessages } from "./locales";
-import { runChatTurn } from "./services/chatTurn";
+import { runChatTurn } from "./services/chat-turn";
 
 // Validate JWT_SECRET at startup — fail fast, never use a default
 const jwtSecret = process.env.JWT_SECRET;
@@ -1243,7 +1243,7 @@ export function createApp() {
             f.mime_type === "application/pdf"
           );
           if (hasImageFiles && currentStackMode === "conversation") {
-            const { checkSlotHealth } = await import("./services/ingestion/IngestionEngine");
+            const { checkSlotHealth } = await import("./services/ingestion/ingestion-engine");
             const ocrRunning = await checkSlotHealth(8083, tenantSettings);
             if (!ocrRunning) {
               send({

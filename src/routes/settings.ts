@@ -5,7 +5,7 @@
 
 import type { Elysia} from "elysia";
 import { t } from "elysia";
-import { logInfo } from "../services/PipelineLogger";
+import { logInfo } from "../services/pipeline-logger";
 
 export const createSettingsRoutes = (app: Elysia) => {
   

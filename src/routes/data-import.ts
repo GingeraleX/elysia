@@ -13,14 +13,14 @@
  */
 
 import type { Elysia} from "elysia";
-import { IngestionManager } from "../embeddings/IngestionManager";
-import { EmbeddingRouter } from "../embeddings/EmbeddingRouter";
-import { AuditLogger } from "../audit/AuditLogger";
+import { IngestionManager } from "../embeddings/ingestion-manager";
+import { EmbeddingRouter } from "../embeddings/embedding-router";
+import { AuditLogger } from "../audit/audit-logger";
 import prisma from "../services/prisma";
 import type { WeaviateService } from "../weaviate/service";
-import { toWeaviateClassName } from "../services/collectionNameUtils";
+import { toWeaviateClassName } from "../services/collection-name-utils";
 import weaviate from "weaviate-ts-client";
-import { logInfo } from "../services/PipelineLogger";
+import { logInfo } from "../services/pipeline-logger";
 
 const router = new EmbeddingRouter();
 const auditLogger = new AuditLogger(async (record) => {

@@ -3,7 +3,7 @@
  * Kept apart from `app.ts` so importing the application never opens a port.
  */
 import { createApp, weaviateService } from "./app";
-import { logInfo } from "./services/PipelineLogger";
+import { logInfo } from "./services/pipeline-logger";
 
 logInfo("\n📡 BACKEND STARTING UP");
 logInfo("============================================================");

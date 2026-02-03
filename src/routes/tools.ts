@@ -22,7 +22,7 @@
  */
 
 import type { Elysia } from "elysia";
-import { isWebSearchConfigured } from "../services/SearxngService";
+import { isWebSearchConfigured } from "../services/searxng-service";
 import {
   TOOL_SPECS,
   disabledToolsFor,
@@ -30,8 +30,8 @@ import {
   registeredTools,
   setToolEnabled,
   type ToolName,
-} from "../services/ToolRegistry";
-import { logInfo } from "../services/PipelineLogger";
+} from "../services/tool-registry";
+import { logInfo } from "../services/pipeline-logger";
 
 function isValidTool(id: unknown): id is ToolName {
   return typeof id === "string" && id in TOOL_SPECS;

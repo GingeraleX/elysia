@@ -11,7 +11,7 @@
 
 import type { Elysia } from "elysia";
 import type { WeaviateService } from "../weaviate/service";
-import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/callerScope";
+import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
 
 export default function createDbRoutes(app: Elysia, weaviateService: WeaviateService) {
   /**

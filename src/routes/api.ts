@@ -10,12 +10,12 @@ import type { Elysia } from "elysia";
 import { spawn } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import type { WeaviateService } from "../weaviate/service";
-import type { ProcessingMode, SlotType} from "../services/modelRegistry";
-import { ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, LOCAL_ROUTER_PORTS, getDisplayNameForGguf } from "../services/modelRegistry";
+import type { ProcessingMode, SlotType} from "../services/model-registry";
+import { ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, LOCAL_ROUTER_PORTS, getDisplayNameForGguf } from "../services/model-registry";
 import { defaultBackendConfig, defaultFrontendConfig, defaultSettings } from "../config/defaults";
-import { ingestionActive } from "../services/slotState";
-import { plan as planStack } from "../services/ResourcePlanner";
-import { logInfo } from "../services/PipelineLogger";
+import { ingestionActive } from "../services/slot-state";
+import { plan as planStack } from "../services/resource-planner";
+import { logInfo } from "../services/pipeline-logger";
 
 /** Host of a provider's endpoint — "" for providers without a fixed URL (azure). */
 function providerHost(provider: string): string {

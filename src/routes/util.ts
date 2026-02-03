@@ -4,11 +4,11 @@
  */
 import type { Elysia} from "elysia";
 import { t } from "elysia";
-import { resolveModelEndpoint, LOCAL_ROUTER_BASE_URL } from "../services/modelRegistry";
+import { resolveModelEndpoint, LOCAL_ROUTER_BASE_URL } from "../services/model-registry";
 import type { WeaviateService } from "../weaviate/service";
-import { stripThinkingBlocks } from "../services/ingestion/IngestionEngine";
+import { stripThinkingBlocks } from "../services/ingestion/ingestion-engine";
 import { detectLocale, getMessages, type Locale } from "../locales";
-import { logInfo } from "../services/PipelineLogger";
+import { logInfo } from "../services/pipeline-logger";
 
 /**
  * Native language names for the "Respond in <Language>" LLM instruction.
