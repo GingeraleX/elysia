@@ -6,7 +6,7 @@
 
 import type { Elysia} from "elysia";
 import { t } from "elysia";
-import { logInfo } from "../services/PipelineLogger";
+import { logInfo } from "../services/pipeline-logger";
 
 // In-memory store for system config (would be persisted to env/DB in production)
 let systemConfig = {

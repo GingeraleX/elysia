@@ -32,9 +32,9 @@ import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { detectLocale, getMessages } from "../locales";
 import type { Messages } from "../locales/types";
-import { logInfo } from "../services/PipelineLogger";
-import { isWebSearchConfigured } from "../services/SearxngService";
-import { registeredTools, TOOL_SPECS } from "../services/ToolRegistry";
+import { logInfo } from "../services/pipeline-logger";
+import { isWebSearchConfigured } from "../services/searxng-service";
+import { registeredTools, TOOL_SPECS } from "../services/tool-registry";
 import {
   CANONICAL_PRESET_ID,
   PRESET_SCHEMA_VERSION,
@@ -42,15 +42,15 @@ import {
   parsePresetGraph,
   type PresetGraph,
   type PresetValidationIssue,
-} from "../services/presetValidation";
+} from "../services/preset-validation";
 import {
   authorizePresetAction,
   filterForScope,
   type PresetAction,
   type PresetDenialReason,
   type PresetViewer,
-} from "../services/presetAuth";
-import { GraphPresetService, type GraphPresetRow } from "../services/graphPresetService";
+} from "../services/preset-auth";
+import { GraphPresetService, type GraphPresetRow } from "../services/graph-preset-service";
 
 const STATUS: Record<PresetDenialReason, number> = {
   unauthenticated: 401,

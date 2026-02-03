@@ -13,7 +13,7 @@
 import type { Elysia} from "elysia";
 import { t } from "elysia";
 import type { WeaviateService } from "../weaviate/service";
-import { analyseCollection } from "../services/CollectionAnalysisService";
+import { analyseCollection } from "../services/collection-analysis-service";
 // User rows are read through `services/prisma.ts` only — by the caller-scope
 // guard, which is where the role/tenant lookup belongs. This module used to
 // query it directly to resolve a tenant from `:user_id`.
@@ -21,10 +21,10 @@ import {
   denialResponse,
   resolveCallerScope,
   scopeDepsFor,
-} from "../services/callerScope";
+} from "../services/caller-scope";
 import fs from "fs";
 import path from "path";
-import { logInfo } from "../services/PipelineLogger";
+import { logInfo } from "../services/pipeline-logger";
 
 // Ensure temp directory exists
 const tempDir = "/tmp/enviria-uploads";

@@ -19,8 +19,8 @@
 import type { Elysia } from "elysia";
 import { requireOwner } from "./admin-users";
 import type { WeaviateService } from "../weaviate/service";
-import { isBrokenTitle, sanitizeTitle } from "../services/ConversationTitle";
-import { TOOL_SPECS, primaryOutcome, type ToolName } from "../services/ToolRegistry";
+import { isBrokenTitle, sanitizeTitle } from "../services/conversation-title";
+import { TOOL_SPECS, primaryOutcome, type ToolName } from "../services/tool-registry";
 
 interface AuditIssue {
   kind: string;

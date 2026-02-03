@@ -16,7 +16,7 @@ import type {
 import {
   defaultBackendConfig
 } from "../config/defaults";
-import { logInfo } from "../services/PipelineLogger";
+import { logInfo } from "../services/pipeline-logger";
 
 // In-memory tree config store (mirrors Python's in-memory UserManager.trees)
 // Key: `${user_id}:${conversation_id}`
