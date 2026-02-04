@@ -42,17 +42,12 @@ import { toWeaviateClassName } from "./services/collection-name-utils";
 import { plog, plogSection, fmtBytes, b64Bytes, logInfo } from "./services/pipeline-logger";
 import { detectLocale, getMessages } from "./locales";
 import { runChatTurn } from "./services/chat-turn";
+import { parseEnv } from "@enviria/contracts";
 
-// Validate JWT_SECRET at startup — fail fast, never use a default
-const jwtSecret = process.env.JWT_SECRET;
-if (!jwtSecret || jwtSecret.length < 32) {
-  console.error("FATAL: JWT_SECRET must be set and be at least 32 characters.");
-  console.error("  Set it in backend/.env: JWT_SECRET=<random-32+-chars>");
-  process.exit(1);
-}
-
-/** Narrowed after the fail-fast check: closures do not inherit module-level narrowing. */
-const JWT_SECRET: string = jwtSecret;
+// Validate the environment once, at startup. parseEnv checks every variable and
+// reports all problems together, so a malformed value cannot reach a handler.
+const env = parseEnv();
+const JWT_SECRET: string = env.JWT_SECRET;
 
 // The application's data layer instance, exported so the entry point
 // initialises the same object the routes are decorated with.

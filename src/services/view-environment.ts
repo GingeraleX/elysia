@@ -1,3 +1,4 @@
+import type { ViewEnvironmentPayload } from "@enviria/contracts";
 import { redactSecrets } from "./raw-audit";
 
 /**
@@ -55,12 +56,7 @@ const SECRET_KEY_PATTERN =
  */
 const OMITTED_KEYS = new Set(["raw_details", "chart_labels", "chart_values"]);
 
-export interface ViewEnvironmentPayload {
-  tool_names: string[];
-  metadata_keys: string[];
-  metadata_values: unknown[];
-  environment_preview: Record<string, unknown>[];
-}
+export type { ViewEnvironmentPayload } from "@enviria/contracts";
 
 /**
  * Make one cell safe to stream: redact credentials from strings, flatten
