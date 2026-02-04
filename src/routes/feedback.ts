@@ -2,6 +2,7 @@
  * Feedback Routes
  * Mirrors: elysia/api/routes/feedback.py
  */
+import { fail, unavailable } from "../http/errors";
 import type { Elysia} from "elysia";
 import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
@@ -38,8 +39,8 @@ export default function createFeedbackRoutes(app: Elysia, weaviateService: Weavi
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to add feedback";
         console.error("❌ Error adding feedback:", message);
-        set.status = 500;
-        return { error: message };
+        const mapped = fail(unavailable(message, error), set);
+        return { error: mapped.message };
       }
     })
 
@@ -66,8 +67,8 @@ export default function createFeedbackRoutes(app: Elysia, weaviateService: Weavi
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to remove feedback";
         console.error("❌ Error removing feedback:", message);
-        set.status = 500;
-        return { error: message };
+        const mapped = fail(unavailable(message, error), set);
+        return { error: mapped.message };
       }
     })
 
@@ -147,8 +148,8 @@ export default function createFeedbackRoutes(app: Elysia, weaviateService: Weavi
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to get feedback metadata";
         console.error("❌ Error getting feedback metadata:", message);
-        set.status = 500;
-        return { error: message };
+        const mapped = fail(unavailable(message, error), set);
+        return { error: mapped.message };
       }
     });
 }

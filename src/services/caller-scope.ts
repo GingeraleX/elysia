@@ -1,4 +1,5 @@
 import { extractToken, verifyToken, type JWTPayload } from "../middleware/tenancy";
+import { STATUS_BY_CODE } from "../http/errors";
 import type { WeaviateService } from "../weaviate/service";
 import prisma from "./prisma";
 
@@ -79,7 +80,8 @@ export interface ScopeInput {
 
 /** HTTP status for a denial, so every route answers the same way. */
 export function denialStatus(denial: ScopeDenial): 401 | 403 {
-  return denial === "unauthenticated" ? 401 : 403;
+  // Same table the HTTP layer uses: a denial is not a local decision.
+  return denial === "unauthenticated" ? STATUS_BY_CODE.unauthorized : STATUS_BY_CODE.forbidden;
 }
 
 export async function resolveCallerScope(
