@@ -16,6 +16,7 @@ import {
   defaultSettings
 } from "../config/defaults";
 import { logInfo } from "../services/pipeline-logger";
+import { TenantRepository } from "./tenant-repository";
 
 /**
  * Owner of the nightly showcase fixtures.
@@ -103,7 +104,7 @@ interface WeaviateDataObject {
 }
 
 /** A stored Collection registry row. */
-interface CollectionRow {
+export interface CollectionRow {
   uuid?: string;
   tenant_id?: string;
   name: string;
@@ -122,7 +123,7 @@ interface CollectionRow {
 }
 
 /** A stored Tenant row. */
-interface TenantRow {
+export interface TenantRow {
   uuid?: string;
   name?: string;
   owner_user_id?: string;
@@ -131,7 +132,7 @@ interface TenantRow {
 }
 
 /** A UserTenantRole membership row; tenant_id is always present at runtime. */
-interface UserTenantRoleRow {
+export interface UserTenantRoleRow {
   uuid?: string;
   user_id?: string;
   tenant_id: string;
@@ -268,6 +269,8 @@ export class WeaviateService {
   private weaviateUrl: string;
   /** Guests whose showcase rows are being written right now (two tabs, one seed). */
   private showcaseSeeding = new Set<string>();
+  /** Tenant aggregate, behind one narrow port. */
+  private readonly tenants: TenantRepository;
 
   constructor(weaviateUrl?: string, client?: WeaviateClient) {
     // Prefer explicit arg, then WEAVIATE_URL env, then WEAVIATE_HOST env, then fallback
@@ -287,6 +290,11 @@ export class WeaviateService {
         scheme: this.weaviateUrl.startsWith("https") ? "https" : "http",
         host: this.weaviateUrl.replace(/^https?:\/\//, ""),
       });
+
+    this.tenants = new TenantRepository({
+      client: this.client,
+      retry: (fn) => this.retryOperation(fn),
+    });
   }
 
   /**
@@ -497,67 +505,15 @@ export class WeaviateService {
   /**
    * Create a tenant in Weaviate
    */
-  async createTenant(id: string, name: string, ownerUserId: string): Promise<void> {
-    await this.client.data
-      .creator()
-      .withClassName("Tenant")
-      .withProperties({
-        uuid: id,
-        name,
-        owner_user_id: ownerUserId,
-        created_at: new Date().toISOString(),
-      })
-      .do();
+  async createTenant(id: string, name: string, ownerUserId: string) {
+    return this.tenants.createTenant(id, name, ownerUserId);
   }
-
-  /**
-   * Create a role for a tenant
-   */
-  async createRole(
-    id: string,
-    tenantId: string,
-    name: string,
-    permissions: string[]
-  ): Promise<void> {
-    await this.client.data
-      .creator()
-      .withClassName("Role")
-      .withProperties({
-        uuid: id,
-        tenant_id: tenantId,
-        name,
-        permissions: permissions,  // Pass array directly, not stringified
-        created_at: new Date().toISOString(),
-      })
-      .do();
+  async createRole( id: string, tenantId: string, name: string, permissions: string[] ) {
+    return this.tenants.createRole(id, tenantId, name, permissions);
   }
-
-  /**
-   * Assign user to tenant with role
-   */
-  async assignUserToTenant(
-    userId: string,
-    tenantId: string,
-    roleId: string
-  ): Promise<void> {
-    const uuid = `${userId}-${tenantId}`;
-    await this.client.data
-      .creator()
-      .withClassName("UserTenantRole")
-      .withProperties({
-        uuid,
-        user_id: userId,
-        tenant_id: tenantId,
-        role_id: roleId,
-        assigned_at: new Date().toISOString(),
-      })
-      .do();
+  async assignUserToTenant( userId: string, tenantId: string, roleId: string ) {
+    return this.tenants.assignUserToTenant(userId, tenantId, roleId);
   }
-
-  /**
-   * Look up the registry row for a data class inside one tenant.
-   * Returns the oldest row when history left duplicates behind, or null.
-   */
   async findCollectionMetadata(
     weaviateCollectionName: string,
     tenantId: string
@@ -796,107 +752,18 @@ export class WeaviateService {
   /**
    * Get tenant data
    */
-  async getTenant(tenantId: string): Promise<TenantRow | undefined> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Tenant")
-        .withWhere({
-          path: ["uuid"],
-          operator: "Equal",
-          valueString: tenantId,
-        })
-        .withFields("uuid name owner_user_id created_at")
-        .do();
-
-      return result.data?.Get?.Tenant?.[0] as TenantRow | undefined;
-    });
+  async getTenant(tenantId: string) {
+    return this.tenants.getTenant(tenantId);
   }
-
-  /**
-   * Get user's tenants (via UserTenantRole)
-   */
-  async getUserTenants(userId: string): Promise<UserTenantRoleRow[]> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("UserTenantRole")
-        .withWhere({
-          path: ["user_id"],
-          operator: "Equal",
-          valueString: userId,
-        })
-        .withFields("uuid user_id tenant_id role_id assigned_at")
-        .do();
-
-      return (result.data?.Get?.UserTenantRole || []) as UserTenantRoleRow[];
-    });
+  async getUserTenants(userId: string) {
+    return this.tenants.getUserTenants(userId);
   }
-
-  /**
-   * Resolve the tenant whose collections guest mode shows.
-   *
-   * `GUEST_TENANT_ID` wins when set; otherwise the tenant owning the most
-   * registered collections is used, falling back to the first tenant. This lets
-   * the demo corpus be picked automatically without touching the frontend.
-   */
-  async getShowcaseTenantId(): Promise<string | null> {
-    const configured = process.env.GUEST_TENANT_ID?.trim();
-    if (configured) return configured;
-
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withFields("tenant_id")
-        .withLimit(10_000)
-        .do();
-
-      const counts = new Map<string, number>();
-      for (const row of (result.data?.Get?.Collection || []) as CollectionRow[]) {
-        const tenantId = row.tenant_id;
-        if (!tenantId) continue;
-        counts.set(tenantId, (counts.get(tenantId) ?? 0) + 1);
-      }
-
-      let best: string | null = null;
-      let bestCount = 0;
-      for (const [tenantId, count] of counts) {
-        if (count > bestCount) {
-          best = tenantId;
-          bestCount = count;
-        }
-      }
-      if (best) return best;
-
-      const tenants = await this.client.graphql
-        .get()
-        .withClassName("Tenant")
-        .withFields("uuid")
-        .withLimit(1)
-        .do();
-      return (tenants.data?.Get?.Tenant?.[0]?.uuid as string) ?? null;
-    });
+  async getShowcaseTenantId() {
+    return this.tenants.getShowcaseTenantId();
   }
-
-  /**
-   * Resolve the tenant a request should read and write under.
-   *
-   * Members get their own tenant. A guest has only a device fingerprint, which
-   * is in no UserTenantRole, so it falls back to the showcase tenant — the same
-   * tenant whose collections guest mode browses. Guest writes stay scoped to
-   * that tenant and keyed by the fingerprint, so one visitor never sees another
-   * visitor's conversations.
-   */
-  async resolveTenantForUser(userId: string): Promise<string | null> {
-    const tenants = await this.getUserTenants(userId);
-    if (tenants && tenants.length > 0) return tenants[0].tenant_id;
-    return this.getShowcaseTenantId();
+  async resolveTenantForUser(userId: string) {
+    return this.tenants.resolveTenantForUser(userId);
   }
-
-  /**
-   * Get collections for tenant
-   */
   async getTenantCollections(tenantId: string): Promise<CollectionRow[]> {
     return this.retryOperation(async () => {
       logInfo(`   [Weaviate] Querying Collection class for tenant: ${tenantId}`);
