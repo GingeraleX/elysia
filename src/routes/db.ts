@@ -12,6 +12,7 @@
 import type { Elysia } from "elysia";
 import type { WeaviateService } from "../weaviate/service";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
+import { STATUS_BY_CODE } from "../http/errors";
 
 export default function createDbRoutes(app: Elysia, weaviateService: WeaviateService) {
   /**
@@ -102,7 +103,7 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
           if (!scoped.ok) return denialResponse(scoped.denial);
           const tenantId = scoped.scope.tenantId;
           if (!tenantId) {
-            set.status = 400;
+            set.status = STATUS_BY_CODE.invalid_input;
             return { error: "User has no associated tenants" };
           }
 
@@ -117,7 +118,7 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           console.error("❌ /db save_tree:", msg);
-          set.status = 500;
+          set.status = STATUS_BY_CODE.internal;
           return { error: msg };
         }
       })
@@ -134,7 +135,7 @@ export default function createDbRoutes(app: Elysia, weaviateService: WeaviateSer
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           console.error("❌ /db delete_tree:", msg);
-          set.status = 500;
+          set.status = STATUS_BY_CODE.internal;
           return { error: msg };
         }
       })

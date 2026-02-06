@@ -27,6 +27,9 @@ export const STATUS_BY_CODE = {
   internal: 500,
 } as const satisfies Record<ErrorCode, number>;
 
+/** Success statuses, so handlers do not spell 200/201 either. */
+export const SUCCESS_STATUS = { ok: 200, created: 201 } as const;
+
 export class AppError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
