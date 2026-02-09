@@ -13,6 +13,7 @@ import type { Elysia} from "elysia";
 import { t } from "elysia";
 import { ThemeService, normaliseDomain } from "../services/theme-service";
 import type { WeaviateService } from "../weaviate/service";
+import { STATUS_BY_CODE, SUCCESS_STATUS } from "../http/errors";
 
 function getTenantIdFromJwt(headers: Record<string, string | undefined>): string | null {
   const auth = headers["authorization"] ?? headers["Authorization"] ?? "";
@@ -142,7 +143,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     // ── GET /settings/theme — list all presets for tenant ──────────────────
     .get("/settings/theme", async ({ headers, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
-      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
+      if (!tenantId) { set.status = STATUS_BY_CODE.unauthorized; return { success: false, error: "Unauthorized" }; }
 
       const themes = await themeService.listThemes(tenantId);
       return { success: true, themes };
@@ -190,8 +191,8 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     // ── POST /settings/theme — create new preset [ADMIN/OWNER] ─────────────
     .post("/settings/theme", async ({ headers, body, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
-      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
-      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden: ADMIN role required" }; }
+      if (!tenantId) { set.status = STATUS_BY_CODE.unauthorized; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = STATUS_BY_CODE.forbidden; return { success: false, error: "Forbidden: ADMIN role required" }; }
 
       const userId = ""; // TODO: extract from JWT if needed
       const theme = await themeService.createTheme(tenantId, userId, {
@@ -200,7 +201,7 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
         theme_json: JSON.stringify(body.theme),
       });
 
-      set.status = 201;
+      set.status = SUCCESS_STATUS.created;
       return { success: true, theme };
     }, {
       body: t.Object({
@@ -213,8 +214,8 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     // ── PUT /settings/theme/:id — update preset [ADMIN/OWNER] ──────────────
     .put("/settings/theme/:id", async ({ headers, params, body, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
-      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
-      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
+      if (!tenantId) { set.status = STATUS_BY_CODE.unauthorized; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = STATUS_BY_CODE.forbidden; return { success: false, error: "Forbidden" }; }
 
       await themeService.updateTheme(params.id, tenantId, {
         name: body.name,
@@ -234,8 +235,8 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     // ── DELETE /settings/theme/:id — delete preset [ADMIN/OWNER] ───────────
     .delete("/settings/theme/:id", async ({ headers, params, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
-      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
-      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
+      if (!tenantId) { set.status = STATUS_BY_CODE.unauthorized; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = STATUS_BY_CODE.forbidden; return { success: false, error: "Forbidden" }; }
 
       await themeService.deleteTheme(params.id, tenantId);
       return { success: true };
@@ -244,8 +245,8 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     // ── PUT /settings/theme/:id/default — set default [ADMIN/OWNER] ────────
     .put("/settings/theme/:id/default", async ({ headers, params, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
-      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
-      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
+      if (!tenantId) { set.status = STATUS_BY_CODE.unauthorized; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = STATUS_BY_CODE.forbidden; return { success: false, error: "Forbidden" }; }
 
       await themeService.setDefaultTheme(params.id, tenantId);
       return { success: true };
@@ -254,12 +255,12 @@ export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService)
     // ── PUT /settings/theme/whitelabel — update white-label [ADMIN/OWNER] ──
     .put("/settings/theme/whitelabel", async ({ headers, body, set }) => {
       const tenantId = getTenantIdFromJwt(headers);
-      if (!tenantId) { set.status = 401; return { success: false, error: "Unauthorized" }; }
-      if (!isAdmin(headers)) { set.status = 403; return { success: false, error: "Forbidden" }; }
+      if (!tenantId) { set.status = STATUS_BY_CODE.unauthorized; return { success: false, error: "Unauthorized" }; }
+      if (!isAdmin(headers)) { set.status = STATUS_BY_CODE.forbidden; return { success: false, error: "Forbidden" }; }
 
       // Fetch active theme, merge white-label fields, and update
       const record = await themeService.getActiveTheme(tenantId);
-      if (!record) { set.status = 404; return { success: false, error: "No active theme" }; }
+      if (!record) { set.status = STATUS_BY_CODE.not_found; return { success: false, error: "No active theme" }; }
 
       let existing: Record<string, unknown> = {};
       try { existing = JSON.parse(record.theme_json); } catch { /* ignore */ }

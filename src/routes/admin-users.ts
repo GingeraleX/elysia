@@ -19,6 +19,7 @@ import { isSuperAdminEmail } from "../middleware/super-admin";
 import type { JWTPayload } from "../middleware/tenancy";
 import { verifyToken } from "../middleware/tenancy";
 import prismaClient from "../services/prisma";
+import { STATUS_BY_CODE } from "../http/errors";
 
 const ASSIGNABLE_ROLES = ["USER", "ADMIN", "OWNER"];
 
@@ -81,23 +82,23 @@ export async function requireOwner(ctx: OwnerGuardContext): Promise<OwnerGuard> 
     "";
   const token = auth.replace(/^Bearer\s+/i, "");
   if (!token) {
-    set.status = 401;
+    set.status = STATUS_BY_CODE.unauthorized;
     return null;
   }
 
   const payload: JWTPayload | null = await verifyToken(token);
   if (!payload?.userId) {
-    set.status = 401;
+    set.status = STATUS_BY_CODE.unauthorized;
     return null;
   }
 
   const actor = await prisma.user.findUnique({ where: { id: payload.userId } });
   if (!actor) {
-    set.status = 401;
+    set.status = STATUS_BY_CODE.unauthorized;
     return null;
   }
   if ((actor.role || "").toUpperCase() !== "OWNER") {
-    set.status = 403;
+    set.status = STATUS_BY_CODE.forbidden;
     return { denied: true, body: { success: false, message: msg.users.ownerOnly } };
   }
   return { denied: false, actor, msg };
@@ -108,7 +109,7 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
   app.get("/admin/users", async (ctx) => {
     const guard = await requireOwner(ctx);
     if (!guard) {
-      ctx.set.status = 401;
+      ctx.set.status = STATUS_BY_CODE.unauthorized;
       return { success: false, message: "Authentication required" };
     }
     if (guard.denied) return guard.body;
@@ -145,7 +146,7 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
     async (ctx) => {
       const guard = await requireOwner(ctx);
       if (!guard) {
-        ctx.set.status = 401;
+        ctx.set.status = STATUS_BY_CODE.unauthorized;
         return { success: false, message: "Authentication required" };
       }
       if (guard.denied) return guard.body;
@@ -157,27 +158,27 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
       });
 
       if (!target) {
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return { success: false, message: msg.users.userNotFound };
       }
 
       const newRole = String(body.role || "").toUpperCase();
       if (!ASSIGNABLE_ROLES.includes(newRole)) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, message: msg.users.invalidRole };
       }
 
       // Invariants that keep the super-admin allowlist as the only path to OWNER
       if (target.id === actor.id) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, message: msg.users.selfRoleChange };
       }
       if (isSuperAdminEmail(target.email)) {
-        set.status = 403;
+        set.status = STATUS_BY_CODE.forbidden;
         return { success: false, message: msg.users.superAdminRoleFixed };
       }
       if (newRole === "OWNER") {
-        set.status = 403;
+        set.status = STATUS_BY_CODE.forbidden;
         return { success: false, message: msg.users.ownerAllowlistOnly };
       }
 
@@ -205,7 +206,7 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
     async (ctx) => {
       const guard = await requireOwner(ctx);
       if (!guard) {
-        ctx.set.status = 401;
+        ctx.set.status = STATUS_BY_CODE.unauthorized;
         return { success: false, message: "Authentication required" };
       }
       if (guard.denied) return guard.body;
@@ -215,20 +216,20 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
       const target = await prismaClient.user.findUnique({ where: { id: params.user_id } });
 
       if (!target) {
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return { success: false, message: msg.users.userNotFound };
       }
 
       const newStatus = String(body.status || "").toUpperCase();
       if (!ASSIGNABLE_STATUSES.includes(newStatus)) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, message: msg.users.invalidStatus };
       }
 
       // The allowlist stays the only path to OWNER, so an allowlisted account
       // can never be locked out of the product by a status change.
       if (isSuperAdminEmail(target.email) && newStatus !== "APPROVED") {
-        set.status = 403;
+        set.status = STATUS_BY_CODE.forbidden;
         return { success: false, message: msg.users.superAdminRoleFixed };
       }
 

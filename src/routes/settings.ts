@@ -6,6 +6,7 @@
 import type { Elysia} from "elysia";
 import { t } from "elysia";
 import { logInfo } from "../services/pipeline-logger";
+import { STATUS_BY_CODE } from "../http/errors";
 
 export const createSettingsRoutes = (app: Elysia) => {
   
@@ -53,7 +54,7 @@ export const createSettingsRoutes = (app: Elysia) => {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("❌ Error fetching user settings:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message };
     }
   });
@@ -83,7 +84,7 @@ export const createSettingsRoutes = (app: Elysia) => {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("❌ Error updating user settings:", message);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: message };
       }
     },
@@ -154,7 +155,7 @@ export const createSettingsRoutes = (app: Elysia) => {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("❌ Error fetching admin settings:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message };
     }
   });
@@ -184,7 +185,7 @@ export const createSettingsRoutes = (app: Elysia) => {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("❌ Error updating admin settings:", message);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: message };
       }
     },
@@ -283,7 +284,7 @@ export const createSettingsRoutes = (app: Elysia) => {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("❌ Error updating owner settings:", message);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: message };
       }
     },

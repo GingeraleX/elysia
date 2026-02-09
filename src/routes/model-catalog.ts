@@ -26,6 +26,7 @@ import { t } from "elysia";
 import { requireOwner } from "./admin-users";
 import { verifyToken } from "../middleware/tenancy";
 import prismaClient from "../services/prisma";
+import { STATUS_BY_CODE } from "../http/errors";
 
 const TIMEOUT_MS = 8000;
 
@@ -103,17 +104,17 @@ async function requireApprovedActor(ctx: CatalogContext): Promise<Actor | null> 
   const set = ctx?.set ?? {};
   const token = String(headers["authorization"] ?? headers["Authorization"] ?? "").replace(/^Bearer\s+/i, "");
   if (!token) {
-    set.status = 401;
+    set.status = STATUS_BY_CODE.unauthorized;
     return null;
   }
   const payload = await verifyToken(token);
   if (!payload?.userId) {
-    set.status = 401;
+    set.status = STATUS_BY_CODE.unauthorized;
     return null;
   }
   const actor = await prismaClient.user.findUnique({ where: { id: payload.userId } });
   if (!actor || String(actor.status ?? "").toUpperCase() !== "APPROVED") {
-    set.status = 403;
+    set.status = STATUS_BY_CODE.forbidden;
     return null;
   }
   return actor;
@@ -132,7 +133,7 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
     const wantsAll = String((ctx.query as { all?: string })?.all ?? "") === "1";
     const isOwner = String(actor.role ?? "").toUpperCase() === "OWNER";
     if (wantsAll && !isOwner) {
-      ctx.set.status = 403;
+      ctx.set.status = STATUS_BY_CODE.forbidden;
       return { success: false, error: "OWNER role required to list the full catalog", models: [] };
     }
 
@@ -178,11 +179,11 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
     async (ctx) => {
       const guard = await requireOwner(ctx);
       if (!guard) {
-        ctx.set.status = 401;
+        ctx.set.status = STATUS_BY_CODE.unauthorized;
         return { success: false, error: "Authentication required" };
       }
       if (guard.denied) {
-        ctx.set.status = 403;
+        ctx.set.status = STATUS_BY_CODE.forbidden;
         return { success: false, error: guard.body?.message ?? "OWNER role required" };
       }
 
@@ -200,11 +201,11 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
     async (ctx) => {
       const guard = await requireOwner(ctx);
       if (!guard) {
-        ctx.set.status = 401;
+        ctx.set.status = STATUS_BY_CODE.unauthorized;
         return { success: false, error: "Authentication required" };
       }
       if (guard.denied) {
-        ctx.set.status = 403;
+        ctx.set.status = STATUS_BY_CODE.forbidden;
         return { success: false, error: guard.body?.message ?? "OWNER role required" };
       }
 

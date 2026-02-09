@@ -17,6 +17,7 @@ import {
   defaultBackendConfig
 } from "../config/defaults";
 import { logInfo } from "../services/pipeline-logger";
+import { STATUS_BY_CODE } from "../http/errors";
 
 // In-memory tree config store (mirrors Python's in-memory UserManager.trees)
 // Key: `${user_id}:${conversation_id}`
@@ -94,7 +95,7 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("❌ Error getting tree config:", msg);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { error: msg, config: null };
       }
     })
@@ -113,7 +114,7 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
         return { error: "", config: cfg, overridden: false };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { error: msg, config: null };
       }
     })
@@ -156,7 +157,7 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
         return { error: "", config: merged, overridden: true };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { error: msg, config: null };
       }
     })
@@ -169,7 +170,7 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
 
         const loaded = await weaviateService.getTenantConfig(config_id);
         if (!loaded) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { error: `Config ${config_id} not found`, config: null };
         }
 
@@ -189,7 +190,7 @@ export default function createTreeConfigRoutes(app: Elysia, weaviateService: Wea
         return { error: "", config: treeConfig, overridden: true };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { error: msg, config: null };
       }
     });

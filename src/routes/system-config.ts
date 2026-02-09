@@ -7,6 +7,7 @@
 import type { Elysia} from "elysia";
 import { t } from "elysia";
 import { logInfo } from "../services/pipeline-logger";
+import { STATUS_BY_CODE } from "../http/errors";
 
 // In-memory store for system config (would be persisted to env/DB in production)
 let systemConfig = {
@@ -317,7 +318,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
 
     if (!(section in systemConfig)) {
       console.warn(`⚠️  Unknown config section: ${section}`);
-      set.status = 404;
+      set.status = STATUS_BY_CODE.not_found;
       return {
         success: false,
         error: `Unknown config section: ${section}`,
@@ -382,7 +383,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
 
       if (!(section in systemConfig)) {
         console.warn(`⚠️  Unknown config section: ${section}`);
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return {
           success: false,
           error: `Unknown config section: ${section}`,
@@ -428,7 +429,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error(`❌ Error updating config: ${message}`);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return {
           success: false,
           error: message,
