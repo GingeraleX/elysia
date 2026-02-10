@@ -43,6 +43,7 @@ import { plog, plogSection, fmtBytes, b64Bytes, logInfo } from "./services/pipel
 import { detectLocale, getMessages } from "./locales";
 import { runChatTurn } from "./services/chat-turn";
 import { parseEnv } from "@enviria/contracts";
+import { STATUS_BY_CODE } from "./http/errors";
 
 // Validate the environment once, at startup. parseEnv checks every variable and
 // reports all problems together, so a malformed value cannot reach a handler.
@@ -238,7 +239,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Initialization failed";
       console.error("[INIT] User initialization error:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return {
         success: false,
         error: message,
@@ -299,7 +300,7 @@ export function createApp() {
 
       if (!tenantId) {
         console.warn(`⚠️  User has no tenants: ${user_id}`);
-        set.status = 401;
+        set.status = STATUS_BY_CODE.unauthorized;
         return {
           conversation_id: conversation_id,
           error: "User has no associated tenants",
@@ -371,7 +372,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to initialize tree";
       console.error("❌ Error initializing tree:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return {
         conversation_id: params.conversation_id,
         error: message,
@@ -513,7 +514,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get configs";
       console.error("❌ Error fetching configs:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, configs: [], warnings: [] };
     }
   })
@@ -549,7 +550,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get config";
       console.error("❌ Error fetching current config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { error: message, config: null, frontend_config: null };
     }
   })
@@ -562,7 +563,7 @@ export function createApp() {
 
       const loaded = await weaviateService.getTenantConfig(config_id);
       if (!loaded) {
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return { success: false, error: "Config not found", config: null, frontend_config: null, warnings: [] };
       }
 
@@ -571,7 +572,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get config";
       console.error("❌ Error fetching config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, config: null, frontend_config: null, warnings: [] };
     }
   })
@@ -584,7 +585,7 @@ export function createApp() {
 
       const loaded = await weaviateService.getTenantConfig(config_id);
       if (!loaded) {
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return { success: false, error: "Config not found", config: null, frontend_config: null, warnings: ["Config not found"] };
       }
 
@@ -593,7 +594,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load config";
       console.error("❌ Error loading config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, config: null, frontend_config: null, warnings: [message] };
     }
   })
@@ -616,7 +617,7 @@ export function createApp() {
       if (!userTenants || userTenants.length === 0) {
         const user = await prisma.user.findUnique({ where: { id: user_id } });
         if (!user) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { success: false, error: "User not found", config: null, frontend_config: null, warnings: [] };
         }
         const tenantId = user.tenantId || `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -631,7 +632,7 @@ export function createApp() {
       }
 
       if (!userTenants || userTenants.length === 0) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, error: "User has no tenants", config: null, frontend_config: null, warnings: [] };
       }
 
@@ -690,7 +691,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to save config";
       console.error("❌ Error saving config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, config: null, frontend_config: null, warnings: [] };
     }
   }, {
@@ -711,7 +712,7 @@ export function createApp() {
 
       const userTenants = await weaviateService.getUserTenants(user_id);
       if (!userTenants || userTenants.length === 0) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, error: "User has no tenants", config: null, frontend_config: null, warnings: [] };
       }
 
@@ -733,7 +734,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to create config";
       console.error("❌ Error creating config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, config: null, frontend_config: null, warnings: [] };
     }
   })
@@ -749,7 +750,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to delete config";
       console.error("❌ Error deleting config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, warnings: [message] };
     }
   })
@@ -762,7 +763,7 @@ export function createApp() {
 
       const userTenants = await weaviateService.getUserTenants(user_id);
       if (!userTenants || userTenants.length === 0) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { error: "User has no tenants" };
       }
 
@@ -771,7 +772,7 @@ export function createApp() {
       const defaultMeta = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
 
       if (!defaultMeta?.uuid) {
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return { error: "No config found for user" };
       }
 
@@ -785,7 +786,7 @@ export function createApp() {
       return { error: "" };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to update frontend config";
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { error: message };
     }
   }, {
@@ -833,7 +834,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get saved trees";
       console.error("❌ Error fetching saved trees:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { trees: {}, error: message };
     }
   })
@@ -851,7 +852,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load tree";
       console.error("❌ Error loading tree:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { rebuild: [], error: message };
     }
   })
@@ -868,7 +869,7 @@ export function createApp() {
       const tenantId = await weaviateService.resolveTenantForUser(user_id);
 
       if (!tenantId) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { error: "User has no associated tenants" };
       }
 
@@ -885,7 +886,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to save tree";
       console.error("❌ Error saving tree:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { error: message };
     }
   })
@@ -903,7 +904,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to delete tree";
       console.error("❌ Error deleting tree:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { error: message };
     }
   })
@@ -1008,7 +1009,7 @@ export function createApp() {
         timestamp: new Date().toISOString(),
       };
     } catch (error) {
-      set.status = 503;
+      set.status = STATUS_BY_CODE.unavailable;
       return {
         success: false,
         status: "unhealthy",

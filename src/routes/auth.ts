@@ -3,6 +3,7 @@ import { t } from "elysia";
 import type { DecoratedApp } from "../app";
 import { detectLocale, getMessages } from "../locales";
 import { isSuperAdminEmail } from "../middleware/super-admin";
+import { STATUS_BY_CODE, SUCCESS_STATUS } from "../http/errors";
 
 /**
  * Authentication endpoints. Registration and login need the decorated context
@@ -20,7 +21,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
 
       // Validate input
       if (!email || !password) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.emailPasswordRequired,
@@ -28,7 +29,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       }
 
       if (password.length < 6) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.passwordTooShort,
@@ -36,7 +37,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       }
 
       if (!/(?=.*[a-zA-Z])(?=.*\d)/.test(password)) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.passwordMustContainLettersAndNumbers,
@@ -49,7 +50,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       });
 
       if (existingUser) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.userAlreadyExists,
@@ -125,7 +126,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Registration failed";
       console.error("[AUTH] Registration error:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return {
         success: false,
         message: msg.auth.registrationFailed,
@@ -150,7 +151,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
 
       // Validate input
       if (!email || !password) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.emailPasswordRequired,
@@ -163,7 +164,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       });
 
       if (!user) {
-        set.status = 401;
+        set.status = STATUS_BY_CODE.unauthorized;
         return {
           success: false,
           message: msg.auth.invalidEmailOrPassword,
@@ -173,7 +174,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       // Verify password
       const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
       if (!isPasswordValid) {
-        set.status = 401;
+        set.status = STATUS_BY_CODE.unauthorized;
         return {
           success: false,
           message: msg.auth.invalidEmailOrPassword,
@@ -193,7 +194,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
         accountStatus = "APPROVED";
       }
       if (accountStatus !== "APPROVED") {
-        set.status = 403;
+        set.status = STATUS_BY_CODE.forbidden;
         return {
           success: false,
           status: accountStatus,
@@ -243,7 +244,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
         exp: Math.floor(Date.now() / 1000) + tokenTtlHours * 3600,
       });
 
-      set.status = 200;
+      set.status = SUCCESS_STATUS.ok;
       return {
         success: true,
         access_token: token,
@@ -260,7 +261,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Login failed";
       console.error("[AUTH] Login error:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return {
         success: false,
         message: msg.auth.loginFailed,
