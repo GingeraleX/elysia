@@ -19,7 +19,6 @@
  */
 
 import type { Elysia } from "elysia";
-import prisma from "../services/prisma";
 import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import {
@@ -31,6 +30,7 @@ import {
 } from "../services/raw-audit";
 import { detectLocale, getMessages } from "../locales";
 import type { Messages } from "../locales/types";
+import { accounts } from "../repositories/account-repository";
 
 /** HTTP status per denial. Authorization failures are all client errors. */
 const STATUS: Record<RawAuditDenialReason, number> = {
@@ -75,10 +75,7 @@ async function rawAuditEnabledFor(
 
 /** The viewer as PostgreSQL sees it — never as the request claims it. */
 async function loadViewer(userId: string): Promise<RawAuditViewer | null> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { id: true, role: true, status: true, tenantId: true },
-  });
+  const user = await accounts.findByIdentity(userId);
   if (!user) return null;
   return {
     userId: user.id,

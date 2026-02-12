@@ -1,7 +1,7 @@
 import { extractToken, verifyToken, type JWTPayload } from "../middleware/tenancy";
 import { STATUS_BY_CODE } from "../http/errors";
 import type { WeaviateService } from "../weaviate/service";
-import prisma from "./prisma";
+import { accounts } from "../repositories/account-repository";
 
 /**
  * Who is calling a tenant-scoped route, and which tenant they may touch.
@@ -160,11 +160,7 @@ export function scopeDepsFor(weaviateService: WeaviateService): ScopeDeps {
   return {
     verify: verifyToken,
     findUser: async (id) => {
-      const row = await prisma.user.findUnique({
-        where: { id },
-        select: { id: true, role: true, status: true, tenantId: true },
-      });
-      return row ?? null;
+      return accounts.findByIdentity(id);
     },
     resolveTenantForUser: (id) => weaviateService.resolveTenantForUser(id),
     showcaseTenantId: () => weaviateService.getShowcaseTenantId(),

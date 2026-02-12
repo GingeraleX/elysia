@@ -37,13 +37,13 @@ import {
 } from "./config/defaults";
 import type { FrontendConfig } from "./config/defaults";
 
-import prisma from "./services/prisma";
 import { toWeaviateClassName } from "./services/collection-name-utils";
 import { plog, plogSection, fmtBytes, b64Bytes, logInfo } from "./services/pipeline-logger";
 import { detectLocale, getMessages } from "./locales";
 import { runChatTurn } from "./services/chat-turn";
 import { parseEnv } from "@enviria/contracts";
 import { STATUS_BY_CODE } from "./http/errors";
+import { accounts } from "./repositories/account-repository";
 
 // Validate the environment once, at startup. parseEnv checks every variable and
 // reports all problems together, so a malformed value cannot reach a handler.
@@ -112,7 +112,6 @@ const base = new Elysia()
     name: "jwt",
     secret: JWT_SECRET,
   }))
-  .decorate("prisma", prisma)
   .decorate("weaviateService", weaviateService);
 
 /** Application with cors, jwt and the data layer decorated: what route modules accept. */
@@ -131,16 +130,14 @@ export function createApp() {
   // USER INITIALIZATION
   // ============================================
 
-  .post("/init/user/:user_id", async ({ params, prisma, weaviateService, set }) => {
+  .post("/init/user/:user_id", async ({ params, weaviateService, set }) => {
     try {
       const { user_id } = params;
 
       logInfo(`\n🔧 INITIALIZING USER: ${user_id}`);
 
       // Check if user exists in PostgreSQL
-      const user = await prisma.user.findUnique({
-        where: { id: user_id },
-      });
+      const user = await accounts.findById(user_id);
 
       if (user) {
         logInfo(`✅ User found in PostgreSQL: ${user.email}`);
@@ -157,10 +154,7 @@ export function createApp() {
           
           if (!tenantId) {
             tenantId = `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-            await prisma.user.update({
-              where: { id: user_id },
-              data: { tenantId: tenantId },
-            });
+            await accounts.update(user_id, { tenantId: tenantId });
             logInfo(`✅ Updated PostgreSQL user with tenantId: ${tenantId}`);
           }
 
@@ -283,7 +277,7 @@ export function createApp() {
       // (handles fresh deployments, migrated users, or Weaviate data loss)
       if (!tenantId) {
         console.warn(`⚠️  getUserTenants empty for ${user_id}, falling back to PostgreSQL`);
-        const pgUser = await prisma.user.findUnique({ where: { id: user_id } });
+        const pgUser = await accounts.findById(user_id);
         if (pgUser?.tenantId) {
           tenantId = pgUser.tenantId;
           logInfo(`[init/tree] Resolved tenantId from PostgreSQL: ${tenantId}`);
@@ -329,10 +323,7 @@ export function createApp() {
         const token = extractToken(headers.authorization);
         const payload = token ? await verifyToken(token) : null;
         if (payload?.userId) {
-          const actor = await prisma.user.findUnique({
-            where: { id: payload.userId },
-            select: { id: true, role: true, status: true, tenantId: true },
-          });
+          const actor = await accounts.findByIdentity(payload.userId);
           if (actor) {
             viewer = {
               userId: actor.id,
@@ -600,7 +591,7 @@ export function createApp() {
   })
 
   // Save/update config
-  .post("/user/config/:user_id/:config_id", async ({ params, body, weaviateService, prisma, set }) => {
+  .post("/user/config/:user_id/:config_id", async ({ params, body, weaviateService, set }) => {
     try {
       const { user_id } = params;
       let { config_id } = params;
@@ -615,14 +606,14 @@ export function createApp() {
       let userTenants = await weaviateService.getUserTenants(user_id);
 
       if (!userTenants || userTenants.length === 0) {
-        const user = await prisma.user.findUnique({ where: { id: user_id } });
+        const user = await accounts.findById(user_id);
         if (!user) {
           set.status = STATUS_BY_CODE.not_found;
           return { success: false, error: "User not found", config: null, frontend_config: null, warnings: [] };
         }
         const tenantId = user.tenantId || `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         if (!user.tenantId) {
-          await prisma.user.update({ where: { id: user_id }, data: { tenantId } });
+          await accounts.update(user_id, { tenantId });
         }
         await weaviateService.createTenant(tenantId, user.name || user.email.split("@")[0], user.id);
         const adminRoleId = `role-admin-${tenantId}`;
@@ -1102,10 +1093,7 @@ export function createApp() {
       // extraction pipeline: one document is hundreds of model calls.
       const ingestActor = String(data?.user_id ?? "");
       if (ingestActor) {
-        const actor = await prisma.user.findUnique({
-          where: { id: ingestActor },
-          select: { status: true },
-        });
+        const actor = await accounts.findStatusById(ingestActor);
         const actorStatus = actor ? String(actor.status || "").toUpperCase() : "";
         if (!actor || actorStatus !== "APPROVED") {
           plog("INGEST_BLOCKED", { user_id: ingestActor, status: actorStatus || "guest" }, "warn");
@@ -1157,7 +1145,7 @@ export function createApp() {
         if (ingest_user_id) {
           // Step 1: Postgres is the fastest and most reliable source for tenantId
           try {
-            const pgUser = await prisma.user.findUnique({ where: { id: ingest_user_id } });
+            const pgUser = await accounts.findById(ingest_user_id);
             if (pgUser?.tenantId) {
               resolvedTenantId = pgUser.tenantId;
               logInfo(`[WS process_collection] Resolved tenantId from Postgres: ${resolvedTenantId}`);

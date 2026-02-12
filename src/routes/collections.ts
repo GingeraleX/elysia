@@ -14,9 +14,9 @@ import type { Elysia} from "elysia";
 import { t } from "elysia";
 import type { WeaviateService } from "../weaviate/service";
 import { analyseCollection } from "../services/collection-analysis-service";
-// User rows are read through `services/prisma.ts` only — by the caller-scope
+// User rows are read only through the account repository, via the caller-scope
 // guard, which is where the role/tenant lookup belongs. This module used to
-// query it directly to resolve a tenant from `:user_id`.
+// query PostgreSQL directly to resolve a tenant from `:user_id`.
 import {
   denialResponse,
   resolveCallerScope,

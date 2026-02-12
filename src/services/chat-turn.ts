@@ -1,4 +1,3 @@
-import prisma from "./prisma";
 import { processingMode, stackMode } from "../routes/api";
 import { peekTreeConfig } from "../routes/tree-config";
 import type { WeaviateService } from "../weaviate/service";
@@ -39,6 +38,8 @@ import { detectLocale, getMessages } from "../locales";
 import { consumeGuestMessage, clientIp } from "./guest-quota";
 import { recordRawAudit } from "./raw-audit";
 import { buildViewEnvironment } from "./view-environment";
+import { accounts } from "../repositories/account-repository";
+import { createQuotaStore } from "../repositories/quota-repository";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -206,10 +207,7 @@ function toDocumentPayload(
  */
 async function loadTurnViewer(userId: string, tenantId: string | null): Promise<PresetViewer | null> {
   try {
-    const row = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { id: true, role: true, status: true, tenantId: true },
-    });
+    const row = await accounts.findByIdentity(userId);
     if (!row) return null;
     return {
       userId: row.id,
@@ -344,16 +342,13 @@ export async function runChatTurn({
       // that exists but is no longer APPROVED (revoked after login, still
       // holding an unexpired JWT) is capped the same way.
       try {
-        const knownUser = await prisma.user.findUnique({
-          where: { id: user_id },
-          select: { id: true, status: true },
-        });
+        const knownUser = await accounts.findStatusById(user_id);
         const approved =
           !!knownUser &&
           String(knownUser.status || "APPROVED").toUpperCase() === "APPROVED";
         if (!approved) {
           const ip = clientIp((ws as { data?: { request?: { headers?: unknown } } })?.data?.request?.headers);
-          const quota = await consumeGuestMessage({ prisma, fingerprint: user_id, ip });
+          const quota = await consumeGuestMessage({ quotaStore: createQuotaStore(), fingerprint: user_id, ip });
           if (!quota.allowed) {
             plog("GUEST_LIMIT", { used: quota.used, limit: quota.limit, scope: quota.scope }, "warn");
             send({

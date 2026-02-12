@@ -25,8 +25,8 @@ import type { Elysia} from "elysia";
 import { t } from "elysia";
 import { requireOwner } from "./admin-users";
 import { verifyToken } from "../middleware/tenancy";
-import prismaClient from "../services/prisma";
 import { STATUS_BY_CODE } from "../http/errors";
+import { accounts } from "../repositories/account-repository";
 
 const TIMEOUT_MS = 8000;
 
@@ -112,7 +112,7 @@ async function requireApprovedActor(ctx: CatalogContext): Promise<Actor | null> 
     set.status = STATUS_BY_CODE.unauthorized;
     return null;
   }
-  const actor = await prismaClient.user.findUnique({ where: { id: payload.userId } });
+  const actor = await accounts.findById(payload.userId);
   if (!actor || String(actor.status ?? "").toUpperCase() !== "APPROVED") {
     set.status = STATUS_BY_CODE.forbidden;
     return null;

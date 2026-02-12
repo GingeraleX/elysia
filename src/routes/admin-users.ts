@@ -18,8 +18,8 @@ import { detectLocale, getMessages } from "../locales";
 import { isSuperAdminEmail } from "../middleware/super-admin";
 import type { JWTPayload } from "../middleware/tenancy";
 import { verifyToken } from "../middleware/tenancy";
-import prismaClient from "../services/prisma";
 import { STATUS_BY_CODE } from "../http/errors";
+import { accounts, type AccountRecord, type AccountSummary } from "../repositories/account-repository";
 
 const ASSIGNABLE_ROLES = ["USER", "ADMIN", "OWNER"];
 
@@ -39,20 +39,8 @@ const ASSIGNABLE_STATUSES = ["PENDING", "APPROVED", "REJECTED"];
  * falls back to verifying the JWT with the shared secret instead of assuming
  * the jwt plugin decorated this context.
  */
-type Actor = NonNullable<Awaited<ReturnType<typeof prismaClient.user.findUnique>>>;
+type Actor = AccountRecord;
 
-/** Row shape returned by the /admin/users list `select`. */
-interface AdminUserRow {
-  id: string;
-  email: string;
-  name: string | null;
-  tenantId: string | null;
-  role: string;
-  status: string;
-  approvedAt: Date | null;
-  approvedBy: string | null;
-  createdAt: Date;
-}
 
 interface OwnerGuardContext {
   set?: { status?: number | string };
@@ -66,7 +54,6 @@ type OwnerGuard =
   | { denied: false; actor: Actor; msg: Messages };
 
 export async function requireOwner(ctx: OwnerGuardContext): Promise<OwnerGuard> {
-  const prisma = prismaClient;
   const set = ctx?.set ?? {};
   const headers = ctx?.headers ?? {};
   const requestHeaders: Headers | undefined = ctx?.request?.headers;
@@ -92,7 +79,7 @@ export async function requireOwner(ctx: OwnerGuardContext): Promise<OwnerGuard> 
     return null;
   }
 
-  const actor = await prisma.user.findUnique({ where: { id: payload.userId } });
+  const actor = await accounts.findById(payload.userId);
   if (!actor) {
     set.status = STATUS_BY_CODE.unauthorized;
     return null;
@@ -114,25 +101,11 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
     }
     if (guard.denied) return guard.body;
 
-    const users = await prismaClient.user.findMany({
-      orderBy: { createdAt: "asc" },
-      take: 1000,
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        tenantId: true,
-        role: true,
-        status: true,
-        approvedAt: true,
-        approvedBy: true,
-        createdAt: true,
-      },
-    });
+    const users = await accounts.listForAdmin();
 
     return {
       success: true,
-      users: users.map((u: AdminUserRow) => ({
+      users: users.map((u: AccountSummary) => ({
         ...u,
         // Flag the immovable accounts so the UI can lock their role pickers
         locked: isSuperAdminEmail(u.email),
@@ -153,9 +126,7 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
 
       const { actor, msg } = guard;
       const { params, body, set } = ctx;
-      const target = await prismaClient.user.findUnique({
-        where: { id: params.user_id },
-      });
+      const target = await accounts.findById(params.user_id);
 
       if (!target) {
         set.status = STATUS_BY_CODE.not_found;
@@ -182,11 +153,7 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
         return { success: false, message: msg.users.ownerAllowlistOnly };
       }
 
-      const updated = await prismaClient.user.update({
-        where: { id: target.id },
-        data: { role: newRole },
-        select: { id: true, email: true, name: true, tenantId: true, role: true },
-      });
+      const updated = await accounts.setRole(target.id, newRole);
 
       // NOTE: roles are baked into the JWT at login — the target must log in
       // again for the new role to take effect on their session.
@@ -213,7 +180,7 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
 
       const { actor, msg } = guard;
       const { params, body, set } = ctx;
-      const target = await prismaClient.user.findUnique({ where: { id: params.user_id } });
+      const target = await accounts.findById(params.user_id);
 
       if (!target) {
         set.status = STATUS_BY_CODE.not_found;
@@ -233,17 +200,10 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
         return { success: false, message: msg.users.superAdminRoleFixed };
       }
 
-      const updated = await prismaClient.user.update({
-        where: { id: target.id },
-        data: {
-          status: newStatus,
-          approvedAt: newStatus === "APPROVED" ? new Date() : null,
-          approvedBy: newStatus === "APPROVED" ? actor.email : null,
-        },
-        select: {
-          id: true, email: true, name: true, tenantId: true,
-          role: true, status: true, approvedAt: true, approvedBy: true,
-        },
+      const updated = await accounts.setStatus(target.id, {
+        status: newStatus,
+        approvedAt: newStatus === "APPROVED" ? new Date() : null,
+        approvedBy: newStatus === "APPROVED" ? actor.email : null,
       });
 
       return { success: true, message: msg.users.statusUpdated, user: updated };

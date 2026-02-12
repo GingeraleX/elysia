@@ -16,12 +16,12 @@ import type { Elysia} from "elysia";
 import { IngestionManager } from "../embeddings/ingestion-manager";
 import { EmbeddingRouter } from "../embeddings/embedding-router";
 import { AuditLogger } from "../audit/audit-logger";
-import prisma from "../services/prisma";
 import type { WeaviateService } from "../weaviate/service";
 import { toWeaviateClassName } from "../services/collection-name-utils";
 import weaviate from "weaviate-ts-client";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { accounts } from "../repositories/account-repository";
 
 const router = new EmbeddingRouter();
 const auditLogger = new AuditLogger(async (record) => {
@@ -150,9 +150,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
 
         if (userId) {
           // user_id provided — look up in Postgres to get the real tenantId
-          user = await prisma.user.findUnique({
-            where: { id: userId },
-          });
+          user = await accounts.findById(userId);
 
           if (!user) {
             console.error(`❌ User not found with ID: ${userId}`);
@@ -169,18 +167,14 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         } else if (tenantId) {
           // Only tenantId provided — resolve the real tenant from Postgres
           // First try: tenantId might actually be a user ID (legacy callers)
-          user = await prisma.user.findUnique({
-            where: { id: tenantId },
-          });
+          user = await accounts.findById(tenantId);
 
           if (user) {
             actualTenantId = user.tenantId || "";
             actualUserId = user.id;
           } else {
             // tenantId is the real tenant — find the owning user
-            const userWithTenant = await prisma.user.findFirst({
-              where: { tenantId: tenantId },
-            });
+            const userWithTenant = await accounts.findFirstByTenant(tenantId);
 
             if (!userWithTenant) {
               console.error(`❌ No user found for tenant: ${tenantId}`);
@@ -562,9 +556,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         const { user_id: userId, collectionName } = params;
 
         // Get user's tenant
-        const user = await prisma.user.findUnique({
-          where: { id: userId },
-        });
+        const user = await accounts.findById(userId);
 
         if (!user) {
           set.status = STATUS_BY_CODE.not_found;

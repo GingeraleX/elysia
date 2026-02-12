@@ -27,7 +27,6 @@
  */
 
 import type { Elysia } from "elysia";
-import prisma from "../services/prisma";
 import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { detectLocale, getMessages } from "../locales";
@@ -51,6 +50,7 @@ import {
   type PresetViewer,
 } from "../services/preset-auth";
 import { GraphPresetService, type GraphPresetRow } from "../services/graph-preset-service";
+import { accounts } from "../repositories/account-repository";
 
 const STATUS: Record<PresetDenialReason, number> = {
   unauthenticated: 401,
@@ -109,10 +109,7 @@ async function resolveViewer(
   const payload = token ? await verifyToken(token) : null;
   if (!payload?.userId) return null;
 
-  const user = await prisma.user.findUnique({
-    where: { id: payload.userId },
-    select: { id: true, role: true, status: true, tenantId: true },
-  });
+  const user = await accounts.findByIdentity(payload.userId);
   if (!user) return null;
 
   // Membership in Weaviate is authoritative for tenancy; the PostgreSQL column
