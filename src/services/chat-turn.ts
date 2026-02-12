@@ -40,6 +40,7 @@ import { recordRawAudit } from "./raw-audit";
 import { buildViewEnvironment } from "./view-environment";
 import { accounts } from "../repositories/account-repository";
 import { createQuotaStore } from "../repositories/quota-repository";
+import { persistTurn } from "./pipeline/persist-stage";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -1349,60 +1350,28 @@ export async function runChatTurn({
         conversationTitle = conversationTitle || sanitizeTitle("", query);
       }
 
-      // ── Persist conversation turn ──────────────────────────────────────────
-      try {
-        // Guests resolve to the showcase tenant so their transcript is persisted
-        // like anyone else's — scoped by user_id (their device fingerprint), so
-        // it stays private to the device that asked.
-        const tenantId = await weaviateService.resolveTenantForUser(user_id);
-        if (tenantId) {
-          // The assistant turn carries the flow view as structured data, not as
-          // transcript messages: `graph` is the immutable snapshot of what could
-          // run this turn, `edges` are the hops it actually took (with their
-          // reasoning + reset flags), and `preset_id` records which graph preset
-          // produced it. Readers treat all of it as optional, and none of it is
-          // appended to the message transcript.
-          const updatedTree = [
-            ...previousTurns,
-            { role: "user", content: query, query_id, timestamp: new Date(queryStartedAt).toISOString() },
-            {
-              role: "assistant",
-              content: fullResponse,
-              query_id,
-              timestamp: new Date(answeredAt).toISOString(),
-              tool: decision.tool,
-              tool_node: answeredLeafId,
-              // Tools that never send a tool-node update (text_response) keep the
-              // decision reasoning as their node text, so every turn has one.
-              tool_message: toolMessage || decisionReasoning || "",
-              reasoning: decisionReasoning,
-              // Flow-view snapshot: the graph this turn actually emitted, the
-              // traversal it took, and the preset that produced it (the
-              // canonical id when a requested preset was rejected). Immutable
-              // once written: the preset can be edited later, this turn cannot
-              // change what it says. Versioned so a later shape can be migrated.
-              graph: activeGraph,
-              graph_version: 1,
-              edges: turnEdges,
-              preset_id: activePresetId,
-              base_model: baseEp.model,
-              complex_model: complexEp.model,
-              collections: collection_names,
-              duration_ms: answeredAt - queryStartedAt,
-            },
-          ];
-          await weaviateService.saveTree(
-            conversation_id,
-            user_id,
-            tenantId,
-            conversationTitle || sanitizeTitle("", query),
-            updatedTree
-          );
-        }
-      } catch {
-        // Non-fatal
-      }
-
+      await persistTurn({
+        service: weaviateService,
+        userId: user_id,
+        conversationId: conversation_id,
+        queryId: query_id,
+        query,
+        answer: fullResponse,
+        previousTurns,
+        startedAt: queryStartedAt,
+        answeredAt,
+        tool: decision.tool,
+        leafId: answeredLeafId,
+        toolMessage,
+        reasoning: decisionReasoning,
+        graph: activeGraph,
+        edges: turnEdges,
+        presetId: activePresetId,
+        baseModel: baseEp.model,
+        complexModel: complexEp.model,
+        collections: collection_names,
+        title: conversationTitle || sanitizeTitle("", query),
+      });
       send({ type: "completed", id: query_id, user_id, conversation_id, query_id, payload: { error: "" } });
       plogSection("CHAT QUERY COMPLETE");
       plog("QUERY_DONE", {
