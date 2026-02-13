@@ -41,6 +41,7 @@ import { buildViewEnvironment } from "./view-environment";
 import { accounts } from "../repositories/account-repository";
 import { createQuotaStore } from "../repositories/quota-repository";
 import { persistTurn } from "./pipeline/persist-stage";
+import { generateTitle } from "./pipeline/title-stage";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -1268,87 +1269,19 @@ export async function runChatTurn({
       // and every hop went out as an `edge` before the answer streamed, so there
       // is no retrospective final graph or tree_update to send here.
 
-      // ── Title: generated once on the first turn, preserved afterwards ─────
-      // Generated AFTER the answer so it can name the topic rather than echo the
-      // prompt, and persisted with the transcript below. Persisting it matters:
-      // the transcript used to be saved under the first five words of the latest
-      // query, so the sidebar showed a truncated sentence ("chi ha vinto il")
-      // that also changed on every turn.
-      let storedTitle = "";
-      let previousTurns: unknown[] = [];
-      try {
-        const meta = await weaviateService.loadConversationMeta(user_id, conversation_id);
-        storedTitle = meta.title ?? "";
-        previousTurns = meta.rebuild;
-      } catch { /* non-fatal: treated as a first turn */ }
+      const { title: conversationTitle, previousTurns } = await generateTitle({
+        service: weaviateService,
+        userId: user_id,
+        conversationId: conversation_id,
+        queryId: query_id,
+        query,
+        answer: fullResponse,
+        baseEndpoint: baseEp,
+        complexEndpoint: complexEp,
+        send,
+      });
 
-      const isFirstQuery = previousTurns.length === 0;
-      let conversationTitle = storedTitle;
-      try {
-        // Generate on the first turn — and whenever the stored title is
-        // unusable (legacy "Untitled" rows) — but never on later turns, so a
-        // good title survives follow-ups and manual renames.
-        const needsTitle = isFirstQuery || !storedTitle || storedTitle === "Untitled";
-        if (needsTitle) {
-          // Build the exchange summary: user Q + AI answer (truncated to save tokens)
-          const userExcerpt = query.slice(0, 200);
-          const aiExcerpt = fullResponse.slice(0, 300);
-          const exchangeSummary = `User: ${userExcerpt}\nAssistant: ${aiExcerpt}`;
 
-          // One title attempt. The cheap model is tried first; a tenant whose
-          // base model answers "..." (or parrots the instruction) gets one
-          // retry on the capable model rather than a question-echo in the
-          // sidebar.
-          const askTitle = async (ep: typeof baseEp): Promise<string> => {
-            const res = await fetch(ep.url, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "Authorization": `Bearer ${ep.apiKey}` },
-              body: JSON.stringify({
-                model: ep.model,
-                messages: [
-                  {
-                    role: "system",
-                    // A JSON contract, not a prose instruction: the gateway routes
-                    // "auto" to whatever model is free, and some of them parrot
-                    // instructions back ("We need answer title only") instead of
-                    // following them. A bare JSON field is far harder to echo, and
-                    // sanitizeTitle rejects the echo anyway.
-                    content: "Name this chat. Reply with a JSON object like {\"title\":\"Pricing comparison\"} and nothing else.",
-                  },
-                  // /no_think: disables Qwen3 thinking chain — saves tokens for the actual title.
-                  { role: "user", content: `/no_think\n${exchangeSummary}` },
-                ],
-                max_tokens: 40,
-                temperature: 0.3,
-              }),
-              signal: AbortSignal.timeout(10_000),
-            });
-            if (!res.ok) return "";
-            const td = await res.json();
-            const raw = td?.choices?.[0]?.message?.content?.trim() ?? "";
-            // Accept the JSON contract, or the bare title when the model skipped it.
-            const jsonTitle = raw.match(/\{\s*["']title["']\s*:\s*["']([^"']{2,90})["']/i)?.[1];
-            return jsonTitle ?? raw;
-          };
-
-          let rawTitle = await askTitle(baseEp);
-          const usable = sanitizeTitle(rawTitle, "") !== "New chat";
-          if (!usable) {
-            plog("TITLE_RETRY", { base: baseEp.model, complex: complexEp.model, raw: rawTitle.slice(0, 60) });
-            rawTitle = await askTitle(complexEp);
-          }
-          // Sanitised even on success: models wrap titles in quotes, markdown or
-          // a "Title:" label, and the sidebar has room for 7 words.
-          conversationTitle = sanitizeTitle(rawTitle, query);
-          plog("TITLE_SET", { raw: rawTitle.slice(0, 80), title: conversationTitle, fallback: !usable && sanitizeTitle(rawTitle, "") === "New chat" });
-        }
-        if (conversationTitle) {
-          send({ type: "title", id: query_id, user_id, conversation_id, query_id, payload: { title: conversationTitle, error: "" } });
-        }
-      } catch {
-        // Non-fatal — the turn still persists under the sanitised query.
-        conversationTitle = conversationTitle || sanitizeTitle("", query);
-      }
 
       await persistTurn({
         service: weaviateService,
