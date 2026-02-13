@@ -1,6 +1,5 @@
 import { processingMode, stackMode } from "../routes/api";
 import { peekTreeConfig } from "../routes/tree-config";
-import type { WeaviateService } from "../weaviate/service";
 import {
   buildSystemMessage,
   type AgentPersona,
@@ -19,7 +18,6 @@ import type { EdgePayload } from "./turn-graph";
 import { reasoningText, leafNodeId } from "./graph-model";
 import {
   canonicalTurnPreset,
-  presetLookupFor,
   resolveTurnPreset,
   type TurnPreset,
 } from "./preset-resolver";
@@ -42,6 +40,9 @@ import { accounts } from "../repositories/account-repository";
 import { createQuotaStore } from "../repositories/quota-repository";
 import { persistTurn } from "./pipeline/persist-stage";
 import { generateTitle } from "./pipeline/title-stage";
+import type { ChatTurnService } from "./chat-turn-port";
+import type { PresetLookup } from "./preset-resolver";
+import type { QuotaStore } from "../repositories/quota-repository";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -224,6 +225,11 @@ async function loadTurnViewer(userId: string, tenantId: string | null): Promise<
 }
 
 /** Everything the turn needs from the socket layer and the process singletons. */
+/** A lookup that always answers "no authored preset" — the canonical one runs. */
+const NO_AUTHORED_PRESETS: PresetLookup = {
+  getPreset: async () => null,
+};
+
 export interface ChatTurnDeps {
   /** The live socket, used only to read the client IP for guest quotas. */
   ws: unknown;
@@ -231,7 +237,17 @@ export interface ChatTurnDeps {
   send: (msg: object) => void;
   /** The parsed inbound message (unknown shape). */
   data: Record<string, unknown>;
-  weaviateService: WeaviateService;
+  weaviateService: ChatTurnService;
+  /** Counter store for guests; the repository-backed one by default. */
+  quotaStore?: QuotaStore;
+  /** Account lookup used by the quota gate; the repository by default. */
+  accountStatus?: typeof accounts.findStatusById;
+  /**
+   * Preset lookup. Presets live in Weaviate behind the raw client, so the
+   * caller supplies it. Omitting it means "no authored preset": the canonical
+   * graph runs, which is also what happens for a tenant with no presets.
+   */
+  presetLookup?: PresetLookup;
 }
 
 export async function runChatTurn({
@@ -239,6 +255,9 @@ export async function runChatTurn({
   send,
   data,
   weaviateService,
+  quotaStore = createQuotaStore(),
+  accountStatus = accounts.findStatusById,
+  presetLookup = NO_AUTHORED_PRESETS,
 }: ChatTurnDeps): Promise<void> {
       // Legacy brain_context path — pre-existing pipeline that pre-fetches
       // Weaviate results client-side and sends them here for system-message building.
@@ -344,13 +363,13 @@ export async function runChatTurn({
       // that exists but is no longer APPROVED (revoked after login, still
       // holding an unexpired JWT) is capped the same way.
       try {
-        const knownUser = await accounts.findStatusById(user_id);
+        const knownUser = await accountStatus(user_id);
         const approved =
           !!knownUser &&
           String(knownUser.status || "APPROVED").toUpperCase() === "APPROVED";
         if (!approved) {
           const ip = clientIp((ws as { data?: { request?: { headers?: unknown } } })?.data?.request?.headers);
-          const quota = await consumeGuestMessage({ quotaStore: createQuotaStore(), fingerprint: user_id, ip });
+          const quota = await consumeGuestMessage({ quotaStore, fingerprint: user_id, ip });
           if (!quota.allowed) {
             plog("GUEST_LIMIT", { used: quota.used, limit: quota.limit, scope: quota.scope }, "warn");
             send({
@@ -495,7 +514,7 @@ export async function runChatTurn({
       let turnPreset: TurnPreset;
       try {
         turnPreset = await resolveTurnPreset({
-          presets: presetLookupFor(weaviateService),
+          presets: presetLookup,
           request: {
             requestedPresetId,
             viewer: await loadTurnViewer(user_id, turnTenantId),

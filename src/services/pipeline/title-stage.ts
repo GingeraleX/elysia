@@ -2,10 +2,10 @@ import type { ModelEndpoint } from "../model-registry";
 import { sanitizeTitle } from "../conversation-title";
 import type { FrameSender } from "./frame-sender";
 import { plog } from "../pipeline-logger";
-import type { WeaviateService } from "../../weaviate/service";
+import type { ChatTurnService } from "../chat-turn-port";
 
 export interface TitleStageInput {
-  service: WeaviateService;
+  service: ChatTurnService;
   userId: string;
   conversationId: string;
   queryId: string;

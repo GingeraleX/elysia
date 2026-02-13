@@ -1053,7 +1053,7 @@ export function createApp() {
       // the socket wiring — JSON framing, the disconnect-safe `send`, heartbeat
       // and close — while the domain pipeline (routing, graph/edge protocol,
       // tools, streaming answer, title, persistence) lives in services/chatTurn.
-      await runChatTurn({ ws, send, data, weaviateService });
+      await runChatTurn({ ws, send, data, weaviateService, presetLookup: presetLookupFor(weaviateService) });
     },
     close(ws) {
       // Clear heartbeat timer to prevent memory leak

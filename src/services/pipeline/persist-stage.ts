@@ -1,7 +1,7 @@
 import type { EdgePayload } from "../turn-graph";
 import type { PresetGraph } from "../preset-validation";
 import type { ToolName } from "../tool-registry";
-import type { WeaviateService } from "../../weaviate/service";
+import type { ChatTurnService } from "../chat-turn-port";
 
 /**
  * The persist stage of a turn: append the exchange to the conversation and save
@@ -9,7 +9,7 @@ import type { WeaviateService } from "../../weaviate/service";
  * socket and of the turn's streaming state.
  */
 export interface PersistTurnInput {
-  service: WeaviateService;
+  service: ChatTurnService;
   userId: string;
   conversationId: string;
   queryId: string;
