@@ -81,11 +81,21 @@ export function sseBody(pieces: string[]): ReadableStream<Uint8Array> {
  * Replace global fetch for the duration of a test. Returns the restore function
  * and the list of urls that were called.
  */
-export function stubModel(pieces: string[]): { urls: string[]; restore: () => void } {
+export function stubModel(
+  pieces: string[],
+  decision: { tool: string; reasoning?: string } = { tool: "query", reasoning: "" },
+): { urls: string[]; restore: () => void } {
   const urls: string[] = [];
   const original = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     urls.push(String(input));
+    const body = typeof init?.body === "string" ? init.body : "";
+    // The router asks for a JSON answer; only the answer call streams.
+    if (!body.includes('"stream":true')) {
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(decision) } }],
+      });
+    }
     return new Response(sseBody(pieces), {
       status: 200,
       headers: { "content-type": "text/event-stream" },
