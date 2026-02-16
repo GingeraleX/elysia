@@ -31,9 +31,8 @@ import {
   getMaxOutputTokens,
   type ModelEndpoint,
 } from "./model-registry";
-import { plog, plogSection, logInfo } from "./pipeline-logger";
-import { detectLocale, getMessages } from "../locales";
-import { consumeGuestMessage, clientIp } from "./guest-quota";
+import { plog, plogSection } from "./pipeline-logger";
+import { detectLocale } from "../locales";
 import { recordRawAudit } from "./raw-audit";
 import { buildViewEnvironment } from "./view-environment";
 import { accounts } from "../repositories/account-repository";
@@ -43,6 +42,7 @@ import { generateTitle } from "./pipeline/title-stage";
 import type { ChatTurnService } from "./chat-turn-port";
 import type { PresetLookup } from "./preset-resolver";
 import type { QuotaStore } from "../repositories/quota-repository";
+import { resolveTurn } from "./pipeline/resolve-stage";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -287,123 +287,29 @@ export async function runChatTurn({
         locale?: string;
       };
 
-      // ── Collection resolution ────────────────────────────────────────────
-      // An empty list is not "search nothing". The chat selector sends [] when it
-      // has nothing selected yet (fresh tab), and it can keep names that were
-      // renamed or dropped after its cached list was built. Retrieval then ran
-      // over zero collections and the model answered "the knowledge base does not
-      // contain documents about that" for data that is plainly there. Resolve to
-      // what the caller can actually see: drop unknown names, and fall back to the
-      // visible set when nothing valid is left.
-      let collection_names: string[] = Array.isArray(request_collection_names)
-        ? request_collection_names.filter((n) => typeof n === "string" && n.trim()).map((n) => n.trim())
-        : [];
-      try {
-        const scopeTenant = await weaviateService.resolveTenantForUser(user_id);
-        if (scopeTenant) {
-          const visible: string[] = (await weaviateService.getTenantCollections(scopeTenant))
-            .map((c: { weaviate_collection_name?: string; name?: string }) => c.weaviate_collection_name || c.name || "")
-            .filter(Boolean);
-          const visibleSet = new Set(visible);
-          const kept = collection_names.filter((n) => visibleSet.has(n));
-          const dropped = collection_names.filter((n) => !visibleSet.has(n));
-          if (dropped.length > 0) {
-            console.warn(`[query] dropping ${dropped.length} collection(s) not visible to ${user_id}: ${dropped.join(", ")}`);
-          }
-          if (kept.length === 0 && visible.length > 0) {
-            logInfo(`[query] no usable collection selected — defaulting to all ${visible.length} visible: ${visible.join(", ")}`);
-            collection_names = visible;
-          } else {
-            collection_names = kept;
-          }
-        }
-      } catch (scopeErr) {
-        // Never break chat over this — keep whatever the client sent.
-        console.warn("[query] collection scope resolution failed:", (scopeErr as Error).message);
-      }
-
-      // Wall-clock start of the turn. Persisted with the answer so the
-      // evaluation view can report how long the query took.
-      const queryStartedAt = Date.now();
-
-      // UI locale sent by the frontend (SocketContext.sendQuery) — every
-      // user-facing status/error in this pipeline resolves through it,
-      // mirroring the /ws/process_collection precedent. The same value is handed
-      // to the system prompt so the answer language follows the interface rather
-      // than whatever language the question happened to be typed in.
-      const uiLocale = detectLocale(locale);
-      const wsMsg = getMessages(uiLocale);
-
-      // Honour the per-message processing_mode if provided by the frontend.
-      // Falls back to the module-level processingMode (set by the mode toggle) when absent.
-      const effectiveMode: "cloud" | "local" =
-        (msgMode === "local" || msgMode === "cloud") ? msgMode : processingMode;
-
-      plogSection("CHAT QUERY");
-      plog("QUERY_RECEIVED", {
-        user_id,
-        query_id,
-        conversation_id,
-        mode: effectiveMode,
-        collections: collection_names.join(", ") || "(none)",
-        webSearchAvailable: isWebSearchConfigured(),
-        queryLen: query.length,
-        queryPreview: query.slice(0, 80),
+      const resolvedTurn = await resolveTurn({
+        service: weaviateService,
+        ws,
+        emit: send,
+        userId: user_id,
+        conversationId: conversation_id,
+        queryId: query_id,
+        query,
+        locale,
+        requestedCollections: request_collection_names,
+        quotaStore,
+        accountStatus,
       });
+      if (!resolvedTurn.admitted) return;
 
-      if (!user_id || !query) {
-        send({ type: "error", id: "", user_id: user_id || "", conversation_id: conversation_id || "", query_id: query_id || "", payload: { text: wsMsg.chat.userIdQueryRequired } });
-        return;
-      }
-
-      // ── Guest quota ─────────────────────────────────────────────────────
-      // `user_id` is a device fingerprint for unauthenticated visitors and a
-      // real UUID for signed-in ones. Only the latter exists in Postgres, so a
-      // lookup miss means "guest" — capped per device AND per client IP. A row
-      // that exists but is no longer APPROVED (revoked after login, still
-      // holding an unexpired JWT) is capped the same way.
-      try {
-        const knownUser = await accountStatus(user_id);
-        const approved =
-          !!knownUser &&
-          String(knownUser.status || "APPROVED").toUpperCase() === "APPROVED";
-        if (!approved) {
-          const ip = clientIp((ws as { data?: { request?: { headers?: unknown } } })?.data?.request?.headers);
-          const quota = await consumeGuestMessage({ quotaStore, fingerprint: user_id, ip });
-          if (!quota.allowed) {
-            plog("GUEST_LIMIT", { used: quota.used, limit: quota.limit, scope: quota.scope }, "warn");
-            send({
-              type: "error", id: query_id, user_id, conversation_id, query_id,
-              payload: {
-                text: wsMsg.chat.guestLimitReached
-                  .replace("{limit}", String(quota.limit))
-                  .replace("{resets}", quota.resetsAt.slice(11, 16)),
-                error: "guest_limit_reached",
-              },
-            });
-            return;
-          }
-        }
-      } catch (quotaErr) {
-        // Never break chat because the counter failed.
-        console.warn("[guest-quota] check failed, allowing request:", (quotaErr as Error).message);
-      }
-
-      send({ type: "status", id: query_id, user_id, conversation_id, query_id, payload: { text: wsMsg.chat.statusThinking, error: "" } });
-
-      // ── NER pre-response (immediate, no LLM needed) ──────────────────────
-      // Simple regex NER — same logic as POST /util/ner
-      const NER_STOP = new Set(["a","an","the","and","or","but","in","on","at","to","for","of","with","by","from","is","are","was","were"]);
-      const nerEntityRe = /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+|[A-Z]{2,})\b/g;
-      const nerNounRe = /\b([a-zA-Z]{3,})\b/g;
-      const entity_spans: [number, number][] = [];
-      const noun_spans: [number, number][] = [];
-      let m: RegExpExecArray | null;
-      while ((m = nerEntityRe.exec(query)) !== null) entity_spans.push([m.index, m.index + m[0].length]);
-      while ((m = nerNounRe.exec(query)) !== null) {
-        if (!NER_STOP.has(m[1].toLowerCase())) noun_spans.push([m.index, m.index + m[1].length]);
-      }
-      send({ type: "ner", id: query_id, user_id, conversation_id, query_id, payload: { text: query, entity_spans, noun_spans, error: "" } });
+      const collection_names: string[] = resolvedTurn.collectionNames;
+      const queryStartedAt = resolvedTurn.startedAt;
+      const wsMsg = resolvedTurn.messages;
+      const uiLocale = detectLocale(locale);
+      // Honour the per-message processing_mode if provided by the frontend.
+      // Falls back to the module-level mode when absent.
+      const effectiveMode: "cloud" | "local" =
+        msgMode === "local" || msgMode === "cloud" ? msgMode : processingMode;
 
       // ── Resolve LLM endpoints — one per model, provider-aware ───────────
       // resolveModelEndpoint() handles every combination automatically:
