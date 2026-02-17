@@ -5,11 +5,8 @@ import {
   type AgentPersona,
   type EnvRecord,
 } from "./brain/brain-service";
-import { searchWeb, buildWebSearchContext, toWebSourceCard, type WebSearchResult } from "./searxng-service";
 import { sanitizeTitle } from "./conversation-title";
-import { EmbeddingService } from "./embedding-service";
 import {
-  resolveEmbedModel,
   resolveModelEndpoint,
   getMaxOutputTokens,
   type ModelEndpoint,
@@ -17,7 +14,6 @@ import {
 import { plog, plogSection } from "./pipeline-logger";
 import { detectLocale } from "../locales";
 import { recordRawAudit } from "./raw-audit";
-import { buildViewEnvironment } from "./view-environment";
 import { accounts } from "../repositories/account-repository";
 import { createQuotaStore } from "../repositories/quota-repository";
 import { persistTurn } from "./pipeline/persist-stage";
@@ -27,6 +23,7 @@ import type { PresetLookup } from "./preset-resolver";
 import type { QuotaStore } from "../repositories/quota-repository";
 import { resolveTurn } from "./pipeline/resolve-stage";
 import { routeTurn } from "./pipeline/route-stage";
+import { runToolStage } from "./pipeline/tool-stage";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -68,119 +65,11 @@ function buildConversationMessages(
 // Strategy 1: if there's a label field + numeric field → plot label→value.
 // Strategy 2: count occurrences of a categorical field.
 // Returns null when records have no usable fields.
-function tryBuildBarChart(
-  items: unknown[],
-  collectionName: string,
-  query: string
-): { title: string; description: string; x_axis_label: string; y_axis_label: string; data: { x_labels: (string | number)[]; y_values: { [k: string]: number[] } } } | null {
-  if (!items || items.length === 0) return null;
-
-  const SKIP = new Set(["uuid", "_REF_ID", "ELYSIA_SUMMARY", "chunk_spans", "raw_details"]);
-  const sample = items[0] as Record<string, unknown>;
-  const keys = Object.keys(sample).filter((k) => !SKIP.has(k) && !k.startsWith("_"));
-
-  // Find numeric fields (values that parse as finite numbers)
-  const numericKeys = keys.filter((k) => {
-    const v = sample[k];
-    return typeof v === "number" && isFinite(v as number);
-  });
-
-  // Find short string label fields (categorical, not long-form text)
-  const labelKeys = keys.filter((k) => {
-    const v = sample[k];
-    return typeof v === "string" && (v as string).length <= 60 && (v as string).length > 0;
-  });
-
-  // Strategy 1: label + numeric → scatter/bar of value per label
-  if (labelKeys.length > 0 && numericKeys.length > 0) {
-    const labelKey = labelKeys[0];
-    const valueKey = numericKeys[0];
-    const slice = (items as Record<string, unknown>[]).slice(0, 20);
-    const x_labels = slice.map((i) => String(i[labelKey] ?? ""));
-    const y_values: { [k: string]: number[] } = {};
-    y_values[valueKey] = slice.map((i) => Number(i[valueKey] ?? 0));
-    return {
-      title: query.slice(0, 60),
-      description: `${valueKey} by ${labelKey} from ${collectionName}`,
-      x_axis_label: labelKey,
-      y_axis_label: valueKey,
-      data: { x_labels, y_values },
-    };
-  }
-
-  // Strategy 2: count by a categorical label field
-  if (labelKeys.length > 0) {
-    const labelKey = labelKeys[0];
-    const counts: Record<string, number> = {};
-    for (const item of items as Record<string, unknown>[]) {
-      const val = String(item[labelKey] ?? "unknown");
-      counts[val] = (counts[val] ?? 0) + 1;
-    }
-    const sorted = Object.entries(counts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 15);
-    const x_labels = sorted.map(([k]) => k);
-    const y_values: { [k: string]: number[] } = { count: sorted.map(([, v]) => v) };
-    return {
-      title: query.slice(0, 60),
-      description: `Count by ${labelKey} from ${collectionName}`,
-      x_axis_label: labelKey,
-      y_axis_label: "count",
-      data: { x_labels, y_values },
-    };
-  }
-
-  return null;
-}
 
 // ─── DocumentPayload mapper ───────────────────────────────────────────────
 // Transforms a raw Weaviate record into the DocumentPayload shape that
 // DocumentDisplay expects. Works for any collection schema — uses best-effort
 // field extraction for title, author, date, content.
-function toDocumentPayload(
-  item: Record<string, unknown>,
-  collectionName: string
-): Record<string, unknown> {
-  const str = (v: unknown): string =>
-    typeof v === "string" ? v : typeof v === "number" ? String(v) : "";
-
-  // Title: try common field names in priority order
-  const title =
-    str(item.doc_title ?? item.title ?? item.name ?? item.subject ??
-        item.product_name ?? item.service_name ?? item.service ?? item.heading) ||
-    str(item.content).slice(0, 80) ||
-    str(item.ELYSIA_SUMMARY).slice(0, 80) ||
-    "Document";
-
-  // Author: try common author fields
-  const author = str(
-    item.doc_author ?? item.author ?? item.ticket_author ??
-    item.message_author ?? item.created_by ?? item.owner
-  );
-
-  // Date: try common date fields
-  const date = str(
-    item.doc_date ?? item.primary_date ?? item.created_at ??
-    item.ticket_updated_at ?? item.date
-  );
-
-  // Content preview: main text field
-  const content = str(
-    item.content ?? item.ELYSIA_SUMMARY ?? item.description ??
-    item.product_description ?? item.summary ?? item.body
-  );
-
-  return {
-    title,
-    author,
-    date,
-    content,
-    category: str(item.category),
-    collection_name: collectionName,
-    chunk_spans: [],
-    _REF_ID: str(item._uuid ?? item._REF_ID),
-  };
-}
 
 
 /** Everything the turn needs from the socket layer and the process singletons. */
@@ -366,325 +255,29 @@ export async function runChatTurn({
         conversationHistory,
       } = routed;
 
-      // ── Step 1: Tool execution — status → fetch/aggregate/visualize ──────
-      // Mirrors: Tool.status sent before each tool runs; the tool → answer hop
-      // is emitted once the outcome text is known, before the answer streams.
-      const envRecords: EnvRecord[] = [];
-      // Web search results, when the decision agent routed this turn to the internet.
-      let webResults: WebSearchResult[] = [];
-      let webSearchError = "";
-      // Outcome text shown on the tool node (also persisted, so the flow view of
-      // a reloaded conversation explains the branch the same way it did live).
-      let toolMessage = "";
+      const tool = await runToolStage({
+        service: weaviateService,
+        decision,
+        emit: send,
+        sendEdge,
+        sendThinking,
+        userId: user_id,
+        conversationId: conversation_id,
+        queryId: query_id,
+        query,
+        searchQuery,
+        collectionNames: collection_names,
+        locale: uiLocale,
+        messages: wsMsg,
+        agentPersona,
+        answeredLeafId,
+        decisionReasoning,
+        complexEndpoint: complexEp,
+        rawSettings,
+      });
+      if (!tool.completed) return;
+      const { envRecords, systemMessage, toolMessage } = tool;
 
-      if (decision.tool === "text_response") {
-        // Conversational / identity path — no Weaviate, direct to LLM
-        // Mirrors: FakeTextResponse tool (status: "Writing response…")
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
-
-      } else if (decision.tool === "aggregate") {
-        // Aggregation path — mirrors Aggregate tool (status: "Aggregating…")
-        // Fetches larger page and lets the LLM summarize statistics.
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusAggregating, error: "" } });
-
-        for (const colName of collection_names) {
-          try {
-            plog("RAG_RETRIEVE", { tool: "aggregate", collection: colName, pageSize: 50 });
-            const retrieveTs = Date.now();
-            const { items } = await weaviateService.getPaginatedCollectionData({
-              collection_name: colName, page_size: 50, query: searchQuery,
-            });
-            plog("RAG_RETRIEVE_DONE", { tool: "aggregate", collection: colName, records: items.length, durationMs: Date.now() - retrieveTs });
-            for (const item of items) envRecords.push(item as EnvRecord);
-            if (items.length > 0) {
-              send({ type: "result", id: `agg-${query_id}-${colName}`, user_id, conversation_id, query_id,
-                payload: { type: "table", objects: items.slice(0, 50),
-                  metadata: { collection_name: colName, query_text: query,
-                    return_type: "aggregation", output_type: "original" } } });
-            }
-          } catch (e) {
-            plog("RAG_RETRIEVE_ERROR", { tool: "aggregate", collection: colName, error: (e as Error).message }, "error");
-          }
-        }
-
-        toolMessage = wsMsg.chat.reasoningAggregated.replace("{records}", String(envRecords.length));
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
-
-      } else if (decision.tool === "visualize") {
-        // Visualize path — mirrors Visualise tool (status: "Visualizing…")
-        // Fetches records, tries to build a bar chart; falls back to table.
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusVisualizing, error: "" } });
-
-        for (const colName of collection_names) {
-          try {
-            plog("RAG_RETRIEVE", { tool: "visualize", collection: colName, pageSize: 40 });
-            const retrieveTs = Date.now();
-            const { items } = await weaviateService.getPaginatedCollectionData({
-              collection_name: colName, page_size: 40, query: searchQuery,
-            });
-            plog("RAG_RETRIEVE_DONE", { tool: "visualize", collection: colName, records: items.length, durationMs: Date.now() - retrieveTs });
-            for (const item of items) envRecords.push(item as EnvRecord);
-            if (items.length > 0) {
-              // Try to build a bar chart from the records
-              const chart = tryBuildBarChart(items, colName, query);
-              if (chart) {
-                send({ type: "result", id: `viz-${query_id}-${colName}`, user_id, conversation_id, query_id,
-                  payload: { type: "bar_chart", objects: [chart],
-                    metadata: { collection_name: colName, query_text: query,
-                      return_type: "visualization", output_type: "chart" } } });
-              } else {
-                // Fallback: table display
-                send({ type: "result", id: `viz-${query_id}-${colName}`, user_id, conversation_id, query_id,
-                  payload: { type: "table", objects: items.slice(0, 20),
-                    metadata: { collection_name: colName, query_text: query,
-                      return_type: "visualization", output_type: "original" } } });
-              }
-            }
-          } catch (e) {
-            plog("RAG_RETRIEVE_ERROR", { tool: "visualize", collection: colName, error: (e as Error).message }, "error");
-          }
-        }
-
-        toolMessage = wsMsg.chat.reasoningVisualized
-          .replace("{records}", String(envRecords.length))
-          .replace("{collections}", String(collection_names.length));
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
-
-      } else if (decision.tool === "retrieve_structured") {
-        // Structured retrieval — mirrors Base.query tool (status: "Retrieving…")
-        // Returns records as typed cards: tickets, products, documents, messages, conversations.
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusRetrieving, error: "" } });
-
-        const resultType = decision.displayHint ?? "document";
-        for (const colName of collection_names) {
-          try {
-            plog("RAG_RETRIEVE", { tool: "retrieve_structured", collection: colName, pageSize: 20, resultType });
-            const retrieveTs = Date.now();
-            const { items } = await weaviateService.getPaginatedCollectionData({
-              collection_name: colName, page_size: 20, query: searchQuery,
-            });
-            plog("RAG_RETRIEVE_DONE", { tool: "retrieve_structured", collection: colName, records: items.length, resultType, durationMs: Date.now() - retrieveTs });
-            for (const item of items) envRecords.push(item as EnvRecord);
-            if (items.length > 0) {
-              // "table" hint → raw flat objects (BoringGenericDisplay / DataTable)
-              // "document" hint → map to DocumentPayload for richer card display
-              // Everything else → pass raw objects (ticket, product shapes expected by UI)
-              const objects = resultType === "document"
-                ? items.slice(0, 10).map(i => toDocumentPayload(i as Record<string, unknown>, colName))
-                : items.slice(0, 50); // table can show more rows
-              send({ type: "result", id: `str-${query_id}-${colName}`, user_id, conversation_id, query_id,
-                payload: { type: resultType, objects,
-                  metadata: { collection_name: colName, query_text: query,
-                    return_type: "objects", output_type: "original" } } });
-            }
-          } catch (e) {
-            plog("RAG_RETRIEVE_ERROR", { tool: "retrieve_structured", collection: colName, error: (e as Error).message }, "error");
-          }
-        }
-
-        toolMessage = wsMsg.chat.reasoningRetrievedAs
-          .replace("{records}", String(envRecords.length))
-          .replace("{type}", resultType);
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
-
-      } else if (decision.tool === "web_search") {
-        // Web search path — the decision agent chose the internet for this turn.
-        // SearXNG is called from here, never from the browser: the instance is
-        // gated by Basic auth and its credential must not leave the server.
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusSearchingWeb, error: "" } });
-
-        const searchTs = Date.now();
-        const outcome = await searchWeb(query, { locale: uiLocale });
-        webResults = outcome.results;
-        webSearchError = outcome.error;
-        plog("WEB_SEARCH", {
-          query: query.slice(0, 100),
-          results: webResults.length,
-          error: webSearchError || undefined,
-          durationMs: Date.now() - searchTs,
-        }, webSearchError ? "warn" : "info");
-
-        // The outcome text follows the search because its reasoning is the
-        // search itself — what was sent to SearXNG and how many pages came back.
-        // It becomes the web_search → answer edge reasoning, so the branch is
-        // explained in the flow view. Truncated: the panel is 24rem wide.
-        const searchedFor = query.length > 80 ? `${query.slice(0, 77)}…` : query;
-        toolMessage = (webResults.length > 0
-          ? wsMsg.chat.reasoningWebSearched.replace("{results}", String(webResults.length))
-          : wsMsg.chat.reasoningWebNone
-        ).replace("{query}", () => searchedFor);
-
-        if (webSearchError) {
-          // Degrade, don't break: the answer is written from the model's own
-          // knowledge and the user is told the web was unavailable.
-          send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-            payload: { text: wsMsg.chat.webSearchFailed.replace("{error}", webSearchError.slice(0, 120)), error: webSearchError } });
-        }
-
-        // Source cards — one per page, so the answer's citations are inspectable.
-        if (webResults.length > 0) {
-          send({ type: "result", id: `web-${query_id}`, user_id, conversation_id, query_id,
-            payload: { type: "document", objects: webResults.map(toWebSourceCard),
-              metadata: { collection_name: "Web", query_text: query,
-                return_type: "objects", output_type: "original" } } });
-        }
-
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
-
-      } else {
-        // "query" path — mirrors Query tool (status: "Querying…") + Retrieval objects
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusQuerying, error: "" } });
-
-        // ── Pre-embed the query for hybrid vector search ───────────────────
-        // Collections ingested with vectorizer:"none" + explicit vectors need the
-        // query vector provided explicitly — otherwise Weaviate uses BM25 only.
-        // We embed once and reuse across all collection searches in this turn.
-        let queryVector: number[] | undefined;
-        try {
-          const embedModelId = resolveEmbedModel("local", rawSettings ?? {});
-          const embedTs = Date.now();
-          const vecs = await EmbeddingService.forModel(embedModelId).embed([searchQuery]);
-          queryVector = vecs[0];
-          plog("QUERY_EMBED_DONE", { model: embedModelId, dims: queryVector?.length, durationMs: Date.now() - embedTs });
-        } catch (embedErr) {
-          plog("QUERY_EMBED_SKIP", { reason: (embedErr as Error).message }, "warn");
-          // Non-fatal: hybrid search falls back to BM25-only
-        }
-
-        for (const colName of collection_names) {
-          try {
-            plog("RAG_RETRIEVE", { tool: "query", collection: colName, method: "hybrid", limit: 20 });
-            const retrieveTs = Date.now();
-            // Use semantic (hybrid) search for RAG — combines BM25 keywords + vector similarity.
-            // This returns only the truly relevant records rather than broad BM25 matches.
-            // 20 rather than 10: on a real corpus a specific row (a price, a single incident)
-            // often ranks 11–20 and was silently missing from the context. Local models run
-            // with a 160K window, so the extra records cost nothing.
-            const { items } = await weaviateService.semanticSearch({
-              collection_name: colName, query: searchQuery, limit: 20, alpha: 0.6,
-              queryVector,
-            });
-            plog("RAG_RETRIEVE_DONE", { tool: "query", collection: colName, records: items.length, method: "hybrid", durationMs: Date.now() - retrieveTs });
-            for (const item of items) envRecords.push(item as EnvRecord);
-            // Show only top 5 as source cards in the UI — the rest still feed the LLM context
-            // but don't clutter the chat with low-relevance document cards.
-            if (items.length > 0) {
-              send({ type: "result", id: `res-${query_id}-${colName}`, user_id, conversation_id, query_id,
-                payload: { type: "document", objects: items.slice(0, 5).map(i => toDocumentPayload(i as Record<string, unknown>, colName)),
-                  metadata: { collection_name: colName, query_text: query,
-                    return_type: "objects", output_type: "original" } } });
-            }
-          } catch (e) {
-            const errMsg = (e as Error).message;
-            plog("RAG_RETRIEVE_ERROR", { tool: "query", collection: colName, error: errMsg }, "error");
-            // Surface search errors as status warnings so the user knows why data is missing
-            send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-              payload: { text: wsMsg.chat.searchFailed.replace("{collection}", colName).replace("{error}", errMsg.slice(0, 120)), error: errMsg } });
-          }
-        }
-
-        // If no records at all were retrieved, hint the user — avoids confusing "Data not available" responses
-        if (envRecords.length === 0 && collection_names.length > 0) {
-          plog("RAG_EMPTY", { collections: collection_names, query: query.slice(0, 100) }, "warn");
-        }
-
-        toolMessage = wsMsg.chat.reasoningRetrieved
-          .replace("{records}", String(envRecords.length))
-          .replace("{collections}", String(collection_names.length));
-        send({ type: "status", id: query_id, user_id, conversation_id, query_id,
-          payload: { text: wsMsg.chat.statusWritingResponse, error: "" } });
-      }
-
-      // Hop 2 — tool → answer leaf, carrying the outcome as reasoning. Emitted
-      // before the answer streams so the reasoning precedes what it explains,
-      // and never with reset (only the turn's first edge resets). text_response
-      // already closed on its single root → leaf hop above.
-      if (decision.tool !== "text_response") {
-        sendThinking(toolMessage, decision.tool);
-        sendEdge(decision.tool, answeredLeafId, toolMessage || decisionReasoning, false);
-      }
-
-      // ── View-environment trace: what the tool actually returned ───────────
-      // Upstream exposes a `view_environment` tool the decision agent calls to
-      // inspect the records before answering. The records are already in hand
-      // here, so the same evidence is emitted from the real outcome instead of
-      // costing an extra tool hop — and it goes out before the answer, so the
-      // reasoning view reads in the order it happened.
-      //
-      // Authorization is structural: these records came from this turn's
-      // tenant-filtered retrieval, and the payload takes nothing from the
-      // client. `buildViewEnvironment` drops credential-shaped columns and
-      // redacts every string; the result is live trace only and is never
-      // written with the transcript.
-      if (decision.tool !== "text_response") {
-        const viewPayload = buildViewEnvironment({
-          tools: [decision.tool],
-          metadata: [
-            ["collections", collection_names],
-            ["records", envRecords.length],
-          ],
-          records: envRecords as unknown as Array<Record<string, unknown>>,
-        });
-        if (viewPayload) {
-          send({
-            type: "view_environment",
-            id: query_id,
-            user_id,
-            conversation_id,
-            query_id,
-            payload: viewPayload,
-          });
-          // Counts only — the preview itself stays out of the logs.
-          plog("VIEW_ENVIRONMENT_EMITTED", {
-            query_id,
-            tool: decision.tool,
-            rows: viewPayload.environment_preview.length,
-            columns: viewPayload.environment_preview[0]
-              ? Object.keys(viewPayload.environment_preview[0]).length
-              : 0,
-          });
-        }
-      }
-
-      // ── Build LLM system message from retrieved records ───────────────────
-      // For retrieve_structured, the data has already been sent to the frontend
-      // as a typed result message — tell the LLM NOT to emit a display_payload
-      // block to avoid rendering the table twice.
-      //
-      // A web_search turn has no knowledge-base records at all, so the "no
-      // documents found" notice is suppressed and the pages are passed as the
-      // only context section.
-      const systemMessage = decision.tool === "web_search"
-        ? buildSystemMessage([], uiLocale, agentPersona, {
-            emptyNotice: "",
-            extraContext: buildWebSearchContext(webResults, { query, error: webSearchError }),
-          })
-        : buildSystemMessage(envRecords, uiLocale, agentPersona) +
-          (decision.tool === "retrieve_structured"
-            ? "\n\n**IMPORTANT: The records above have already been rendered as a structured display component in the UI. Do NOT include a display_payload or chart_payload code block in your response. Write a concise text-only summary.**"
-            : "");
-
-      // ── Pre-flight: fail fast if no API key is configured ────────────────
-      if (!complexEp.apiKey && complexEp.provider !== "local" && complexEp.provider !== "ollama") {
-        send({
-          type: "error", id: query_id, user_id, conversation_id, query_id,
-          payload: {
-            text: wsMsg.chat.missingApiKey.replace("{provider}", complexEp.provider),
-            error: "missing_api_key",
-          },
-        });
-        return;
-      }
 
       // ── Call LLM with streaming — uses complex endpoint ──────────────────
       let fullResponse = "";

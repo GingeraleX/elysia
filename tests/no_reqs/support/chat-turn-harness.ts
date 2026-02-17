@@ -84,12 +84,14 @@ export function sseBody(pieces: string[]): ReadableStream<Uint8Array> {
 export function stubModel(
   pieces: string[],
   decision: { tool: string; reasoning?: string } = { tool: "query", reasoning: "" },
-): { urls: string[]; restore: () => void } {
+): { urls: string[]; bodies: string[]; restore: () => void } {
   const urls: string[] = [];
+  const bodies: string[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     urls.push(String(input));
     const body = typeof init?.body === "string" ? init.body : "";
+    bodies.push(body);
     // The router asks for a JSON answer; only the answer call streams.
     if (!body.includes('"stream":true')) {
       return Response.json({
@@ -101,7 +103,7 @@ export function stubModel(
       headers: { "content-type": "text/event-stream" },
     });
   }) as typeof fetch;
-  return { urls, restore: () => { globalThis.fetch = original; } };
+  return { urls, bodies, restore: () => { globalThis.fetch = original; } };
 }
 
 /** Collect frames and expose the order they arrived in. */
