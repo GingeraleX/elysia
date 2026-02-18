@@ -23,7 +23,13 @@ export class PdfHandler implements EmbeddingHandler {
   async extractChunks(file: File): Promise<RawChunk[]> {
     if (!pdfParse) {
       try {
-        pdfParse = (await import("pdf-parse")).default as unknown as PdfParseFn;
+        // The package exposes the function as its default under node10
+      // resolution and only as a named export under "exports"-aware
+      // resolution; read both so the module works under either.
+      const mod = (await import("pdf-parse")) as unknown as {
+        default?: PdfParseFn;
+      };
+      pdfParse = mod.default ?? (mod as unknown as PdfParseFn);
       } catch {
         throw new Error("pdf-parse not available");
       }
