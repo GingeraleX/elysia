@@ -77,6 +77,29 @@ export function sseBody(pieces: string[]): ReadableStream<Uint8Array> {
   });
 }
 
+/** SSE that delivers the pieces and then stalls, never closing the stream. */
+export function stallingBody(pieces: string[], signal?: AbortSignal): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start(controller) {
+      for (const piece of pieces) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] })}\n\n`,
+          ),
+        );
+      }
+      // A real fetch stream rejects when its request is aborted; a fake that
+      // ignores the signal would leave the reader pending forever.
+      signal?.addEventListener("abort", () => {
+        controller.error(new DOMException("The operation timed out.", "TimeoutError"));
+      });
+    },
+    // pull() returns a promise that never settles: the reader waits, the idle
+    // timer fires, and the stage aborts its own request.
+  });
+}
+
 /**
  * Replace global fetch for the duration of a test. Returns the restore function
  * and the list of urls that were called.

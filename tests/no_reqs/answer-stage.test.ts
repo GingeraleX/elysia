@@ -10,6 +10,7 @@ import {
   noPresets,
   payloadOf,
   stubModel,
+  stallingBody,
 } from "./support/chat-turn-harness";
 
 const WS = { data: { request: { headers: new Headers() } } };
@@ -78,4 +79,34 @@ it("ends the turn with the model error when the provider fails", async () => {
   expect(err).toBeDefined();
   expect(String(payloadOf(err ?? {}).error)).toContain("temporarily unavailable");
   expect(rec.types()).not.toContain("text/end");
+});
+
+it("keeps the partial answer and appends the cut-short note when a stream stalls", async () => {
+  const { service } = makeService({ getTenantCollections: async () => [] });
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+    String(init?.body ?? "").includes('"stream":true')
+      ? new Response(stallingBody(["Partial ", "answer"], init?.signal ?? undefined), { status: 200, headers: { "content-type": "text/event-stream" } })
+      : Response.json({ choices: [{ message: { content: JSON.stringify({ tool: "text_response" }) } }] })) as typeof fetch;
+  restore = () => { globalThis.fetch = original; };
+
+  const rec = frameRecorder();
+  await runChatTurn({
+    ws: WS,
+    send: rec.send,
+    data: { user_id: "guest-fp", conversation_id: "c", query_id: "q", query: "hello", collection_names: [], tree_index: 0, locale: "en" },
+    weaviateService: service,
+    quotaStore: makeQuotaStore(1),
+    accountStatus: noAccount,
+    presetLookup: noPresets,
+    streamIdleTimeoutMs: 25,
+  });
+
+  const chunks = rec.frames.filter((f) => f.type === "text" && typeof f.stream_id === "string" && f.stream_end !== true);
+  const text = chunks.map(chunkText).join("");
+  expect(text).toContain("Partial answer");
+  expect(text).toContain("may be incomplete");
+  expect(rec.types()).toContain("text/end");
+  // The partial answer is persisted, note included.
+  expect(rec.frames.some((f) => f.type === "completed")).toBe(true);
 });

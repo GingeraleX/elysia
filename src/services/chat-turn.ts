@@ -76,6 +76,8 @@ export interface ChatTurnDeps {
    * graph runs, which is also what happens for a tenant with no presets.
    */
   presetLookup?: PresetLookup;
+  /** Stream idle timeout, lowered by tests to reach the cut-short path. */
+  streamIdleTimeoutMs?: number;
 }
 
 export async function runChatTurn({
@@ -86,6 +88,7 @@ export async function runChatTurn({
   quotaStore = createQuotaStore(),
   accountStatus = accounts.findStatusById,
   presetLookup = NO_AUTHORED_PRESETS,
+  streamIdleTimeoutMs,
 }: ChatTurnDeps): Promise<void> {
       // Legacy brain_context path — pre-existing pipeline that pre-fetches
       // Weaviate results client-side and sends them here for system-message building.
@@ -271,6 +274,7 @@ export async function runChatTurn({
         complexEndpoint: complexEp,
         messages: wsMsg,
         envRecords,
+        streamIdleTimeoutMs,
       });
       if (!answer.completed) return;
       const answeredAt = Date.now();

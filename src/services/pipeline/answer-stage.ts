@@ -23,6 +23,12 @@ export interface AnswerStageInput {
   messages: Messages;
   /** Records retrieved for this turn, used for the context log and budget. */
   envRecords: EnvRecord[];
+  /**
+   * How long a stream may stall between chunks before it is aborted. Tests set
+   * it low to exercise the cut-short path; production keeps the five minutes
+   * that a queued local stack needs.
+   */
+  streamIdleTimeoutMs?: number;
 }
 
 export type AnswerStageResult =
@@ -56,6 +62,7 @@ export async function streamAnswer(input: AnswerStageInput): Promise<AnswerStage
     complexEndpoint: complexEp,
     messages: wsMsg,
     envRecords,
+    streamIdleTimeoutMs = 120_000,
   } = input;
 
       // ── Call LLM with streaming — uses complex endpoint ──────────────────
@@ -178,7 +185,7 @@ export async function streamAnswer(input: AnswerStageInput): Promise<AnswerStage
         let buffer = "";
 
         for (;;) {
-          armLlmTimeout(120_000); // idle: only abort when the stream truly stalls
+          armLlmTimeout(streamIdleTimeoutMs); // idle: only abort when the stream truly stalls
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
