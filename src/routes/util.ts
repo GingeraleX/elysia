@@ -9,6 +9,7 @@ import type { WeaviateService } from "../weaviate/service";
 import { stripThinkingBlocks } from "../services/ingestion/ingestion-engine";
 import { detectLocale, getMessages, type Locale } from "../locales";
 import { logInfo } from "../services/pipeline-logger";
+import { STATUS_BY_CODE } from "../http/errors";
 
 /**
  * Native language names for the "Respond in <Language>" LLM instruction.
@@ -556,7 +557,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
         const languageInstruction = ` ${titleMsg.chat.respondInLanguage.replace("{language}", LOCALE_NATIVE_NAMES[resolvedLocale])}`;
 
         if (!messages || messages.length === 0) {
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return { title: "New Chat", error: "messages array required" };
         }
 
@@ -586,7 +587,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
         return { title: `Chat — ${dateStr}`, error: "" };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to generate title";
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { title: "New Chat", error: message };
       }
     }, {
@@ -608,7 +609,7 @@ export default function createUtilRoutes(app: Elysia, weaviateService?: Weaviate
         // here we at minimum reject requests with no token.
         const authHeader = headers?.authorization ?? "";
         if (!authHeader.startsWith("Bearer ")) {
-          set.status = 401;
+          set.status = STATUS_BY_CODE.unauthorized;
           return { error: "Unauthorized", timestamp: new Date().toISOString() };
         }
 

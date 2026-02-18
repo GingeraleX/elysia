@@ -37,12 +37,13 @@ import {
 } from "./config/defaults";
 import type { FrontendConfig } from "./config/defaults";
 
-import prisma from "./services/prisma";
 import { toWeaviateClassName } from "./services/collection-name-utils";
 import { plog, plogSection, fmtBytes, b64Bytes, logInfo } from "./services/pipeline-logger";
 import { detectLocale, getMessages } from "./locales";
 import { runChatTurn } from "./services/chat-turn";
 import { parseEnv } from "@enviria/contracts";
+import { STATUS_BY_CODE } from "./http/errors";
+import { accounts } from "./repositories/account-repository";
 
 // Validate the environment once, at startup. parseEnv checks every variable and
 // reports all problems together, so a malformed value cannot reach a handler.
@@ -111,7 +112,6 @@ const base = new Elysia()
     name: "jwt",
     secret: JWT_SECRET,
   }))
-  .decorate("prisma", prisma)
   .decorate("weaviateService", weaviateService);
 
 /** Application with cors, jwt and the data layer decorated: what route modules accept. */
@@ -130,16 +130,14 @@ export function createApp() {
   // USER INITIALIZATION
   // ============================================
 
-  .post("/init/user/:user_id", async ({ params, prisma, weaviateService, set }) => {
+  .post("/init/user/:user_id", async ({ params, weaviateService, set }) => {
     try {
       const { user_id } = params;
 
       logInfo(`\n🔧 INITIALIZING USER: ${user_id}`);
 
       // Check if user exists in PostgreSQL
-      const user = await prisma.user.findUnique({
-        where: { id: user_id },
-      });
+      const user = await accounts.findById(user_id);
 
       if (user) {
         logInfo(`✅ User found in PostgreSQL: ${user.email}`);
@@ -156,10 +154,7 @@ export function createApp() {
           
           if (!tenantId) {
             tenantId = `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-            await prisma.user.update({
-              where: { id: user_id },
-              data: { tenantId: tenantId },
-            });
+            await accounts.update(user_id, { tenantId: tenantId });
             logInfo(`✅ Updated PostgreSQL user with tenantId: ${tenantId}`);
           }
 
@@ -238,7 +233,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Initialization failed";
       console.error("[INIT] User initialization error:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return {
         success: false,
         error: message,
@@ -282,7 +277,7 @@ export function createApp() {
       // (handles fresh deployments, migrated users, or Weaviate data loss)
       if (!tenantId) {
         console.warn(`⚠️  getUserTenants empty for ${user_id}, falling back to PostgreSQL`);
-        const pgUser = await prisma.user.findUnique({ where: { id: user_id } });
+        const pgUser = await accounts.findById(user_id);
         if (pgUser?.tenantId) {
           tenantId = pgUser.tenantId;
           logInfo(`[init/tree] Resolved tenantId from PostgreSQL: ${tenantId}`);
@@ -299,7 +294,7 @@ export function createApp() {
 
       if (!tenantId) {
         console.warn(`⚠️  User has no tenants: ${user_id}`);
-        set.status = 401;
+        set.status = STATUS_BY_CODE.unauthorized;
         return {
           conversation_id: conversation_id,
           error: "User has no associated tenants",
@@ -328,10 +323,7 @@ export function createApp() {
         const token = extractToken(headers.authorization);
         const payload = token ? await verifyToken(token) : null;
         if (payload?.userId) {
-          const actor = await prisma.user.findUnique({
-            where: { id: payload.userId },
-            select: { id: true, role: true, status: true, tenantId: true },
-          });
+          const actor = await accounts.findByIdentity(payload.userId);
           if (actor) {
             viewer = {
               userId: actor.id,
@@ -371,7 +363,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to initialize tree";
       console.error("❌ Error initializing tree:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return {
         conversation_id: params.conversation_id,
         error: message,
@@ -513,7 +505,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get configs";
       console.error("❌ Error fetching configs:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, configs: [], warnings: [] };
     }
   })
@@ -549,7 +541,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get config";
       console.error("❌ Error fetching current config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { error: message, config: null, frontend_config: null };
     }
   })
@@ -562,7 +554,7 @@ export function createApp() {
 
       const loaded = await weaviateService.getTenantConfig(config_id);
       if (!loaded) {
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return { success: false, error: "Config not found", config: null, frontend_config: null, warnings: [] };
       }
 
@@ -571,7 +563,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get config";
       console.error("❌ Error fetching config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, config: null, frontend_config: null, warnings: [] };
     }
   })
@@ -584,7 +576,7 @@ export function createApp() {
 
       const loaded = await weaviateService.getTenantConfig(config_id);
       if (!loaded) {
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return { success: false, error: "Config not found", config: null, frontend_config: null, warnings: ["Config not found"] };
       }
 
@@ -593,13 +585,13 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load config";
       console.error("❌ Error loading config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, config: null, frontend_config: null, warnings: [message] };
     }
   })
 
   // Save/update config
-  .post("/user/config/:user_id/:config_id", async ({ params, body, weaviateService, prisma, set }) => {
+  .post("/user/config/:user_id/:config_id", async ({ params, body, weaviateService, set }) => {
     try {
       const { user_id } = params;
       let { config_id } = params;
@@ -614,14 +606,14 @@ export function createApp() {
       let userTenants = await weaviateService.getUserTenants(user_id);
 
       if (!userTenants || userTenants.length === 0) {
-        const user = await prisma.user.findUnique({ where: { id: user_id } });
+        const user = await accounts.findById(user_id);
         if (!user) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { success: false, error: "User not found", config: null, frontend_config: null, warnings: [] };
         }
         const tenantId = user.tenantId || `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         if (!user.tenantId) {
-          await prisma.user.update({ where: { id: user_id }, data: { tenantId } });
+          await accounts.update(user_id, { tenantId });
         }
         await weaviateService.createTenant(tenantId, user.name || user.email.split("@")[0], user.id);
         const adminRoleId = `role-admin-${tenantId}`;
@@ -631,7 +623,7 @@ export function createApp() {
       }
 
       if (!userTenants || userTenants.length === 0) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, error: "User has no tenants", config: null, frontend_config: null, warnings: [] };
       }
 
@@ -690,7 +682,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to save config";
       console.error("❌ Error saving config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, config: null, frontend_config: null, warnings: [] };
     }
   }, {
@@ -711,7 +703,7 @@ export function createApp() {
 
       const userTenants = await weaviateService.getUserTenants(user_id);
       if (!userTenants || userTenants.length === 0) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, error: "User has no tenants", config: null, frontend_config: null, warnings: [] };
       }
 
@@ -733,7 +725,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to create config";
       console.error("❌ Error creating config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, config: null, frontend_config: null, warnings: [] };
     }
   })
@@ -749,7 +741,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to delete config";
       console.error("❌ Error deleting config:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message, warnings: [message] };
     }
   })
@@ -762,7 +754,7 @@ export function createApp() {
 
       const userTenants = await weaviateService.getUserTenants(user_id);
       if (!userTenants || userTenants.length === 0) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { error: "User has no tenants" };
       }
 
@@ -771,7 +763,7 @@ export function createApp() {
       const defaultMeta = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
 
       if (!defaultMeta?.uuid) {
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return { error: "No config found for user" };
       }
 
@@ -785,7 +777,7 @@ export function createApp() {
       return { error: "" };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to update frontend config";
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { error: message };
     }
   }, {
@@ -833,7 +825,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to get saved trees";
       console.error("❌ Error fetching saved trees:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { trees: {}, error: message };
     }
   })
@@ -851,7 +843,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load tree";
       console.error("❌ Error loading tree:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { rebuild: [], error: message };
     }
   })
@@ -868,7 +860,7 @@ export function createApp() {
       const tenantId = await weaviateService.resolveTenantForUser(user_id);
 
       if (!tenantId) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { error: "User has no associated tenants" };
       }
 
@@ -885,7 +877,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to save tree";
       console.error("❌ Error saving tree:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { error: message };
     }
   })
@@ -903,7 +895,7 @@ export function createApp() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to delete tree";
       console.error("❌ Error deleting tree:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { error: message };
     }
   })
@@ -1008,7 +1000,7 @@ export function createApp() {
         timestamp: new Date().toISOString(),
       };
     } catch (error) {
-      set.status = 503;
+      set.status = STATUS_BY_CODE.unavailable;
       return {
         success: false,
         status: "unhealthy",
@@ -1061,7 +1053,7 @@ export function createApp() {
       // the socket wiring — JSON framing, the disconnect-safe `send`, heartbeat
       // and close — while the domain pipeline (routing, graph/edge protocol,
       // tools, streaming answer, title, persistence) lives in services/chatTurn.
-      await runChatTurn({ ws, send, data, weaviateService });
+      await runChatTurn({ ws, send, data, weaviateService, presetLookup: presetLookupFor(weaviateService) });
     },
     close(ws) {
       // Clear heartbeat timer to prevent memory leak
@@ -1101,10 +1093,7 @@ export function createApp() {
       // extraction pipeline: one document is hundreds of model calls.
       const ingestActor = String(data?.user_id ?? "");
       if (ingestActor) {
-        const actor = await prisma.user.findUnique({
-          where: { id: ingestActor },
-          select: { status: true },
-        });
+        const actor = await accounts.findStatusById(ingestActor);
         const actorStatus = actor ? String(actor.status || "").toUpperCase() : "";
         if (!actor || actorStatus !== "APPROVED") {
           plog("INGEST_BLOCKED", { user_id: ingestActor, status: actorStatus || "guest" }, "warn");
@@ -1156,7 +1145,7 @@ export function createApp() {
         if (ingest_user_id) {
           // Step 1: Postgres is the fastest and most reliable source for tenantId
           try {
-            const pgUser = await prisma.user.findUnique({ where: { id: ingest_user_id } });
+            const pgUser = await accounts.findById(ingest_user_id);
             if (pgUser?.tenantId) {
               resolvedTenantId = pgUser.tenantId;
               logInfo(`[WS process_collection] Resolved tenantId from Postgres: ${resolvedTenantId}`);

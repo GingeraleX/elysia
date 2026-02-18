@@ -4,7 +4,7 @@
  */
 
 import weaviate from "weaviate-ts-client";
-import type { WeaviateClient, WhereFilter, Property } from "weaviate-ts-client";
+import type { WeaviateClient, Property } from "weaviate-ts-client";
 import { WEAVIATE_CLASSES } from "./schemas";
 import type {
   BackendConfig,
@@ -16,6 +16,9 @@ import {
   defaultSettings
 } from "../config/defaults";
 import { logInfo } from "../services/pipeline-logger";
+import { CollectionRepository } from "./collection-repository";
+import { ConversationRepository } from "./conversation-repository";
+import { TenantRepository } from "./tenant-repository";
 
 /**
  * Owner of the nightly showcase fixtures.
@@ -28,15 +31,9 @@ import { logInfo } from "../services/pipeline-logger";
  * at the top of their sidebar. Non-UUID on purpose — the nightly reset treats it
  * as a guest and removes it, so stale fixtures never accumulate.
  */
-const SHOWCASE_FIXTURE_USER_ID = process.env.SHOWCASE_SEED_USER_ID?.trim() || "7b41d9c2f0a84e63b5d1c8a2e9f47036";
 
-const UUID_USER_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Real accounts have UUID ids; guests and the fixture owner are 32-hex device ids. */
-function isGuestIdentity(userId: string): boolean {
-  const id = String(userId ?? "").trim();
-  return id.length > 0 && !UUID_USER_RE.test(id) && id !== SHOWCASE_FIXTURE_USER_ID;
-}
 
 /** Lower-cased message of an unknown thrown value, for retry classification. */
 function errorMessage(error: unknown): string {
@@ -58,7 +55,7 @@ interface WeaviateAdditional {
 }
 
 /** A property definition inside a Weaviate class schema. */
-interface SchemaProperty {
+export interface SchemaProperty {
   name: string;
   dataType?: string | string[];
   tokenization?: string;
@@ -67,7 +64,7 @@ interface SchemaProperty {
 }
 
 /** A Weaviate class as the schema API really returns it (properties is an array). */
-interface SchemaClass {
+export interface SchemaClass {
   class?: string;
   name?: string;
   description?: string;
@@ -97,13 +94,13 @@ interface ExportedObject {
 }
 
 /** A data object row read back from a GraphQL Get. */
-interface WeaviateDataObject {
+export interface WeaviateDataObject {
   _additional?: WeaviateAdditional;
   [key: string]: unknown;
 }
 
 /** A stored Collection registry row. */
-interface CollectionRow {
+export interface CollectionRow {
   uuid?: string;
   tenant_id?: string;
   name: string;
@@ -122,7 +119,7 @@ interface CollectionRow {
 }
 
 /** A stored Tenant row. */
-interface TenantRow {
+export interface TenantRow {
   uuid?: string;
   name?: string;
   owner_user_id?: string;
@@ -131,7 +128,7 @@ interface TenantRow {
 }
 
 /** A UserTenantRole membership row; tenant_id is always present at runtime. */
-interface UserTenantRoleRow {
+export interface UserTenantRoleRow {
   uuid?: string;
   user_id?: string;
   tenant_id: string;
@@ -154,7 +151,7 @@ interface TenantConfigRow {
 }
 
 /** A stored Conversation row (matches the shape diagnostics.ts consumes). */
-interface ConversationRow {
+export interface ConversationRow {
   uuid: string;
   user_id: string;
   tenant_id?: string | null;
@@ -166,7 +163,7 @@ interface ConversationRow {
 }
 
 /** One turn of a stored conversation transcript. */
-interface Turn {
+export interface Turn {
   query_id?: string;
   role?: string;
   type?: string;
@@ -183,7 +180,7 @@ interface Turn {
 }
 
 /** A stored Analysis (collection metadata) row. */
-interface AnalysisRow {
+export interface AnalysisRow {
   uuid?: string;
   collection_id?: string;
   tenant_id?: string;
@@ -210,7 +207,7 @@ interface FeedbackRow {
 }
 
 /** The Analysis-derived metadata blob returned to the Data Dashboard. */
-interface CollectionMetadata {
+export interface CollectionMetadata {
   name: string;
   fields: Record<string, unknown>;
   mappings: Record<string, Record<string, string>>;
@@ -243,7 +240,7 @@ interface FeedbackListItem {
 }
 
 /** A leaf or compound filter as sent by the Data page. */
-interface FilterConfig {
+export interface FilterConfig {
   type?: string;
   filters?: FilterConfig[];
   property?: string;
@@ -254,10 +251,10 @@ interface FilterConfig {
 }
 
 /** A Weaviate GraphQL where-clause built from a FilterConfig. */
-type WhereClause = Record<string, unknown>;
+export type WhereClause = Record<string, unknown>;
 
 /** Config passed to createDocument to resolve the target collection. */
-interface DocumentConfig {
+export interface DocumentConfig {
   weaviateCollectionName?: string;
   weaviateTenancyField?: string;
   [key: string]: unknown;
@@ -268,6 +265,12 @@ export class WeaviateService {
   private weaviateUrl: string;
   /** Guests whose showcase rows are being written right now (two tabs, one seed). */
   private showcaseSeeding = new Set<string>();
+  /** Tenant aggregate, behind one narrow port. */
+  private readonly tenants: TenantRepository;
+  /** Conversation aggregate, behind the same narrow port. */
+  private readonly conversations: ConversationRepository;
+  /** Collection aggregate. */
+  private readonly collections: CollectionRepository;
 
   constructor(weaviateUrl?: string, client?: WeaviateClient) {
     // Prefer explicit arg, then WEAVIATE_URL env, then WEAVIATE_HOST env, then fallback
@@ -287,6 +290,19 @@ export class WeaviateService {
         scheme: this.weaviateUrl.startsWith("https") ? "https" : "http",
         host: this.weaviateUrl.replace(/^https?:\/\//, ""),
       });
+
+    this.tenants = new TenantRepository({
+      client: this.client,
+      retry: (fn) => this.retryOperation(fn),
+    });
+    this.conversations = new ConversationRepository({
+      client: this.client,
+      retry: (fn) => this.retryOperation(fn),
+    });
+    this.collections = new CollectionRepository({
+      client: this.client,
+      retry: (fn) => this.retryOperation(fn),
+    });
   }
 
   /**
@@ -497,128 +513,24 @@ export class WeaviateService {
   /**
    * Create a tenant in Weaviate
    */
-  async createTenant(id: string, name: string, ownerUserId: string): Promise<void> {
-    await this.client.data
-      .creator()
-      .withClassName("Tenant")
-      .withProperties({
-        uuid: id,
-        name,
-        owner_user_id: ownerUserId,
-        created_at: new Date().toISOString(),
-      })
-      .do();
+  async createTenant(id: string, name: string, ownerUserId: string) {
+    return this.tenants.createTenant(id, name, ownerUserId);
   }
-
-  /**
-   * Create a role for a tenant
-   */
-  async createRole(
-    id: string,
-    tenantId: string,
-    name: string,
-    permissions: string[]
-  ): Promise<void> {
-    await this.client.data
-      .creator()
-      .withClassName("Role")
-      .withProperties({
-        uuid: id,
-        tenant_id: tenantId,
-        name,
-        permissions: permissions,  // Pass array directly, not stringified
-        created_at: new Date().toISOString(),
-      })
-      .do();
+  async createRole( id: string, tenantId: string, name: string, permissions: string[] ) {
+    return this.tenants.createRole(id, tenantId, name, permissions);
   }
-
-  /**
-   * Assign user to tenant with role
-   */
-  async assignUserToTenant(
-    userId: string,
-    tenantId: string,
-    roleId: string
-  ): Promise<void> {
-    const uuid = `${userId}-${tenantId}`;
-    await this.client.data
-      .creator()
-      .withClassName("UserTenantRole")
-      .withProperties({
-        uuid,
-        user_id: userId,
-        tenant_id: tenantId,
-        role_id: roleId,
-        assigned_at: new Date().toISOString(),
-      })
-      .do();
+  async assignUserToTenant( userId: string, tenantId: string, roleId: string ) {
+    return this.tenants.assignUserToTenant(userId, tenantId, roleId);
   }
-
-  /**
-   * Look up the registry row for a data class inside one tenant.
-   * Returns the oldest row when history left duplicates behind, or null.
-   */
   async findCollectionMetadata(
     weaviateCollectionName: string,
     tenantId: string
   ): Promise<CollectionRow | null> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["weaviate_collection_name"], operator: "Equal", valueString: weaviateCollectionName },
-            { path: ["tenant_id"], operator: "Equal", valueString: tenantId },
-          ],
-        })
-        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status embedder_provider embedder_model metadata_json created_at _additional { id }")
-        .do();
-
-      const rows = (result.data?.Get?.Collection || []) as CollectionRow[];
-      if (rows.length === 0) return null;
-
-      rows.sort((a, b) =>
-        String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
-      );
-      return rows[0];
-    });
+    return this.collections.findCollectionMetadata(weaviateCollectionName, tenantId);
   }
-
-  /**
-   * Registry row for a collection, by Weaviate class name alone.
-   *
-   * findCollectionMetadata() needs the tenant id up front, which is exactly the
-   * thing callers sometimes don't have (the Data Dashboard button knows the user,
-   * not the tenant). The row carries `tenant_id`/`owner_user_id`, so reading it
-   * here is how the owning tenant gets discovered.
-   */
   async getCollectionRegistryEntry(weaviateCollectionName: string): Promise<CollectionRow | null> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          path: ["weaviate_collection_name"],
-          operator: "Equal",
-          valueString: weaviateCollectionName,
-        })
-        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status metadata_json created_at _additional { id }")
-        .do();
-
-      const rows = (result.data?.Get?.Collection || []) as CollectionRow[];
-      if (rows.length === 0) return null;
-      rows.sort((a, b) =>
-        String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
-      );
-      return rows[0];
-    });
+    return this.collections.getCollectionRegistryEntry(weaviateCollectionName);
   }
-
-  /**
-   * Create collection metadata
-   */
   async createCollectionMetadata(collection: {
     id: string;
     tenant_id: string;
@@ -630,109 +542,14 @@ export class WeaviateService {
     vector_field: string;
     metadata_json?: string;
   }): Promise<void> {
-    return this.retryOperation(async () => {
-      logInfo(`   [Weaviate] Creating Collection object:`);
-      logInfo(`      ID: ${collection.id}`);
-      logInfo(`      Name: ${collection.name}`);
-      logInfo(`      Tenant: ${collection.tenant_id}`);
-      logInfo(`      Owner: ${collection.owner_user_id}`);
-      logInfo(`      Embedder: ${collection.embedder_provider}/${collection.embedder_model}`);
-      
-      const result = await this.client.data
-        .creator()
-        .withClassName("Collection")
-        .withProperties({
-          uuid: collection.id,
-          tenant_id: collection.tenant_id,
-          name: collection.name,
-          weaviate_collection_name: collection.weaviate_collection_name,
-          owner_user_id: collection.owner_user_id,
-          record_count: 0,
-          embedder_provider: collection.embedder_provider,
-          embedder_model: collection.embedder_model,
-          vector_field: collection.vector_field,
-          status: "analyzed",
-          ...(collection.metadata_json ? { metadata_json: collection.metadata_json } : {}),
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .do();
-      
-      logInfo(`   [Weaviate] Collection object created with ID: ${result.id}`);
-    });
+    return this.collections.createCollectionMetadata(collection);
   }
-
-  /**
-   * Update collection metadata (e.g., record count)
-   */
   async updateCollectionRecordCount(collectionId: string, recordCount: number): Promise<void> {
-    try {
-      // Get collection to find its Weaviate object ID
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          path: ["uuid"],
-          operator: "Equal",
-          valueString: collectionId,
-        })
-        .withFields("_additional { id }")
-        .do();
-
-      const collection = result.data?.Get?.Collection?.[0];
-      
-      if (collection?._additional?.id) {
-        // Use merger (PATCH) not updater (PUT) — updater replaces ALL properties,
-        // which would wipe tenant_id, name, etc. and make the collection invisible.
-        await this.client.data
-          .merger()
-          .withClassName("Collection")
-          .withId(collection._additional.id)
-          .withProperties({
-            record_count: recordCount,
-            updated_at: new Date().toISOString(),
-          })
-          .do();
-      }
-    } catch (error) {
-      console.warn(`Failed to update collection record count: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+    return this.collections.updateCollectionRecordCount(collectionId, recordCount);
   }
-
-  /**
-   * Update Collection.status and optionally record_count for a given collection name
-   */
   async updateCollectionStatus(collectionName: string, status: string): Promise<void> {
-    try {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          path: ["weaviate_collection_name"],
-          operator: "Equal",
-          valueString: collectionName,
-        })
-        .withFields("_additional { id }")
-        .withLimit(1)
-        .do();
-
-      const obj = result.data?.Get?.Collection?.[0];
-      if (obj?._additional?.id) {
-        await this.client.data
-          .merger()
-          .withClassName("Collection")
-          .withId(obj._additional.id)
-          .withProperties({ status, updated_at: new Date().toISOString() })
-          .do();
-      }
-    } catch (error) {
-      console.warn(`Failed to update collection status: ${error instanceof Error ? error.message : error}`);
-    }
+    return this.collections.updateCollectionStatus(collectionName, status);
   }
-
-  /**
-   * Store analysis results
-   */
   async storeAnalysis(analysis: {
     id: string;
     collection_id: string;
@@ -796,184 +613,21 @@ export class WeaviateService {
   /**
    * Get tenant data
    */
-  async getTenant(tenantId: string): Promise<TenantRow | undefined> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Tenant")
-        .withWhere({
-          path: ["uuid"],
-          operator: "Equal",
-          valueString: tenantId,
-        })
-        .withFields("uuid name owner_user_id created_at")
-        .do();
-
-      return result.data?.Get?.Tenant?.[0] as TenantRow | undefined;
-    });
+  async getTenant(tenantId: string) {
+    return this.tenants.getTenant(tenantId);
   }
-
-  /**
-   * Get user's tenants (via UserTenantRole)
-   */
-  async getUserTenants(userId: string): Promise<UserTenantRoleRow[]> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("UserTenantRole")
-        .withWhere({
-          path: ["user_id"],
-          operator: "Equal",
-          valueString: userId,
-        })
-        .withFields("uuid user_id tenant_id role_id assigned_at")
-        .do();
-
-      return (result.data?.Get?.UserTenantRole || []) as UserTenantRoleRow[];
-    });
+  async getUserTenants(userId: string) {
+    return this.tenants.getUserTenants(userId);
   }
-
-  /**
-   * Resolve the tenant whose collections guest mode shows.
-   *
-   * `GUEST_TENANT_ID` wins when set; otherwise the tenant owning the most
-   * registered collections is used, falling back to the first tenant. This lets
-   * the demo corpus be picked automatically without touching the frontend.
-   */
-  async getShowcaseTenantId(): Promise<string | null> {
-    const configured = process.env.GUEST_TENANT_ID?.trim();
-    if (configured) return configured;
-
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withFields("tenant_id")
-        .withLimit(10_000)
-        .do();
-
-      const counts = new Map<string, number>();
-      for (const row of (result.data?.Get?.Collection || []) as CollectionRow[]) {
-        const tenantId = row.tenant_id;
-        if (!tenantId) continue;
-        counts.set(tenantId, (counts.get(tenantId) ?? 0) + 1);
-      }
-
-      let best: string | null = null;
-      let bestCount = 0;
-      for (const [tenantId, count] of counts) {
-        if (count > bestCount) {
-          best = tenantId;
-          bestCount = count;
-        }
-      }
-      if (best) return best;
-
-      const tenants = await this.client.graphql
-        .get()
-        .withClassName("Tenant")
-        .withFields("uuid")
-        .withLimit(1)
-        .do();
-      return (tenants.data?.Get?.Tenant?.[0]?.uuid as string) ?? null;
-    });
+  async getShowcaseTenantId() {
+    return this.tenants.getShowcaseTenantId();
   }
-
-  /**
-   * Resolve the tenant a request should read and write under.
-   *
-   * Members get their own tenant. A guest has only a device fingerprint, which
-   * is in no UserTenantRole, so it falls back to the showcase tenant — the same
-   * tenant whose collections guest mode browses. Guest writes stay scoped to
-   * that tenant and keyed by the fingerprint, so one visitor never sees another
-   * visitor's conversations.
-   */
-  async resolveTenantForUser(userId: string): Promise<string | null> {
-    const tenants = await this.getUserTenants(userId);
-    if (tenants && tenants.length > 0) return tenants[0].tenant_id;
-    return this.getShowcaseTenantId();
+  async resolveTenantForUser(userId: string) {
+    return this.tenants.resolveTenantForUser(userId);
   }
-
-  /**
-   * Get collections for tenant
-   */
   async getTenantCollections(tenantId: string): Promise<CollectionRow[]> {
-    return this.retryOperation(async () => {
-      logInfo(`   [Weaviate] Querying Collection class for tenant: ${tenantId}`);
-      
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          path: ["tenant_id"],
-          operator: "Equal",
-          valueString: tenantId,
-        })
-        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status embedder_provider embedder_model metadata_json created_at _additional { id }")
-        .do();
-
-      const collections = (result.data?.Get?.Collection || []) as CollectionRow[];
-      logInfo(`   [Weaviate] Query result: ${collections.length} collections found`);
-      
-      if (collections.length > 0) {
-        logInfo(`   [Weaviate] Collections:`, collections.map((c) => ({
-          name: c.name,
-          tenant_id: c.tenant_id,
-          uuid: c.uuid
-        })));
-      }
-
-      // Enrich each collection with a live object count from the actual data class.
-      // The stored record_count is often 0 because the update-after-import silently
-      // fails (tokenization mismatch on the uuid field lookup in updateCollectionRecordCount).
-      // A live Aggregate query is the only reliable source of truth.
-      const enriched = await Promise.all(
-        collections.map(async (col) => {
-          const dataClassName = col.weaviate_collection_name || col.name;
-          if (!dataClassName) return col;
-
-          try {
-            const aggResult = await this.client.graphql
-              .aggregate()
-              .withClassName(dataClassName)
-              .withFields("meta { count }")
-              .do();
-
-            const liveCount: number =
-              aggResult?.data?.Aggregate?.[dataClassName]?.[0]?.meta?.count ?? col.record_count ?? 0;
-
-            // Patch the stale stored count in the background (fire-and-forget)
-            if (liveCount !== (col.record_count ?? 0) && col._additional?.id) {
-              this.client.data
-                .merger()
-                .withClassName("Collection")
-                .withId(col._additional.id)
-                .withProperties({
-                  record_count: liveCount,
-                  updated_at: new Date().toISOString(),
-                })
-                .do()
-                .catch((e: unknown) =>
-                  console.warn(`[getTenantCollections] Failed to patch record_count for ${dataClassName}:`, e)
-                );
-            }
-
-            return { ...col, record_count: liveCount };
-          } catch {
-            // Data class not found or aggregate failed — keep stored count
-            return col;
-          }
-        })
-      );
-
-      return enriched;
-    });
+    return this.collections.getTenantCollections(tenantId);
   }
-
-  /**
-   * Clear the is_default flag on all configs for a tenant except the given configId.
-   * Call this before setting a new default to ensure only one config is default at a time.
-   */
   async clearDefaultConfigs(tenantId: string, exceptConfigId: string): Promise<void> {
     return this.retryOperation(async () => {
       const configs = await this.getTenantConfigs(tenantId);
@@ -1161,256 +815,41 @@ export class WeaviateService {
   // CONVERSATION / TREE MANAGEMENT
   // ============================================
 
-  /**
-   * Get all saved conversations (trees) for a user
-   * Returns a map of conversation_id -> { title, last_update_time }
-   */
   async getSavedTrees(userId: string, tenantId: string): Promise<Record<string, { title: string; last_update_time: string }>> {
-    const trees = await this.readSavedTrees(userId, tenantId);
-
-    // A visitor lands here with nothing of their own. Copy the nightly demo in
-    // rather than leaving the sidebar empty, and read the list back so the
-    // copies are returned by this same call.
-    if (Object.keys(trees).length > 0 || !isGuestIdentity(userId)) return trees;
-
-    const seeded = await this.seedShowcaseForGuest(userId, tenantId).catch((err) => {
-      console.warn("[showcase] seeding failed — guest sees an empty list:", err instanceof Error ? err.message : err);
-      return false;
-    });
-    return seeded ? this.readSavedTrees(userId, tenantId) : trees;
+    return this.conversations.getSavedTrees(userId, tenantId);
   }
 
-  private async readSavedTrees(userId: string, tenantId: string): Promise<Record<string, { title: string; last_update_time: string }>> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["user_id"], operator: "Equal", valueString: userId },
-            { path: ["tenant_id"], operator: "Equal", valueString: tenantId },
-          ],
-        })
-        .withFields("uuid title last_update_time")
-        .do();
-
-      const conversations = result.data?.Get?.Conversation || [];
-      const trees: Record<string, { title: string; last_update_time: string }> = {};
-
-      for (const conv of conversations) {
-        trees[conv.uuid] = {
-          title: conv.title || "Untitled",
-          last_update_time: conv.last_update_time || new Date().toISOString(),
-        };
-      }
-
-      return trees;
-    });
-  }
-
-  /**
-   * Copy the showcase fixtures into a guest's own history.
-   *
-   * Copies rather than shared rows: a shared row would be stolen by the first
-   * guest who keeps chatting (saveTree replaces by conversation id), and would
-   * show up as somebody else's history to everyone else. After copying, the
-   * guest owns normal rows — rename, delete, continue, and the nightly reset
-   * wipes them like any other guest conversation.
-   */
-  private async seedShowcaseForGuest(userId: string, tenantId: string): Promise<boolean> {
-    if (this.showcaseSeeding.has(userId)) return false;
-    this.showcaseSeeding.add(userId);
-
-    try {
-      const fixtures = (
-        await this.listConversations({ tenantId, userId: SHOWCASE_FIXTURE_USER_ID, limit: 50 })
-      ).filter((row) => Array.isArray(row?.tree_data) || String(row?.tree_data ?? "[]").trim() !== "[]");
-
-      if (fixtures.length === 0) return false;
-
-      for (const fixture of fixtures) {
-        const turns = this.cloneTurns(fixture.tree_data);
-        if (turns.length === 0) continue;
-        await this.createConversationRow({
-          conversationId: crypto.randomUUID(),
-          userId,
-          tenantId,
-          title: fixture.title || "Conversation",
-          turns,
-          // Keep the fixture's timestamps so the empty conversation below stays
-          // the most recent entry — the app opens the newest conversation.
-          createdAt: fixture.created_at || new Date().toISOString(),
-          lastUpdateTime: fixture.last_update_time || new Date().toISOString(),
-        });
-      }
-
-      const now = new Date().toISOString();
-      await this.createConversationRow({
-        conversationId: crypto.randomUUID(),
-        userId,
-        tenantId,
-        title: "New Conversation",
-        turns: [],
-        createdAt: now,
-        lastUpdateTime: now,
-      });
-
-      logInfo(`[showcase] seeded ${fixtures.length} demo conversations + empty chat for guest ${userId.slice(0, 8)}…`);
-      return true;
-    } finally {
-      this.showcaseSeeding.delete(userId);
-    }
-  }
-
-  /** Deep-enough copy of a transcript: fresh query ids, everything else verbatim. */
-  private cloneTurns(raw: unknown): Turn[] {
-    let parsed: unknown = raw;
-    if (typeof raw === "string") {
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        return [];
-      }
-    }
-    if (!Array.isArray(parsed)) return [];
-
-    const ids = new Map<string, string>();
-    return (parsed as unknown[]).map((turn) => {
-      if (!turn || typeof turn !== "object") return turn as Turn;
-      const record = turn as Turn;
-      const oldId = String(record.query_id ?? "");
-      if (!oldId) return { ...record };
-      if (!ids.has(oldId)) ids.set(oldId, crypto.randomUUID());
-      // The prompt and its answer share one query id; a vote is joined on it.
-      return { ...record, query_id: ids.get(oldId) };
-    });
-  }
-
-  /** Create a conversation row with explicit timestamps (saveTree stamps "now"). */
-  private async createConversationRow(row: {
-    conversationId: string;
-    userId: string;
-    tenantId: string;
-    title: string;
-    turns: unknown[];
-    createdAt: string;
-    lastUpdateTime: string;
-  }): Promise<void> {
-    await this.client.data
-      .creator()
-      .withClassName("Conversation")
-      .withProperties({
-        uuid: row.conversationId,
-        user_id: row.userId,
-        tenant_id: row.tenantId,
-        title: row.title,
-        tree_data: JSON.stringify(row.turns),
-        last_update_time: row.lastUpdateTime,
-        created_at: row.createdAt,
-      })
-      .do();
-  }
-
-  /**
-   * List stored conversations for diagnostics (all tenants by default).
-   *
-   * Unlike getSavedTrees (which is scoped to one user and returns metadata
-   * only), this returns the raw transcripts so the audit can tell whether a
-   * turn still carries the metadata the flow view rebuilds from.
-   */
   async listConversations(opts: {
     tenantId?: string;
     userId?: string;
     limit?: number;
   } = {}): Promise<ConversationRow[]> {
-    const operands: WhereFilter[] = [];
-    if (opts.tenantId) {
-      operands.push({ path: ["tenant_id"], operator: "Equal", valueString: opts.tenantId });
-    }
-    if (opts.userId) {
-      operands.push({ path: ["user_id"], operator: "Equal", valueString: opts.userId });
-    }
-
-    let query = this.client.graphql.get().withClassName("Conversation");
-    if (operands.length === 1) query = query.withWhere(operands[0]);
-    else if (operands.length > 1) query = query.withWhere({ operator: "And", operands });
-
-    const result = await query
-      .withFields("uuid user_id tenant_id title last_update_time tree_data")
-      .withLimit(Math.min(opts.limit ?? 200, 5000))
-      .do();
-
-    return (result.data?.Get?.Conversation ?? []) as ConversationRow[];
+    return this.conversations.listConversations(opts);
   }
 
-  /**
-   * Title + transcript in one round-trip.
-   *
-   * The chat pipeline needs both before it can write a turn: the title to keep
-   * it stable across turns (rather than renaming the conversation after every
-   * message) and the transcript to append to.
-   */
   async loadConversationMeta(
     userId: string,
     conversationId: string
   ): Promise<{ title: string; rebuild: Turn[] }> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["uuid"], operator: "Equal", valueString: conversationId },
-            { path: ["user_id"], operator: "Equal", valueString: userId },
-          ],
-        })
-        .withFields("title tree_data")
-        .do();
-
-      const conv = result.data?.Get?.Conversation?.[0];
-      if (!conv) return { title: "", rebuild: [] };
-
-      let rebuild: Turn[] = [];
-      try {
-        const parsed = JSON.parse(conv.tree_data || "[]");
-        rebuild = Array.isArray(parsed) ? (parsed as Turn[]) : [];
-      } catch {
-        rebuild = [];
-      }
-      return { title: conv.title || "", rebuild };
-    });
+    return this.conversations.loadConversationMeta(userId, conversationId);
   }
 
-  /**
-   * Load a single conversation tree by conversation ID
-   * Returns the rebuild data (array of messages)
-   */
   async loadTree(userId: string, conversationId: string): Promise<Turn[]> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["uuid"], operator: "Equal", valueString: conversationId },
-            { path: ["user_id"], operator: "Equal", valueString: userId },
-          ],
-        })
-        .withFields("uuid user_id title tree_data _additional { id }")
-        .do();
+    return this.conversations.loadTree(userId, conversationId);
+  }
 
-      const conv = result.data?.Get?.Conversation?.[0];
-      if (!conv) return [];
+  async saveTree(
+    conversationId: string,
+    userId: string,
+    tenantId: string,
+    title: string,
+    treeData: unknown[]
+  ): Promise<void> {
+    return this.conversations.saveTree(conversationId, userId, tenantId, title, treeData);
+  }
 
-      try {
-        return JSON.parse(conv.tree_data || "[]") as Turn[];
-      } catch {
-        return [];
-      }
-    });
+  async deleteTree(userId: string, conversationId: string): Promise<void> {
+    return this.conversations.deleteTree(userId, conversationId);
   }
 
   /**
@@ -1443,100 +882,6 @@ export class WeaviateService {
   /**
    * Save (create or update) a conversation tree
    */
-  async saveTree(
-    conversationId: string,
-    userId: string,
-    tenantId: string,
-    title: string,
-    treeData: unknown[]
-  ): Promise<void> {
-    return this.retryOperation(async () => {
-      // Check if conversation already exists
-      const existing = await this.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          path: ["uuid"],
-          operator: "Equal",
-          valueString: conversationId,
-        })
-        .withFields("tree_data _additional { id }")
-        .do();
-
-      const existingConv = existing.data?.Get?.Conversation?.[0];
-
-      // A title-only save (the inline rename sends an empty rebuild array) must
-      // not wipe the transcript: the evaluation view joins every vote back to
-      // these turns to show the prompt and the answer that was rated.
-      let nextTreeData = Array.isArray(treeData) ? treeData : [];
-      if (nextTreeData.length === 0 && existingConv?.tree_data) {
-        try {
-          const previous = JSON.parse(existingConv.tree_data);
-          if (Array.isArray(previous)) nextTreeData = previous;
-        } catch {
-          // Unreadable transcript — fall back to the empty array below
-        }
-      }
-
-      if (existingConv?._additional?.id) {
-        // Update: delete and recreate
-        await this.client.data
-          .deleter()
-          .withClassName("Conversation")
-          .withId(existingConv._additional.id)
-          .do()
-          .catch(() => {});
-      }
-
-      // Create
-      await this.client.data
-        .creator()
-        .withClassName("Conversation")
-        .withProperties({
-          uuid: conversationId,
-          user_id: userId,
-          tenant_id: tenantId,
-          title: title,
-          tree_data: JSON.stringify(nextTreeData),
-          last_update_time: new Date().toISOString(),
-          created_at: existingConv ? undefined : new Date().toISOString(),
-        })
-        .do();
-    });
-  }
-
-  /**
-   * Delete a conversation tree
-   */
-  async deleteTree(userId: string, conversationId: string): Promise<void> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["uuid"], operator: "Equal", valueString: conversationId },
-            { path: ["user_id"], operator: "Equal", valueString: userId },
-          ],
-        })
-        .withFields("_additional { id }")
-        .do();
-
-      const conv = result.data?.Get?.Conversation?.[0];
-      if (conv?._additional?.id) {
-        await this.client.data
-          .deleter()
-          .withClassName("Conversation")
-          .withId(conv._additional.id)
-          .do();
-      }
-    });
-  }
-
-  // ============================================
-  // COLLECTION DATA ACCESS (view, object, metadata)
-  // ============================================
 
   /**
    * Build a Weaviate where-filter from a filter_config object.
@@ -1545,70 +890,6 @@ export class WeaviateService {
    * Supported leaf operators: equal, not_equal, greater_than, less_than,
    * greater_or_equal, less_or_equal, contains, not_contains
    * Compound: { type: "all" | "any", filters: [...] }
-   */
-  private buildFilterClause(filterConfig: unknown): WhereClause | null {
-    if (!filterConfig) return null;
-    const cfg = filterConfig as FilterConfig;
-
-    // Compound filter: { type: "all" | "any", filters: [...] }
-    if (cfg.type === "all" || cfg.type === "any") {
-      const operator = cfg.type === "all" ? "And" : "Or";
-      const operands = (cfg.filters || [])
-        .map((f) => this.buildFilterClause(f))
-        .filter((clause): clause is WhereClause => clause !== null);
-      if (operands.length === 0) return null;
-      if (operands.length === 1) return operands[0];
-      return { operator, operands };
-    }
-
-    // Leaf filter: { property, operator, value }. The frontend's Filter type
-    // spells the target `field`, so accept both names.
-    const { property: rawProperty, field, operator: op, value } = cfg;
-    const property = rawProperty ?? field;
-    if (!property || !op) return null;
-
-    const isNumeric = typeof value === "number";
-    const valueKey = isNumeric ? "valueNumber" : "valueString";
-    const valueVal = isNumeric ? value : String(value ?? "");
-
-    switch (op) {
-      case "equal":
-        return { path: [property], operator: "Equal", [valueKey]: valueVal };
-      case "not_equal":
-        return { path: [property], operator: "NotEqual", [valueKey]: valueVal };
-      case "greater_than":
-        return { path: [property], operator: "GreaterThan", [valueKey]: valueVal };
-      case "less_than":
-        return { path: [property], operator: "LessThan", [valueKey]: valueVal };
-      case "greater_or_equal":
-      case "greater_than_or_equal":
-        return { path: [property], operator: "GreaterThanEqual", [valueKey]: valueVal };
-      case "less_or_equal":
-      case "less_than_or_equal":
-        return { path: [property], operator: "LessThanEqual", [valueKey]: valueVal };
-      case "contains":
-        // Weaviate "Like" supports wildcard matching — wrap value in wildcards
-        return { path: [property], operator: "Like", valueString: `*${String(value ?? "")}*` };
-      case "not_contains":
-        // Negate a Like filter using an outer Not (Not is an operator in Weaviate v3 GraphQL)
-        return {
-          operator: "And",
-          operands: [
-            { path: [property], operator: "Like", valueString: `*${String(value ?? "")}*` },
-          ].map((f) => ({ ...f, negate: true })),
-        };
-      case "is_empty":
-      case "is_not_empty":
-        // Not supported by Weaviate v3 TS GraphQL client — skip silently
-        return null;
-      default:
-        return null;
-    }
-  }
-
-  /**
-   * Get paginated data from any Weaviate collection
-   * Mirrors: elysia/util/collection.py paginated_collection()
    */
   async getPaginatedCollectionData(opts: {
     collection_name: string;
@@ -1619,91 +900,8 @@ export class WeaviateService {
     ascending?: boolean;
     filter_config?: unknown;
   }): Promise<{ properties: Record<string, string>; items: unknown[] }> {
-    return this.retryOperation(async () => {
-      const { collection_name, page_size = 20, page_number = 1, query = "", filter_config } = opts;
-      const offset = (page_number - 1) * page_size;
-
-      // Get schema to know field names and their types
-      let schemaProps: string[] = [];
-      // Only single-value text properties are valid for BM25 keyword search.
-      // Including non-text fields (numbers, text[], int[]) causes Weaviate to
-      // return a query error that is silently caught, resulting in 0 records
-      // and the LLM receiving no context to answer questions from the collection.
-      let textOnlyProps: string[] = [];
-      try {
-        const schema = (await this.client.schema.classGetter().withClassName(collection_name).do()) as unknown as SchemaClass;
-        const allProps: SchemaProperty[] = schema.properties || [];
-        schemaProps = allProps.map((p) => p.name);
-        textOnlyProps = allProps
-          .filter((p) => {
-            const dt = Array.isArray(p.dataType) ? p.dataType[0] : p.dataType;
-            return dt === "text" || dt === "string";
-          })
-          .map((p) => p.name);
-      } catch {
-        schemaProps = [];
-        textOnlyProps = [];
-      }
-
-      // Build a flat { fieldName: displayLabel } map — matches CollectionDataPayload on the frontend
-      const propertiesMap: Record<string, string> = {};
-      for (const p of schemaProps) propertiesMap[p] = p;
-      const fieldsStr = schemaProps.length > 0 ? schemaProps.join(" ") + " _additional { id }" : "_additional { id }";
-
-      let gqlQuery = this.client.graphql
-        .get()
-        .withClassName(collection_name)
-        .withFields(fieldsStr)
-        .withLimit(page_size)
-        .withOffset(offset);
-
-      if (query && query.trim()) {
-        const bm25Props = textOnlyProps.filter((p) => p !== "uuid");
-        if (bm25Props.length > 0) {
-          gqlQuery = gqlQuery.withBm25({ query, properties: bm25Props });
-        }
-      }
-
-      // Apply filter_config if provided
-      const whereClause = this.buildFilterClause(filter_config);
-      if (whereClause) {
-        gqlQuery = gqlQuery.withWhere(whereClause as WhereFilter);
-      }
-
-      // Apply sorting — the Data page's column headers send sort_on/ascending.
-      //
-      // These were accepted by this method (and forwarded by the route) but never
-      // used, so clicking a header only flipped the arrow: the rows came back in
-      // Weaviate's default order every time. Weaviate sorts indexed properties
-      // only, so an unknown or nested name is ignored instead of failing the
-      // whole query.
-      const sortProp =
-        opts.sort_on && schemaProps.includes(opts.sort_on) ? opts.sort_on : null;
-      if (sortProp) {
-        gqlQuery = gqlQuery.withSort([
-          { path: [sortProp], order: opts.ascending === false ? "desc" : "asc" },
-        ]);
-      }
-
-      const result = await gqlQuery.do();
-      const items = ((result.data?.Get?.[collection_name] || []) as WeaviateDataObject[]).map((obj) => {
-        const { _additional, ...rest } = obj;
-        return { ...rest, _uuid: _additional?.id };
-      });
-
-      return { properties: propertiesMap, items };
-    });
+    return this.collections.getPaginatedCollectionData(opts);
   }
-
-  /**
-   * Semantic (hybrid) search — uses Weaviate's built-in hybrid search which combines
-   * BM25 keyword matching with vector similarity. Returns results ranked by relevance
-   * to the query, with distance scores for filtering truly relevant results.
-   *
-   * This is the primary RAG retrieval method for the chat pipeline.
-   * Unlike getPaginatedCollectionData (BM25-only), this uses the vector index
-   * to find semantically similar records even when keywords don't match exactly.
-   */
   async semanticSearch(opts: {
     collection_name: string;
     query: string;
@@ -1712,322 +910,36 @@ export class WeaviateService {
     /** Pre-computed query embedding — required for collections with vectorizer:"none" to enable the vector half of hybrid search */
     queryVector?: number[];
   }): Promise<{ items: unknown[] }> {
-    return this.retryOperation(async () => {
-      const { collection_name, query, limit = 5, alpha = 0.6, queryVector } = opts;
-
-      // Get schema for field names
-      let schemaProps: string[] = [];
-      try {
-        const schema = (await this.client.schema.classGetter().withClassName(collection_name).do()) as unknown as SchemaClass;
-        schemaProps = (schema.properties || []).map((p) => p.name);
-      } catch {
-        schemaProps = [];
-      }
-
-      const fieldsStr = schemaProps.length > 0
-        ? schemaProps.join(" ") + " _additional { id distance score }"
-        : "_additional { id distance score }";
-
-      const result = await this.client.graphql
-        .get()
-        .withClassName(collection_name)
-        .withFields(fieldsStr)
-        // When a queryVector is provided (collections with vectorizer:"none" + stored vectors),
-        // pass it explicitly so Weaviate can use both BM25 + stored vector similarity.
-        // Without it, Weaviate degrades to BM25-only for vectorizer:"none" collections.
-        .withHybrid(queryVector ? { query, alpha, vector: queryVector } : { query, alpha })
-        .withLimit(limit)
-        .do();
-
-      const items = ((result.data?.Get?.[collection_name] || []) as WeaviateDataObject[]).map((obj) => {
-        const { _additional, ...rest } = obj;
-        return {
-          ...rest,
-          _uuid: _additional?.id,
-          _distance: _additional?.distance,
-          _score: _additional?.score,
-        };
-      });
-
-      return { items };
-    });
+    return this.collections.semanticSearch(opts);
   }
-
-  /**
-   * Get a single object by UUID from any Weaviate collection
-   */
   async getObjectById(collectionName: string, uuid: string): Promise<{ properties: { name: string; dataType: string }[]; item: Record<string, unknown> } | null> {
-    return this.retryOperation(async () => {
-      try {
-        const obj = await this.client.data
-          .getterById()
-          .withClassName(collectionName)
-          .withId(uuid)
-          .do();
-
-        if (!obj) return null;
-
-        const properties = Object.keys(obj.properties || {}).map((name) => ({ name, dataType: "text" }));
-        return { properties, item: { ...obj.properties, _uuid: obj.id } as Record<string, unknown> };
-      } catch {
-        return null;
-      }
-    });
+    return this.collections.getObjectById(collectionName, uuid);
   }
-
-  /**
-   * Get preprocessed metadata for a collection (stored in Analysis class)
-   */
   async getCollectionMetadata(collectionName: string): Promise<CollectionMetadata | null> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Analysis")
-        .withWhere({ path: ["collection_id"], operator: "Equal", valueString: collectionName })
-        .withFields("uuid collection_id tenant_id field_metadata field_display_types summary sample_records field_count analyzed_at")
-        .withLimit(1)
-        .do();
-
-      const obj = result.data?.Get?.Analysis?.[0] as AnalysisRow | undefined;
-      if (!obj) return null;
-
-      let rawFields: unknown[] = [];
-      let fieldDisplayTypes: Record<string, string> = {};
-      try { rawFields = JSON.parse(obj.field_metadata || "[]") as unknown[]; } catch { /* ignore malformed field_metadata */ }
-      try { fieldDisplayTypes = JSON.parse(obj.field_display_types || "{}") as Record<string, string>; } catch { /* ignore malformed field_display_types */ }
-
-      // Transform FieldStat[] array into { [fieldName]: MetadataField } dictionary
-      // that the frontend MetadataCollection type expects
-      const fields: Record<string, unknown> = {};
-      for (const rawField of rawFields) {
-        const isObject = typeof rawField === "object" && rawField !== null;
-        const record = (isObject ? rawField : {}) as Record<string, unknown>;
-        const name = typeof rawField === "string" ? rawField : (record.name ?? rawField);
-        const stat: Record<string, unknown> = isObject ? record : { name };
-        const inferredType = stat.inferred_type ?? stat.type ?? "text";
-
-        // Build groups from top_values (frequency distribution)
-        const groups: Record<string, { value: string; count: number }> = {};
-        if (Array.isArray(stat.top_values)) {
-          for (let i = 0; i < stat.top_values.length; i++) {
-            const tv = stat.top_values[i];
-            groups[String(i)] = { value: String(tv.value ?? tv), count: tv.count ?? 0 };
-          }
-        }
-
-        fields[String(name)] = {
-          type: inferredType,
-          name,
-          description: stat.description ?? "",
-          groups,
-          mean: stat.mean ?? 0,
-          range: [stat.min ?? 0, stat.max ?? 0],
-          date_range: [],
-          date_mean: "",
-          unique_count: stat.unique_count ?? 0,
-          null_count: stat.null_count ?? 0,
-          sample_text_lengths: stat.sample_text_lengths ?? null,
-        };
-      }
-
-      // Build mappings in the format MetadataMappingsEditor expects:
-      //   { displayType: { dataFieldName: dataFieldName } }
-      // The card key is the display type; each row is a field that maps to that type.
-      // (Semantic-role–aware mapping requires a richer LLM prompt and is done via the editor.)
-      const mappings: Record<string, Record<string, string>> = {};
-      for (const [fieldName, displayType] of Object.entries(fieldDisplayTypes)) {
-        const dt = displayType as string;
-        if (!mappings[dt]) mappings[dt] = {};
-        mappings[dt][fieldName] = fieldName; // data field → same value (passthrough)
-      }
-
-      return {
-        name: collectionName,
-        fields,
-        mappings,
-        field_display_types: fieldDisplayTypes,
-        length: obj.field_count || 0,
-        summary: obj.summary || "",
-        named_vectors: [],
-        vectorizer: { vectorizer: "none", model: "none" },
-      };
-    });
+    return this.collections.getCollectionMetadata(collectionName);
   }
-
-  /**
-   * Update collection metadata
-   */
   async updateCollectionMetadata(collectionName: string, updates: object): Promise<CollectionMetadata | null> {
-    return this.retryOperation(async () => {
-      const existing = await this.getCollectionMetadata(collectionName);
-      if (!existing) return null;
-      const patch = updates as Record<string, unknown>;
-
-      // Re-fetch with id for update
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Analysis")
-        .withWhere({ path: ["collection_id"], operator: "Equal", valueString: collectionName })
-        .withFields("_additional { id } field_metadata field_display_types summary")
-        .withLimit(1)
-        .do();
-
-      const obj = result.data?.Get?.Analysis?.[0];
-      if (!obj?._additional?.id) return existing;
-
-      const updatedFields = (patch.fields as Record<string, unknown>) || existing.fields;
-      const updatedSummary = (patch.summary as string) ?? existing.summary;
-      let updatedFieldDisplayTypes = existing.field_display_types ?? {};
-      if (patch.field_display_types) {
-        updatedFieldDisplayTypes = { ...updatedFieldDisplayTypes, ...(patch.field_display_types as Record<string, string>) };
-      }
-      // Also accept `mappings` (AnalysisResult shape) as field_display_types
-      if (patch.mappings && typeof patch.mappings === "object") {
-        updatedFieldDisplayTypes = { ...updatedFieldDisplayTypes, ...(patch.mappings as Record<string, string>) };
-      }
-
-      await this.client.data
-        .merger()
-        .withClassName("Analysis")
-        .withId(obj._additional.id)
-        .withProperties({
-          field_metadata: JSON.stringify(updatedFields),
-          field_display_types: JSON.stringify(updatedFieldDisplayTypes),
-          summary: updatedSummary,
-        })
-        .do();
-
-      return { ...existing, fields: updatedFields, summary: updatedSummary, field_display_types: updatedFieldDisplayTypes };
-    });
+    return this.collections.updateCollectionMetadata(collectionName, updates);
   }
-
-  /**
-   * Delete collection metadata
-   */
   async deleteCollectionMetadata(collectionName: string): Promise<void> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Analysis")
-        .withWhere({ path: ["collection_id"], operator: "Equal", valueString: collectionName })
-        .withFields("_additional { id }")
-        .withLimit(1)
-        .do();
-
-      const obj = result.data?.Get?.Analysis?.[0];
-      if (obj?._additional?.id) {
-        await this.client.data.deleter().withClassName("Analysis").withId(obj._additional.id).do();
-      }
-    });
+    return this.collections.deleteCollectionMetadata(collectionName);
   }
-
-  /**
-   * Delete the Collection registry object (removes it from the Data page list).
-   * Does NOT delete the actual Weaviate data class.
-   */
   async deleteCollectionRegistryEntry(collectionName: string): Promise<void> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({ path: ["weaviate_collection_name"], operator: "Equal", valueString: collectionName })
-        .withFields("_additional { id }")
-        .withLimit(10)
-        .do();
-
-      const objects = (result.data?.Get?.Collection || []) as CollectionRow[];
-      for (const obj of objects) {
-        if (obj._additional?.id) {
-          await this.client.data
-            .deleter()
-            .withClassName("Collection")
-            .withId(obj._additional.id)
-            .do();
-        }
-      }
-    });
+    return this.collections.deleteCollectionRegistryEntry(collectionName);
   }
-
-  /**
-   * Delete the actual Weaviate data class and all its objects (irreversible).
-   */
   async deleteWeaviateClass(className: string): Promise<void> {
-    try {
-      await this.client.schema.classDeleter().withClassName(className).do();
-      logInfo(`\u2705 Deleted Weaviate class: ${className}`);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes("not found") || msg.includes("doesn't exist") || msg.includes("404")) {
-        logInfo(`\u2139\uFE0F  Class ${className} not found (already deleted or never created)`);
-        return;
-      }
-      throw error;
-    }
+    return this.collections.deleteWeaviateClass(className);
   }
-
-  /**
-   * Patch metadata_json on a Collection registry object.
-   * Used after file-level delete to update source_files and record_count.
-   */
   async updateCollectionMetadataJson(collectionName: string, newMetadataJson: string): Promise<void> {
-    return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({ path: ["weaviate_collection_name"], operator: "Equal", valueString: collectionName })
-        .withFields("_additional { id } metadata_json")
-        .withLimit(1)
-        .do();
-
-      const obj = result.data?.Get?.Collection?.[0];
-      if (!obj?._additional?.id) {
-        console.warn(`[WeaviateService] updateCollectionMetadataJson: no Collection found for "${collectionName}"`);
-        return;
-      }
-
-      await this.client.data
-        .merger()
-        .withClassName("Collection")
-        .withId(obj._additional.id)
-        .withProperties({ metadata_json: newMetadataJson })
-        .do();
-
-      logInfo(`[WeaviateService] Updated metadata_json for "${collectionName}"`);
-    });
+    return this.collections.updateCollectionMetadataJson(collectionName, newMetadataJson);
   }
-
-  /**
-   * Create a document in a tenant collection (with tenant isolation)
-   */
   async createDocument(
     config: DocumentConfig,
     tenantId: string,
     documentData: Record<string, unknown>
   ): Promise<unknown> {
-    // Use the collection name from config or from the document's intended collection
-    const collectionName = config.weaviateCollectionName || "Documents";
-    const tenancyField = config.weaviateTenancyField || "tenant_id";
-
-    // Automatically add tenant_id to document
-    const dataWithTenant = {
-      ...documentData,
-      [tenancyField]: tenantId,
-    };
-
-    return this.retryOperation(async () => {
-      const result = await this.client.data
-        .creator()
-        .withClassName(collectionName)
-        .withProperties(dataWithTenant)
-        .do();
-
-      return result;
-    });
+    return this.collections.createDocument(config, tenantId, documentData);
   }
-
-  /**
-   * Save user feedback on a query result
-   */
   async saveFeedback(params: {
     user_id: string;
     conversation_id: string;

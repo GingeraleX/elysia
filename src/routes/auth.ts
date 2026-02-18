@@ -3,6 +3,8 @@ import { t } from "elysia";
 import type { DecoratedApp } from "../app";
 import { detectLocale, getMessages } from "../locales";
 import { isSuperAdminEmail } from "../middleware/super-admin";
+import { STATUS_BY_CODE, SUCCESS_STATUS } from "../http/errors";
+import { accounts } from "../repositories/account-repository";
 
 /**
  * Authentication endpoints. Registration and login need the decorated context
@@ -10,7 +12,7 @@ import { isSuperAdminEmail } from "../middleware/super-admin";
  * return it unchanged for the caller's chain to continue.
  */
 export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
-  app.post("/auth/register", async ({ body, prisma, weaviateService, set, headers }) => {
+  app.post("/auth/register", async ({ body, weaviateService, set, headers }) => {
     // Detect locale from Accept-Language header (outside try block for error handling)
     const locale = detectLocale(headers["accept-language"]);
     const msg = getMessages(locale);
@@ -20,7 +22,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
 
       // Validate input
       if (!email || !password) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.emailPasswordRequired,
@@ -28,7 +30,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       }
 
       if (password.length < 6) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.passwordTooShort,
@@ -36,7 +38,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       }
 
       if (!/(?=.*[a-zA-Z])(?=.*\d)/.test(password)) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.passwordMustContainLettersAndNumbers,
@@ -44,12 +46,10 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       }
 
       // Check if user already exists
-      const existingUser = await prisma.user.findUnique({
-        where: { email },
-      });
+      const existingUser = await accounts.findByEmail(email);
 
       if (existingUser) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.userAlreadyExists,
@@ -68,8 +68,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       // account cannot reach any AI feature (or GPU budget) until an OWNER
       // approves it. Allowlisted super-admins skip the queue.
       const autoApproved = isSuperAdminEmail(email);
-      const user = await prisma.user.create({
-        data: {
+      const user = await accounts.create({
           email,
           passwordHash,
           name: tenantName,
@@ -78,8 +77,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
           status: autoApproved ? "APPROVED" : "PENDING",
           approvedAt: autoApproved ? new Date() : null,
           approvedBy: autoApproved ? "allowlist" : null,
-        },
-      });
+        });
 
       // Create tenant in Weaviate
 
@@ -125,7 +123,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Registration failed";
       console.error("[AUTH] Registration error:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return {
         success: false,
         message: msg.auth.registrationFailed,
@@ -140,7 +138,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
   });
 
   // Login endpoint
-  app.post("/auth/login", async ({ body, jwt, prisma, weaviateService, set, headers }) => {
+  app.post("/auth/login", async ({ body, jwt, weaviateService, set, headers }) => {
     // Detect locale from Accept-Language header
     const locale = detectLocale(headers["accept-language"]);
     const msg = getMessages(locale);
@@ -150,7 +148,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
 
       // Validate input
       if (!email || !password) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return {
           success: false,
           message: msg.auth.emailPasswordRequired,
@@ -158,12 +156,10 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       }
 
       // Find user by email
-      const user = await prisma.user.findUnique({
-        where: { email },
-      });
+      const user = await accounts.findByEmail(email);
 
       if (!user) {
-        set.status = 401;
+        set.status = STATUS_BY_CODE.unauthorized;
         return {
           success: false,
           message: msg.auth.invalidEmailOrPassword,
@@ -173,7 +169,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       // Verify password
       const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
       if (!isPasswordValid) {
-        set.status = 401;
+        set.status = STATUS_BY_CODE.unauthorized;
         return {
           success: false,
           message: msg.auth.invalidEmailOrPassword,
@@ -186,14 +182,11 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       // were created before this gate existed.
       let accountStatus = String(user.status || "APPROVED").toUpperCase();
       if (isSuperAdminEmail(user.email) && accountStatus !== "APPROVED") {
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { status: "APPROVED", approvedAt: new Date(), approvedBy: "allowlist" },
-        });
+        await accounts.update(user.id, { status: "APPROVED", approvedAt: new Date(), approvedBy: "allowlist" });
         accountStatus = "APPROVED";
       }
       if (accountStatus !== "APPROVED") {
-        set.status = 403;
+        set.status = STATUS_BY_CODE.forbidden;
         return {
           success: false,
           status: accountStatus,
@@ -211,10 +204,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
       // Super-admin allowlist always holds OWNER — force-promote on login
       // (this is the only path to the Users & Roles management screens)
       if (isSuperAdminEmail(user.email) && userRole !== "OWNER") {
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { role: "OWNER" },
-        });
+        await accounts.update(user.id, { role: "OWNER" });
         userRole = "OWNER";
       }
       
@@ -225,10 +215,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
         
         // Update user with tenantId from Weaviate if found
         if (primaryTenantId) {
-          await prisma.user.update({
-            where: { id: user.id },
-            data: { tenantId: primaryTenantId },
-          });
+          await accounts.update(user.id, { tenantId: primaryTenantId });
         }
       }
 
@@ -243,7 +230,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
         exp: Math.floor(Date.now() / 1000) + tokenTtlHours * 3600,
       });
 
-      set.status = 200;
+      set.status = SUCCESS_STATUS.ok;
       return {
         success: true,
         access_token: token,
@@ -260,7 +247,7 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Login failed";
       console.error("[AUTH] Login error:", message);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return {
         success: false,
         message: msg.auth.loginFailed,

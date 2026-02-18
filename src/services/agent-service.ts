@@ -118,61 +118,118 @@ Do not add any other text before or after the JSON.`,
  * "find/summarise/price…" questions landed in Search Documents even when the
  * answer lived on the web.
  */
-function decideByKeyword(q: string, hasCollections: boolean): AgentDecision | null {
-  // Aggregation keywords → aggregate (only if collections available)
-  const aggregatePatterns = [
-    /\bhow many\b/i, /\btotal\b.*\b(of|per)\b/i, /\b(sum|average|avg|count|conteggio|totale|media)\b/i,
-    /\bquanti\b/i, /\bquante\b/i,
-  ];
-  if (hasCollections && aggregatePatterns.some((p) => p.test(q))) {
-    return { tool: "aggregate", reasoningKey: "aggregateKeyword", reasoning: "", fallback: false };
+/**
+ * Keyword routing as a registry, in priority order.
+ *
+ * Adding a tool shape means adding a rule here — or calling
+ * `registerKeywordRule` from a plugin module — without touching the evaluator,
+ * so the routing core stays closed for modification.
+ */
+export interface KeywordRule {
+  readonly id: string;
+  /** Collection-backed tools are only reachable when the tenant has data. */
+  readonly requiresCollections: boolean;
+  readonly patterns: readonly RegExp[];
+  readonly decision: {
+    tool: AgentDecision["tool"];
+    reasoningKey: NonNullable<AgentDecision["reasoningKey"]>;
+    displayHint?: NonNullable<AgentDecision["displayHint"]>;
+  };
+}
+
+const keywordRules: KeywordRule[] = [
+  {
+    id: "aggregate",
+    requiresCollections: true,
+    patterns: [
+      /\bhow many\b/i,
+      /\btotal\b.*\b(of|per)\b/i,
+      /\b(sum|average|avg|count|conteggio|totale|media)\b/i,
+      /\bquanti\b/i,
+      /\bquante\b/i,
+    ],
+    decision: { tool: "aggregate", reasoningKey: "aggregateKeyword" },
+  },
+  {
+    id: "visualize",
+    requiresCollections: true,
+    patterns: [
+      /\b(plot|chart|graph|visuali[sz]e?|visualizza|grafico)\b/i,
+      /\b(bar chart|line chart|scatter|histogram|istogramma)\b/i,
+      /\bshow (a |me a |the )?(trend|distribution|comparison|graph|chart|plot)\b/i,
+      /\bcompare\b.+\bvs\b/i,
+      /\bdistribution of\b/i,
+      /\bover time\b/i,
+    ],
+    decision: { tool: "visualize", reasoningKey: "visualizeKeyword" },
+  },
+  {
+    id: "table",
+    requiresCollections: true,
+    patterns: [
+      /\b(table|tabella|elenco|lista)\b/i,
+      /\bfai (una |la )?tabella\b/i,
+      /\b(show|display|render|give|create).*(table|tabella|grid)\b/i,
+      /\b(list (all|the|me)|show me a list|dammi (una |la )?lista)\b/i,
+      /\b(elenca|mostrami|dammi).*(servi[cz]|prodott|record|item|voci|voice)\b/i,
+    ],
+    decision: { tool: "retrieve_structured", displayHint: "table", reasoningKey: "tableRequest" },
+  },
+  {
+    id: "ticket",
+    requiresCollections: true,
+    patterns: [/\b(issue|ticket|bug|task|pr|pull request|github)\b/i],
+    decision: { tool: "retrieve_structured", displayHint: "ticket", reasoningKey: "ticketRetrieval" },
+  },
+  {
+    id: "product",
+    requiresCollections: true,
+    patterns: [/\b(product|item|dress|clothing|shoe|ecommerce|catalog|shop|buy|price)\b/i],
+    decision: { tool: "retrieve_structured", displayHint: "ecommerce", reasoningKey: "productRetrieval" },
+  },
+  {
+    id: "document",
+    requiresCollections: true,
+    patterns: [/\b(document|doc|article|wiki|page|pdf|chapter|section)\b/i],
+    decision: { tool: "retrieve_structured", displayHint: "document", reasoningKey: "documentRetrieval" },
+  },
+  {
+    id: "conversation",
+    requiresCollections: true,
+    patterns: [/\b(conversation|thread|chat|email chain|slack|channel)\b/i],
+    decision: { tool: "retrieve_structured", displayHint: "conversation", reasoningKey: "threadRetrieval" },
+  },
+  {
+    id: "message",
+    requiresCollections: true,
+    patterns: [/\b(message|messages|dm|direct message|inbox|sent by|from:)\b/i],
+    decision: { tool: "retrieve_structured", displayHint: "message", reasoningKey: "messageRetrieval" },
+  },
+];
+
+/** Add a rule at the lowest priority. Existing rules keep their order. */
+export function registerKeywordRule(rule: KeywordRule): void {
+  keywordRules.push(rule);
+}
+
+/** Registered rule ids, in evaluation order — used by tests and diagnostics. */
+export function keywordRuleIds(): string[] {
+  return keywordRules.map((rule) => rule.id);
+}
+
+export function decideByKeyword(
+  q: string,
+  hasCollections: boolean,
+  rules: readonly KeywordRule[] = keywordRules,
+): AgentDecision | null {
+  for (const rule of rules) {
+    if (rule.requiresCollections && !hasCollections) continue;
+    if (rule.patterns.some((pattern) => pattern.test(q))) {
+      return { ...rule.decision, reasoning: "", fallback: false };
+    }
   }
 
-  // Visualization keywords → visualize (only if collections available)
-  const visualizePatterns = [
-    /\b(plot|chart|graph|visuali[sz]e?|visualizza|grafico)\b/i,
-    /\b(bar chart|line chart|scatter|histogram|istogramma)\b/i,
-    /\bshow (a |me a |the )?(trend|distribution|comparison|graph|chart|plot)\b/i,
-    /\bcompare\b.+\bvs\b/i,
-    /\bdistribution of\b/i,
-    /\bover time\b/i,
-  ];
-  if (hasCollections && visualizePatterns.some((p) => p.test(q))) {
-    return { tool: "visualize", reasoningKey: "visualizeKeyword", reasoning: "", fallback: false };
-  }
-
-  // Structured card retrieval — detect entity type and provide displayHint
-  if (hasCollections) {
-    // Table / list requests — EN + IT ("tabella", "elenca", "lista", "mostrami", "fai una tabella")
-    const tablePatterns = [
-      /\b(table|tabella|elenco|lista)\b/i,                                // explicit table/list nouns (IT+EN)
-      /\bfai (una |la )?tabella\b/i,                                       // "fai una tabella"
-      /\b(show|display|render|give|create).*(table|tabella|grid)\b/i,     // "show a table of..."
-      /\b(list (all|the|me)|show me a list|dammi (una |la )?lista)\b/i,   // "list all X" / "dammi una lista"
-      /\b(elenca|mostrami|dammi).*(servi[cz]|prodott|record|item|voci|voice)\b/i, // "elenca i servizi"
-    ];
-    if (tablePatterns.some((p) => p.test(q))) {
-      return { tool: "retrieve_structured", displayHint: "table", reasoningKey: "tableRequest", reasoning: "", fallback: false };
-    }
-
-    if (/\b(issue|ticket|bug|task|pr|pull request|github)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "ticket", reasoningKey: "ticketRetrieval", reasoning: "", fallback: false };
-    }
-    if (/\b(product|item|dress|clothing|shoe|ecommerce|catalog|shop|buy|price)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "ecommerce", reasoningKey: "productRetrieval", reasoning: "", fallback: false };
-    }
-    if (/\b(document|doc|article|wiki|page|pdf|chapter|section)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "document", reasoningKey: "documentRetrieval", reasoning: "", fallback: false };
-    }
-    if (/\b(conversation|thread|chat|email chain|slack|channel)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "conversation", reasoningKey: "threadRetrieval", reasoning: "", fallback: false };
-    }
-    if (/\b(message|messages|dm|direct message|inbox|sent by|from:)\b/i.test(q)) {
-      return { tool: "retrieve_structured", displayHint: "message", reasoningKey: "messageRetrieval", reasoning: "", fallback: false };
-    }
-  }
-
-  // No collections available → always text_response
+  // No collections available: nothing to retrieve, so answer in prose.
   if (!hasCollections) {
     return { tool: "text_response", reasoningKey: "noCollections", reasoning: "", fallback: false };
   }

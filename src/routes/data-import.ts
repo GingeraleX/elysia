@@ -16,11 +16,12 @@ import type { Elysia} from "elysia";
 import { IngestionManager } from "../embeddings/ingestion-manager";
 import { EmbeddingRouter } from "../embeddings/embedding-router";
 import { AuditLogger } from "../audit/audit-logger";
-import prisma from "../services/prisma";
 import type { WeaviateService } from "../weaviate/service";
 import { toWeaviateClassName } from "../services/collection-name-utils";
 import weaviate from "weaviate-ts-client";
 import { logInfo } from "../services/pipeline-logger";
+import { STATUS_BY_CODE } from "../http/errors";
+import { accounts } from "../repositories/account-repository";
 
 const router = new EmbeddingRouter();
 const auditLogger = new AuditLogger(async (record) => {
@@ -111,7 +112,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         // Validation
         if (!tenantId && !userId) {
           console.error("❌ Missing both tenant_id and user_id");
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return {
             success: false,
             error: "Missing tenant_id or user_id in request",
@@ -121,7 +122,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
 
         if (!collectionName) {
           console.error("❌ Missing collection_name");
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return {
             success: false,
             error: "Missing collection_name in request",
@@ -131,7 +132,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
 
         if (dataRecords.length === 0) {
           console.error("❌ No data records provided");
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return {
             success: false,
             error: "No data records provided",
@@ -149,13 +150,11 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
 
         if (userId) {
           // user_id provided — look up in Postgres to get the real tenantId
-          user = await prisma.user.findUnique({
-            where: { id: userId },
-          });
+          user = await accounts.findById(userId);
 
           if (!user) {
             console.error(`❌ User not found with ID: ${userId}`);
-            set.status = 404;
+            set.status = STATUS_BY_CODE.not_found;
             return {
               success: false,
               error: "User not found",
@@ -168,22 +167,18 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         } else if (tenantId) {
           // Only tenantId provided — resolve the real tenant from Postgres
           // First try: tenantId might actually be a user ID (legacy callers)
-          user = await prisma.user.findUnique({
-            where: { id: tenantId },
-          });
+          user = await accounts.findById(tenantId);
 
           if (user) {
             actualTenantId = user.tenantId || "";
             actualUserId = user.id;
           } else {
             // tenantId is the real tenant — find the owning user
-            const userWithTenant = await prisma.user.findFirst({
-              where: { tenantId: tenantId },
-            });
+            const userWithTenant = await accounts.findFirstByTenant(tenantId);
 
             if (!userWithTenant) {
               console.error(`❌ No user found for tenant: ${tenantId}`);
-              set.status = 404;
+              set.status = STATUS_BY_CODE.not_found;
               return {
                 success: false,
                 error: "No user found for tenant",
@@ -199,7 +194,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         
         if (!actualTenantId) {
           console.error(`❌ User has no associated tenant: ${actualUserId}`);
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return {
             success: false,
             error: "User has no associated tenant",
@@ -519,7 +514,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
           error instanceof Error ? error.message : "Unknown error";
         console.error("❌ Import failed:", errorMsg);
         
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return {
           success: false,
           error: errorMsg,
@@ -561,19 +556,17 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         const { user_id: userId, collectionName } = params;
 
         // Get user's tenant
-        const user = await prisma.user.findUnique({
-          where: { id: userId },
-        });
+        const user = await accounts.findById(userId);
 
         if (!user) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { success: false, error: "User not found" };
         }
 
         const tenantId = user.tenantId || userId;
         
         if (!tenantId) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { success: false, error: "User has no associated tenant" };
         }
 
@@ -584,7 +577,7 @@ export default function createDataImportRoutes(app: Elysia, weaviateService: Wea
         return { success: true };
       } catch (error) {
         console.error("[process-collection] Error:", error);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: "Internal server error" };
       }
     })

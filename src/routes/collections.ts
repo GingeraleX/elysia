@@ -14,9 +14,9 @@ import type { Elysia} from "elysia";
 import { t } from "elysia";
 import type { WeaviateService } from "../weaviate/service";
 import { analyseCollection } from "../services/collection-analysis-service";
-// User rows are read through `services/prisma.ts` only — by the caller-scope
+// User rows are read only through the account repository, via the caller-scope
 // guard, which is where the role/tenant lookup belongs. This module used to
-// query it directly to resolve a tenant from `:user_id`.
+// query PostgreSQL directly to resolve a tenant from `:user_id`.
 import {
   denialResponse,
   resolveCallerScope,
@@ -25,6 +25,7 @@ import {
 import fs from "fs";
 import path from "path";
 import { logInfo } from "../services/pipeline-logger";
+import { STATUS_BY_CODE } from "../http/errors";
 
 // Ensure temp directory exists
 const tempDir = "/tmp/enviria-uploads";
@@ -248,7 +249,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("❌ Error fetching collections:", msg);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { collections: [], error: msg };
       }
     })
@@ -281,7 +282,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           tenant_id: tenantId,
         };
       } catch (error) {
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: String(error), collections: [] };
       }
     })
@@ -304,7 +305,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         // to be registered there — a name from another tenant is a 404, which
         // is also what a name that does not exist gets.
         if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { properties: [], items: [], error: "Collection not found" };
         }
 
@@ -323,7 +324,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("❌ Error viewing collection:", msg);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { properties: [], items: [], error: msg };
       }
     })
@@ -340,21 +341,21 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         // The object is addressed by collection name + uuid only, so the
         // registry is what stops one tenant reading another's row.
         if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { properties: [], items: [], error: `No object found with UUID ${uuid}` };
         }
         logInfo(`\n🔍 GET OBJECT: ${uuid} from ${collection_name}`);
 
         const result = await weaviateService.getObjectById(collection_name, uuid);
         if (!result) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { properties: [], items: [], error: `No object found with UUID ${uuid}` };
         }
 
         return { properties: result.properties, items: [result.item], error: "" };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { properties: [], items: [], error: msg };
       }
     })
@@ -369,7 +370,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const scoped = await callerScope(headers, user_id);
         if (!scoped.ok) return denialResponse(scoped.denial);
         if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { metadata: {}, error: `Collection ${collection_name} not found` };
         }
         logInfo(`\n📊 GET METADATA: ${collection_name}`);
@@ -396,7 +397,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const scoped = await callerScope(headers, user_id, "write");
         if (!scoped.ok) return denialResponse(scoped.denial);
         if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { metadata: {}, error: `Collection ${collection_name} not found` };
         }
         const updates = body as Record<string, unknown>;
@@ -417,7 +418,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const scoped = await callerScope(headers, user_id, "write");
         if (!scoped.ok) return denialResponse(scoped.denial);
         if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
-          set.status = 404;
+          set.status = STATUS_BY_CODE.not_found;
           return { error: `Collection ${collection_name} not found` };
         }
         logInfo(`\n🗑️  CLEAR ANALYSIS METADATA: ${collection_name}`);
@@ -450,7 +451,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         if (!scoped.ok) return denialResponse(scoped.denial);
         // Bulk destructive: guests browse the showcase tenant but never clear it.
         if (scoped.scope.guest) {
-          set.status = 401;
+          set.status = STATUS_BY_CODE.unauthorized;
           return denialResponse("unauthenticated");
         }
         const tenantId = scoped.scope.tenantId;
@@ -482,7 +483,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("❌ Error clearing all collection metadata:", msg);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { error: msg, cleared_count: 0, cleared: [] };
       }
     })
@@ -495,7 +496,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       try {
         const { user_id, tenant_id, file_name, file_content } = body;
         if (!user_id || !tenant_id || !file_name || !file_content) {
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return { success: false, error: "Missing required fields: user_id, tenant_id, file_name, file_content" };
         }
 
@@ -516,7 +517,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
 
         return { success: true, upload_id: uploadId, file_name, file_path: filePath };
       } catch (error) {
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: String(error) };
       }
     }, {
@@ -541,7 +542,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     .post("/api/import/analyze", async ({ body, set }) => {
       try {
         const { upload_id, tenant_id, collection_name } = body;
-        if (!tenant_id) { set.status = 400; return { success: false, error: "Missing tenant_id" }; }
+        if (!tenant_id) { set.status = STATUS_BY_CODE.invalid_input; return { success: false, error: "Missing tenant_id" }; }
 
         // ── Load tenant settings for LLM model resolution ────────────────────
         // The Data Dashboard's re-analyze button sends the signed-in *user* id here,
@@ -588,7 +589,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         if (upload_id) {
           // ── Case A: called from the import wizard (file in /tmp)
           const uploadPath = path.join(tempDir, tenant_id, upload_id);
-          if (!fs.existsSync(uploadPath)) { set.status = 404; return { success: false, error: "Upload session not found" }; }
+          if (!fs.existsSync(uploadPath)) { set.status = STATUS_BY_CODE.not_found; return { success: false, error: "Upload session not found" }; }
 
           const files = fs.readdirSync(uploadPath);
           const filePath = path.join(uploadPath, files[0]);
@@ -768,11 +769,11 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           }
 
         } else {
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return { success: false, error: "Provide either upload_id (import wizard) or collection_name (re-analyze)" };
         }
       } catch (error) {
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: String(error) };
       }
     }, {
@@ -791,7 +792,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       try {
         const { upload_id, tenant_id, user_id, collection_name, embedder_config } = body;
         if (!upload_id || !tenant_id || !user_id || !collection_name) {
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return { success: false, error: "Missing required fields" };
         }
 
@@ -832,7 +833,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
 
         return { success: true, collection_id: collectionId, collection_name, records_imported: dataRecords.length, records_failed: 0 };
       } catch (error) {
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: String(error) };
       }
     }, {
@@ -859,7 +860,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         if (fs.existsSync(uploadPath)) fs.rmSync(uploadPath, { recursive: true });
         return { success: true, upload_id };
       } catch (error) {
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: String(error) };
       }
     })
@@ -877,7 +878,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const collection_name = q?.collection_name;
         const source_filename = q?.source_filename;
         if (!collection_name || !source_filename) {
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return { error: "collection_name and source_filename are required", records: [], count: 0 };
         }
 
@@ -906,7 +907,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         if (!gqlRes.ok) {
           const errText = await gqlRes.text();
           console.error(`[files/records GET] Weaviate query failed ${gqlRes.status}: ${errText}`);
-          set.status = 500;
+          set.status = STATUS_BY_CODE.internal;
           return { error: `Weaviate query failed: ${gqlRes.status}`, records: [], count: 0 };
         }
 
@@ -918,7 +919,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("❌ Error fetching file records:", msg);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { error: msg, records: [], count: 0 };
       }
     })
@@ -933,7 +934,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const source_filename = q?.source_filename as string | undefined;
         const tenant_id = q?.tenant_id as string | undefined;
         if (!collection_name || !source_filename) {
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return new Response(JSON.stringify({ error: "collection_name and source_filename are required" }), { status: 400 });
         }
 
@@ -981,12 +982,12 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
           }
         }
 
-        set.status = 404;
+        set.status = STATUS_BY_CODE.not_found;
         return new Response(JSON.stringify({ error: "Original file not found. It may have been imported before file saving was enabled." }), { status: 404, headers: { "Content-Type": "application/json" } });
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("❌ Error serving source file:", msg);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return new Response(JSON.stringify({ error: msg }), { status: 500 });
       }
     })
@@ -1000,7 +1001,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         const collection_name = q?.collection_name;
         const source_filename = q?.source_filename;
         if (!collection_name || !source_filename) {
-          set.status = 400;
+          set.status = STATUS_BY_CODE.invalid_input;
           return { success: false, error: "collection_name and source_filename are required", deleted_count: 0 };
         }
 
@@ -1027,7 +1028,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         });
 
         if (!gqlRes.ok) {
-          set.status = 500;
+          set.status = STATUS_BY_CODE.internal;
           return { success: false, error: `Weaviate query failed: ${gqlRes.status}`, deleted_count: 0 };
         }
 
@@ -1114,7 +1115,7 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("❌ Error deleting file records:", msg);
-        set.status = 500;
+        set.status = STATUS_BY_CODE.internal;
         return { success: false, error: msg, deleted_count: 0 };
       }
     });

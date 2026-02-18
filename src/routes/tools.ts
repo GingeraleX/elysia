@@ -32,6 +32,7 @@ import {
   type ToolName,
 } from "../services/tool-registry";
 import { logInfo } from "../services/pipeline-logger";
+import { STATUS_BY_CODE } from "../http/errors";
 
 function isValidTool(id: unknown): id is ToolName {
   return typeof id === "string" && id in TOOL_SPECS;
@@ -78,7 +79,7 @@ export default function createToolsRoutes(app: Elysia) {
       const { tool_id } = (body ?? {}) as { tool_id?: string };
 
       if (!isValidTool(tool_id)) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, error: `Unknown tool: ${tool_id ?? ""}`, tools: [] };
       }
 
@@ -93,7 +94,7 @@ export default function createToolsRoutes(app: Elysia) {
       const { tool_id } = (body ?? {}) as { tool_id?: string };
 
       if (!isValidTool(tool_id)) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, error: `Unknown tool: ${tool_id ?? ""}`, tools: [] };
       }
 
@@ -110,7 +111,7 @@ export default function createToolsRoutes(app: Elysia) {
       const { branch_id, tool_id } = (body ?? {}) as { branch_id?: string; tool_id?: string };
 
       if (!branch_id || !isValidTool(tool_id)) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, error: "branch_id and a known tool_id required", branch_tools: [] };
       }
 
@@ -127,7 +128,7 @@ export default function createToolsRoutes(app: Elysia) {
       const { branch_id } = (body ?? {}) as { branch_id?: string };
 
       if (!branch_id) {
-        set.status = 400;
+        set.status = STATUS_BY_CODE.invalid_input;
         return { success: false, error: "branch_id required", branch_tools: [] };
       }
 

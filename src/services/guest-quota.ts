@@ -15,7 +15,7 @@
  * hard-fails is worse than an unenforced cap.
  */
 
-import type { PrismaClient } from "@prisma/client";
+import { createQuotaStore, type QuotaStore } from "../repositories/quota-repository";
 
 export interface QuotaDecision {
   allowed: boolean;
@@ -64,20 +64,14 @@ function bumpMemory(bucket: string, day: string): number {
   return cur.count;
 }
 
-async function bumpDb(prisma: PrismaClient, bucket: string, day: string): Promise<number> {
-  const row = await prisma.guestQuota.upsert({
-    where: { bucket_day: { bucket, day } },
-    create: { bucket, day, count: 1 },
-    update: { count: { increment: 1 } },
-    select: { count: true },
-  });
-  return row?.count ?? 1;
+async function bumpDb(store: QuotaStore, bucket: string, day: string): Promise<number> {
+  return store.bump(bucket, day);
 }
 
-async function bump(prisma: PrismaClient | undefined, bucket: string, day: string): Promise<number> {
-  if (prisma?.guestQuota) {
+async function bump(store: QuotaStore | undefined, bucket: string, day: string): Promise<number> {
+  if (store) {
     try {
-      return await bumpDb(prisma, bucket, day);
+      return await bumpDb(store, bucket, day);
     } catch (err) {
       // Table missing (migration not applied yet) or DB down — keep serving.
       console.warn(`[guest-quota] DB counter unavailable, using memory: ${(err as Error).message}`);
@@ -87,10 +81,10 @@ async function bump(prisma: PrismaClient | undefined, bucket: string, day: strin
 }
 
 /** Cheap housekeeping: drop rows from previous days. Best-effort, never throws. */
-async function prune(prisma: PrismaClient | undefined, day: string): Promise<void> {
-  if (!prisma?.guestQuota) return;
+async function prune(store: QuotaStore | undefined, day: string): Promise<void> {
+  if (!store) return;
   try {
-    await prisma.guestQuota.deleteMany({ where: { day: { not: day } } });
+    await store.deleteOtherDays(day);
   } catch { /* non-fatal */ }
 }
 
@@ -110,12 +104,12 @@ let callsSincePrune = 0;
 /**
  * Atomically consume one guest message.
  *
- * @param opts.prisma      Prisma client (may be undefined in odd call paths)
+ * @param opts.quotaStore  Counter store; omitted paths fall back to memory
  * @param opts.fingerprint Device fingerprint the frontend sends as `user_id`
  * @param opts.ip          Real client IP (see {@link headersToIp})
  */
 export async function consumeGuestMessage(opts: {
-  prisma?: PrismaClient;
+  quotaStore?: QuotaStore;
   fingerprint?: string;
   ip?: string;
 }): Promise<QuotaDecision> {
@@ -139,14 +133,14 @@ export async function consumeGuestMessage(opts: {
   let tripped: "device" | "ip" | "none" = "none";
 
   for (const b of buckets) {
-    const count = await bump(opts.prisma, b.key, day);
+    const count = await bump(opts.quotaStore ?? createQuotaStore(), b.key, day);
     if (count > used) used = count;
     if (count > limit && tripped === "none") tripped = b.scope;
   }
 
   if (++callsSincePrune >= 50) {
     callsSincePrune = 0;
-    void prune(opts.prisma, day);
+    void prune(opts.quotaStore ?? createQuotaStore(), day);
   }
 
   return { allowed: tripped === "none", limit, used, resetsAt, scope: tripped };

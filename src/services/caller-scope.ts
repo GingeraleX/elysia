@@ -1,6 +1,7 @@
 import { extractToken, verifyToken, type JWTPayload } from "../middleware/tenancy";
+import { STATUS_BY_CODE } from "../http/errors";
 import type { WeaviateService } from "../weaviate/service";
-import prisma from "./prisma";
+import { accounts } from "../repositories/account-repository";
 
 /**
  * Who is calling a tenant-scoped route, and which tenant they may touch.
@@ -79,7 +80,8 @@ export interface ScopeInput {
 
 /** HTTP status for a denial, so every route answers the same way. */
 export function denialStatus(denial: ScopeDenial): 401 | 403 {
-  return denial === "unauthenticated" ? 401 : 403;
+  // Same table the HTTP layer uses: a denial is not a local decision.
+  return denial === "unauthenticated" ? STATUS_BY_CODE.unauthorized : STATUS_BY_CODE.forbidden;
 }
 
 export async function resolveCallerScope(
@@ -158,11 +160,7 @@ export function scopeDepsFor(weaviateService: WeaviateService): ScopeDeps {
   return {
     verify: verifyToken,
     findUser: async (id) => {
-      const row = await prisma.user.findUnique({
-        where: { id },
-        select: { id: true, role: true, status: true, tenantId: true },
-      });
-      return row ?? null;
+      return accounts.findByIdentity(id);
     },
     resolveTenantForUser: (id) => weaviateService.resolveTenantForUser(id),
     showcaseTenantId: () => weaviateService.getShowcaseTenantId(),

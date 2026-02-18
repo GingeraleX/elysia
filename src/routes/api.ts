@@ -16,6 +16,7 @@ import { defaultBackendConfig, defaultFrontendConfig, defaultSettings } from "..
 import { ingestionActive } from "../services/slot-state";
 import { plan as planStack } from "../services/resource-planner";
 import { logInfo } from "../services/pipeline-logger";
+import { STATUS_BY_CODE } from "../http/errors";
 
 /** Host of a provider's endpoint — "" for providers without a fixed URL (azure). */
 function providerHost(provider: string): string {
@@ -419,7 +420,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     const { mode } = body as { mode?: ProcessingMode };
 
     if (!mode || !["cloud", "local"].includes(mode)) {
-      set.status = 400;
+      set.status = STATUS_BY_CODE.invalid_input;
       return { success: false, error: 'Invalid mode. Use "cloud" or "local".' };
     }
 
@@ -505,13 +506,13 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     };
 
     if (!mode || !["conversation", "ingestion", "ingestion-full", "ocr-solo", "big_brain", "flash"].includes(mode)) {
-      set.status = 400;
+      set.status = STATUS_BY_CODE.invalid_input;
       return { success: false, error: 'mode must be "conversation" | "ingestion" | "ingestion-full" | "ocr-solo" | "big_brain" | "flash"' };
     }
 
     // ── Ingestion lock — block stack restarts while ingestion is running ──
     if (ingestionActive) {
-      set.status = 409;
+      set.status = STATUS_BY_CODE.conflict;
       return { success: false, error: "Ingestion is in progress — cannot restart stack until it completes." };
     }
 
@@ -675,7 +676,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
       };
     } catch (err) {
       console.error("❌ Failed to spawn stack restart:", err);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, spawn_error: String(err), error: String(err) };
     }
   });
@@ -1002,13 +1003,13 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   app.post("/api/custom/swap-slot-model", ({ body, set }) => {
     const { model, ctx_size } = body as { model?: string; ctx_size?: number };
     if (!model) {
-      set.status = 400;
+      set.status = STATUS_BY_CODE.invalid_input;
       return { success: false, error: "model is required (key or alias)" };
     }
 
     const spec = resolveSwapModel(model);
     if (!spec) {
-      set.status = 404;
+      set.status = STATUS_BY_CODE.not_found;
       return {
         success: false,
         error: `Unknown model "${model}". Use GET /api/custom/model-catalog to see available models.`,
@@ -1080,7 +1081,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
       };
     } catch (err) {
       console.error("❌ Failed to spawn swap:", err);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { success: false, error: String(err) };
     }
   });
@@ -1154,7 +1155,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
   // slots that actually changed, and persists the new choices to env.local.
   app.post("/api/custom/apply-model-config", async ({ body, set }) => {
     if (processingMode !== "local") {
-      set.status = 400;
+      set.status = STATUS_BY_CODE.invalid_input;
       return { success: false, error: "apply-model-config is only meaningful in local mode" };
     }
     const {
@@ -1197,7 +1198,7 @@ export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) =
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       console.error("❌ Error deleting collection:", msg);
-      set.status = 500;
+      set.status = STATUS_BY_CODE.internal;
       return { status: "error", message: msg, error: msg };
     }
   });

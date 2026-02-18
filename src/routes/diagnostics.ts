@@ -21,6 +21,7 @@ import { requireOwner } from "./admin-users";
 import type { WeaviateService } from "../weaviate/service";
 import { isBrokenTitle, sanitizeTitle } from "../services/conversation-title";
 import { TOOL_SPECS, primaryOutcome, type ToolName } from "../services/tool-registry";
+import { STATUS_BY_CODE } from "../http/errors";
 
 interface AuditIssue {
   kind: string;
@@ -197,7 +198,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateSe
   const guardOwner = async (ctx: DiagContext) => {
     const guard = await requireOwner(ctx);
     if (!guard) {
-      ctx.set.status = 401;
+      ctx.set.status = STATUS_BY_CODE.unauthorized;
       return { ok: false as const, response: { success: false, message: "Authentication required" } };
     }
     if (guard.denied) return { ok: false as const, response: guard.body };
@@ -218,7 +219,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateSe
     try {
       rows = await weaviateService.listConversations({ tenantId, userId, limit });
     } catch (err) {
-      ctx.set.status = 500;
+      ctx.set.status = STATUS_BY_CODE.internal;
       return { success: false, message: (err as Error).message, conversations: [] };
     }
 
@@ -261,7 +262,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateSe
           )
         : await weaviateService.listConversations({ tenantId: body.tenant_id, limit: 1000 });
     } catch (err) {
-      ctx.set.status = 500;
+      ctx.set.status = STATUS_BY_CODE.internal;
       return { success: false, message: (err as Error).message, repaired: [] };
     }
 
@@ -324,7 +325,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateSe
     try {
       rows = await weaviateService.listConversations({ tenantId: body.tenant_id, limit: 5000 });
     } catch (err) {
-      ctx.set.status = 500;
+      ctx.set.status = STATUS_BY_CODE.internal;
       return { success: false, message: (err as Error).message, wiped: [] };
     }
 
