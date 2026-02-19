@@ -170,7 +170,11 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
     return result;
   }
 
-  return app
+  // The chain below starts from `app`; binding it keeps the routes that follow
+  // registered. A stray `return app` here used to end the factory before them,
+  // so `/collections/:user_id/view/:collection_name` and the upload route were
+  // never mounted even though they were in the file.
+  const withView = app
 
     // ============================================
     // MAPPING TYPES
@@ -1119,4 +1123,6 @@ export default function createCollectionRoutes(app: Elysia, weaviateService: Wea
         return { success: false, error: msg, deleted_count: 0 };
       }
     });
+
+  return withView;
 }
