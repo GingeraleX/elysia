@@ -1851,6 +1851,7 @@ const routeApp = app as unknown as Elysia;
 // instance, which the route-level tests prove.
 type CollectionsRoutes = ReturnType<typeof createCollectionRoutes>;
 type DbRoutes = ReturnType<typeof createDbRoutes>;
+type FeedbackRoutes = ReturnType<typeof createFeedbackRoutes>;
 try {
   createSettingsRoutes(routeApp);
   createAdminUsersRoutes(routeApp);
@@ -1872,7 +1873,7 @@ try {
   console.warn("Failed to load routes:", e);
 }
 
-  return app as typeof app & CollectionsRoutes & DbRoutes;
+  return app as typeof app & CollectionsRoutes & DbRoutes & FeedbackRoutes;
 }
 
 /** The concrete application type. Eden imports this type, never the runtime. */
