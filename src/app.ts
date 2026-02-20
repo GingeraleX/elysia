@@ -1844,6 +1844,13 @@ export function createApp() {
 // reference to the same instance — the cast is compile-time only, and every
 // factory mutates this exact object.
 const routeApp = app as unknown as Elysia;
+// The factories mutate `routeApp` in place, but their chained return type is
+// the only place the route literals survive — Eden reads `App`, so the groups
+// the frontend has migrated are named here and merged into the exported type.
+// The values are not needed: registration already happened on the shared
+// instance, which the route-level tests prove.
+type CollectionsRoutes = ReturnType<typeof createCollectionRoutes>;
+type DbRoutes = ReturnType<typeof createDbRoutes>;
 try {
   createSettingsRoutes(routeApp);
   createAdminUsersRoutes(routeApp);
@@ -1865,7 +1872,7 @@ try {
   console.warn("Failed to load routes:", e);
 }
 
-  return app;
+  return app as typeof app & CollectionsRoutes & DbRoutes;
 }
 
 /** The concrete application type. Eden imports this type, never the runtime. */
