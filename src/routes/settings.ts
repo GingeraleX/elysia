@@ -18,7 +18,7 @@ export const createSettingsRoutes = (app: Elysia) => {
    * Get user settings
    * GET /settings/user/:userId
    */
-  app.get("/settings/user/:userId", async ({ params, set }) => {
+  const s1 = app.get("/settings/user/:userId", async ({ params, set }) => {
     try {
       const { userId } = params;
 
@@ -63,7 +63,7 @@ export const createSettingsRoutes = (app: Elysia) => {
    * Update user settings
    * PATCH /settings/user/:userId
    */
-  app.patch(
+  const s2 = s1.patch(
     "/settings/user/:userId",
     async ({ params, body, set }) => {
       try {
@@ -117,7 +117,7 @@ export const createSettingsRoutes = (app: Elysia) => {
    * Get admin settings for a tenant
    * GET /settings/admin/:tenantId
    */
-  app.get("/settings/admin/:tenantId", async ({ params, set }) => {
+  const s3 = s2.get("/settings/admin/:tenantId", async ({ params, set }) => {
     try {
       const { tenantId } = params;
 
@@ -164,7 +164,7 @@ export const createSettingsRoutes = (app: Elysia) => {
    * Update admin settings
    * PATCH /settings/admin/:tenantId
    */
-  app.patch(
+  const s4 = s3.patch(
     "/settings/admin/:tenantId",
     async ({ params, body, set }) => {
       try {
@@ -222,7 +222,7 @@ export const createSettingsRoutes = (app: Elysia) => {
    * Get owner settings
    * GET /settings/owner
    */
-  app.get("/settings/owner", async () => {
+  const s5 = s4.get("/settings/owner", async () => {
     try {
       logInfo(`\n⚙️  FETCHING OWNER SETTINGS`);
 
@@ -266,7 +266,7 @@ export const createSettingsRoutes = (app: Elysia) => {
    * Update owner settings
    * PATCH /settings/owner
    */
-  app.patch(
+  const s6 = s5.patch(
     "/settings/owner",
     async ({ body, set }) => {
       try {
@@ -315,6 +315,6 @@ export const createSettingsRoutes = (app: Elysia) => {
     }
   );
 
-  return app;
+  return s6;
 };
 
