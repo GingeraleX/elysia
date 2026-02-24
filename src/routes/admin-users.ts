@@ -91,9 +91,9 @@ export async function requireOwner(ctx: OwnerGuardContext): Promise<OwnerGuard> 
   return { denied: false, actor, msg };
 }
 
-export function createAdminUsersRoutes(app: Elysia): Elysia {
+export function createAdminUsersRoutes(app: Elysia) {
   // List every account (super-admins oversee all tenants)
-  app.get("/admin/users", async (ctx) => {
+  const a1 = app.get("/admin/users", async (ctx) => {
     const guard = await requireOwner(ctx);
     if (!guard) {
       ctx.set.status = STATUS_BY_CODE.unauthorized;
@@ -114,7 +114,7 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
   });
 
   // Change a user's role
-  app.patch(
+  const a2 = a1.patch(
     "/admin/users/:user_id/role",
     async (ctx) => {
       const guard = await requireOwner(ctx);
@@ -168,7 +168,7 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
   // Approve / reject / re-queue a registration.
   // This is the only thing standing between a public signup and the GPU budget,
   // so it is OWNER-only like everything else under /admin.
-  app.patch(
+  const a3 = a2.patch(
     "/admin/users/:user_id/status",
     async (ctx) => {
       const guard = await requireOwner(ctx);
@@ -214,5 +214,5 @@ export function createAdminUsersRoutes(app: Elysia): Elysia {
     }
   );
 
-  return app;
+  return a3;
 }
