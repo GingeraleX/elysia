@@ -120,11 +120,11 @@ async function requireApprovedActor(ctx: CatalogContext): Promise<Actor | null> 
   return actor;
 }
 
-export function createModelCatalogRoutes(app: Elysia): Elysia {
+export function createModelCatalogRoutes(app: Elysia) {
   // ── GET /api/custom/model-library ───────────────────────────────────────
   // Default payload is the *downloaded* subset — that is what Settings needs.
   // `?all=1` (OWNER only) returns the full catalog for /admin/models.
-  app.get("/api/custom/model-library", async (ctx) => {
+  const m1 = app.get("/api/custom/model-library", async (ctx) => {
     const actor = await requireApprovedActor(ctx);
     if (!actor) {
       return { success: false, error: "Authentication required or account not approved", models: [] };
@@ -159,7 +159,7 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
   // ── GET /api/custom/model-library/:key/download ─────────────────────────
   // Progress polling. Left readable for any approved account so a tenant admin
   // watching the panel doesn't need the catalog token.
-  app.get(
+  const m2 = m1.get(
     "/api/custom/model-library/:key/download",
     async (ctx) => {
       const actor = await requireApprovedActor(ctx);
@@ -174,7 +174,7 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
 
   // ── POST /api/custom/model-library/:key/download ────────────────────────
   // OWNER only: a stray click pulls gigabytes onto a box.
-  app.post(
+  const m3 = m2.post(
     "/api/custom/model-library/:key/download",
     async (ctx) => {
       const guard = await requireOwner(ctx);
@@ -196,7 +196,7 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
 
   // ── DELETE /api/custom/model-library/:key ───────────────────────────────
   // Evicting frees disk but breaks any slot pinned to that model — hence OWNER.
-  app.delete(
+  const m4 = m3.delete(
     "/api/custom/model-library/:key",
     async (ctx) => {
       const guard = await requireOwner(ctx);
@@ -216,7 +216,7 @@ export function createModelCatalogRoutes(app: Elysia): Elysia {
     { params: t.Object({ key: t.String() }) }
   );
 
-  return app;
+  return m4;
 }
 
 export default createModelCatalogRoutes;
