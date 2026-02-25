@@ -193,7 +193,7 @@ function repairTranscript(rebuild: TranscriptTurn[], conversationTitle: string, 
   };
 }
 
-export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateService): Elysia {
+export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateService) {
   /** Resolve the OWNER caller, mirroring /admin/users. */
   const guardOwner = async (ctx: DiagContext) => {
     const guard = await requireOwner(ctx);
@@ -206,7 +206,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateSe
   };
 
   // GET /admin/conversations/audit
-  app.get("/admin/conversations/audit", async (ctx) => {
+  const d1 = app.get("/admin/conversations/audit", async (ctx) => {
     const guard = await guardOwner(ctx);
     if (!guard.ok) return guard.response;
 
@@ -243,7 +243,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateSe
   });
 
   // POST /admin/conversations/repair
-  app.post("/admin/conversations/repair", async (ctx) => {
+  const d2 = d1.post("/admin/conversations/repair", async (ctx) => {
     const guard = await guardOwner(ctx);
     if (!guard.ok) return guard.response;
 
@@ -309,7 +309,7 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateSe
   });
 
   // POST /admin/conversations/wipe
-  app.post("/admin/conversations/wipe", async (ctx) => {
+  const d3 = d2.post("/admin/conversations/wipe", async (ctx) => {
     const guard = await guardOwner(ctx);
     if (!guard.ok) return guard.response;
 
@@ -358,5 +358,5 @@ export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateSe
     return { success: true, dry_run: dryRun, wiped, failed };
   });
 
-  return app;
+  return d3;
 }
