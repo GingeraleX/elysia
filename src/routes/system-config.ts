@@ -253,7 +253,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * GET /system/config
    * Returns the current system configuration (sensitive keys masked)
    */
-  app.get("/system/config", async () => {
+  const c1 = app.get("/system/config", async () => {
     logInfo(`\n⚙️  FETCHING SYSTEM CONFIGURATION`);
 
     // Return config with sensitive keys masked
@@ -311,7 +311,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * GET /system/config/:section
    * Sections: agent, models, weaviate, storage, timeouts, logging, apiKeys, etc.
    */
-  app.get("/system/config/:section", async ({ params, set }) => {
+  const c2 = c1.get("/system/config/:section", async ({ params, set }) => {
     const { section } = params;
     
     logInfo(`\n⚙️  FETCHING CONFIG SECTION: ${section}`);
@@ -373,7 +373,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * Update system configuration (admin only)
    * PATCH /system/config/:section
    */
-  app.patch(
+  const c3 = c2.patch(
     "/system/config/:section",
     async ({ params, body, set }) => {
       const { section } = params;
@@ -446,7 +446,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * POST /system/config/validate
    * Tests connectivity to all services
    */
-  app.post("/system/config/validate", async () => {
+  const c4 = c3.post("/system/config/validate", async () => {
     logInfo(`\n✅ VALIDATING SYSTEM CONFIGURATION`);
 
     const validationResults = {
@@ -499,7 +499,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * Get health status
    * GET /system/health
    */
-  app.get("/system/health", async () => {
+  const c5 = c4.get("/system/health", async () => {
     logInfo(`\n💚 HEALTH CHECK`);
 
     return {
@@ -518,7 +518,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
    * Get available config sections and schema
    * GET /system/config/schema
    */
-  app.get("/system/config/schema", async () => {
+  const c6 = c5.get("/system/config/schema", async () => {
     logInfo(`\n📋 FETCHING CONFIG SCHEMA`);
 
     return {
@@ -611,7 +611,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
   // ── GET /api/custom/slot-diagnostics ───────────────────────────────────────
   // Queries /props from each local llama-server slot and reports CUDA version.
   // Used by SlotStatusRow to show a warning badge when CUDA 13.2 is detected.
-  app.get("/api/custom/slot-diagnostics", async () => {
+  const c7 = c6.get("/api/custom/slot-diagnostics", async () => {
     const slots = [
       { name: "flash", port: 8082 },
       { name: "brain", port: 8081 },
@@ -639,7 +639,7 @@ export const createSystemConfigRoutes = (app: Elysia) => {
     return { slots: results };
   });
 
-  return app;
+  return c7;
 };
 
 export default createSystemConfigRoutes;
