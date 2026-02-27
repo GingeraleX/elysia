@@ -1861,6 +1861,7 @@ type ModelCatalogRoutes = ReturnType<typeof createModelCatalogRoutes>;
 type DiagnosticsRoutes = ReturnType<typeof createDiagnosticsRoutes>;
 type SystemConfigRoutes = ReturnType<typeof createSystemConfigRoutes>;
 type CustomApiRoutes = ReturnType<typeof createApiRoutes>;
+type UtilRoutes = ReturnType<typeof createUtilRoutes>;
 try {
   createSettingsRoutes(routeApp);
   createAdminUsersRoutes(routeApp);
@@ -1894,7 +1895,8 @@ try {
     ModelCatalogRoutes &
     DiagnosticsRoutes &
     SystemConfigRoutes &
-    CustomApiRoutes;
+    CustomApiRoutes &
+    UtilRoutes;
 }
 
 /** The concrete application type. Eden imports this type, never the runtime. */
