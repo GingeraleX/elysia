@@ -1,57 +1,34 @@
 import { describe, expect, it } from "bun:test";
 import { createApp, type App } from "../../src/app";
-import type createCollectionRoutes from "../../src/routes/collections";
-import type createDbRoutes from "../../src/routes/db";
-import type createFeedbackRoutes from "../../src/routes/feedback";
-import type createPresetRoutes from "../../src/routes/presets";
-import type { createSettingsRoutes } from "../../src/routes/settings";
-import type { createThemeRoutes } from "../../src/routes/theme";
-import type { createAdminUsersRoutes } from "../../src/routes/admin-users";
-import type { createModelCatalogRoutes } from "../../src/routes/model-catalog";
-import type { createDiagnosticsRoutes } from "../../src/routes/diagnostics";
-import type createSystemConfigRoutes from "../../src/routes/system-config";
-import type { createApiRoutes } from "../../src/routes/api";
-import type createUtilRoutes from "../../src/routes/util";
-import type createAuditRoutes from "../../src/routes/audit";
+import { ROUTE_FACTORIES, type MergedRoutes, type RouteFactoryGroup } from "../../src/routes/registry";
 
 /**
  * Route parity: the App type versus the app that actually boots.
  *
- * Eden types the frontend from `App`, and `App` is an intersection of the route
- * factories' chained return types. That intersection is unconditional — it does
- * not know whether a factory still registers anything. A factory that stops
- * mutating the shared instance (the early `return app` in collections.ts was
- * exactly this) would leave Eden claiming routes that answer 404 at runtime.
+ * `App` is built from `MergedRoutes`, the union of the factories in
+ * `ROUTE_FACTORIES` — a list with two consumers, because this test would drift
+ * the moment it kept its own. A factory added to the registry without a curated
+ * group here fails in two ways:
+ *   - compile time: GROUPS is typed `Record<RouteFactoryGroup, Route[]>`, so a
+ *     missing key is a type error;
+ *   - run time: the last test in the file iterates the registry and reports any
+ *     group with no routes.
  *
- * Two halves close that gap:
- *   - compile time: every merged factory's return type must still be part of
- *     `App`, so dropping a group from the intersection is a build error;
- *   - run time: every path the type claims for those groups must be in
- *     `createApp().routes`, so a factory that stopped registering fails here.
+ * The runtime half is the one that catches a factory which stops registering:
+ * the type shrinks with the code (proven by reintroducing the historical early
+ * `return` — typecheck still passed), while the curated list does not.
  *
  * The paths are written out per group on purpose. Deriving them from the same
- * type would make the test agree with the bug.
+ * types would make the test agree with the bug.
  */
 
 type Assert<T extends true> = T;
-/* App is the intersection; if a group is dropped from it, these stop holding. */
-type _Collections = Assert<App extends ReturnType<typeof createCollectionRoutes> ? true : false>;
-type _Db = Assert<App extends ReturnType<typeof createDbRoutes> ? true : false>;
-type _Feedback = Assert<App extends ReturnType<typeof createFeedbackRoutes> ? true : false>;
-type _Presets = Assert<App extends ReturnType<typeof createPresetRoutes> ? true : false>;
-type _Settings = Assert<App extends ReturnType<typeof createSettingsRoutes> ? true : false>;
-type _Theme = Assert<App extends ReturnType<typeof createThemeRoutes> ? true : false>;
-type _AdminUsers = Assert<App extends ReturnType<typeof createAdminUsersRoutes> ? true : false>;
-type _ModelCatalog = Assert<App extends ReturnType<typeof createModelCatalogRoutes> ? true : false>;
-type _Diagnostics = Assert<App extends ReturnType<typeof createDiagnosticsRoutes> ? true : false>;
-type _SystemConfig = Assert<App extends ReturnType<typeof createSystemConfigRoutes> ? true : false>;
-type _Api = Assert<App extends ReturnType<typeof createApiRoutes> ? true : false>;
-type _Util = Assert<App extends ReturnType<typeof createUtilRoutes> ? true : false>;
-type _Audit = Assert<App extends ReturnType<typeof createAuditRoutes> ? true : false>;
+/* The intersection must still carry every group's chained return type. */
+type _Merged = Assert<App extends MergedRoutes ? true : false>;
 
 type Route = [method: string, path: string];
 
-const GROUPS: Record<string, Route[]> = {
+const GROUPS: Record<RouteFactoryGroup, Route[]> = {
   collections: [
     ["GET", "/collections/:user_id/list"],
     ["POST", "/collections/:user_id/view/:collection_name"],
@@ -124,6 +101,31 @@ const GROUPS: Record<string, Route[]> = {
     ["POST", "/util/follow_up_suggestions"],
   ],
   audit: [["GET", "/audit/raw/:query_id"]],
+  treeConfig: [
+    ["GET", "/tree/config/:user_id/:conversation_id"],
+    ["POST", "/tree/config/:user_id/:conversation_id"],
+    ["POST", "/tree/config/:user_id/:conversation_id/new"],
+    ["POST", "/tree/config/:user_id/:conversation_id/:config_id/load"],
+  ],
+  tools: [
+    ["GET", "/tools/available"],
+    ["POST", "/tools/:user_id/add"],
+    ["POST", "/tools/:user_id/add_branch"],
+    ["POST", "/tools/:user_id/remove"],
+    ["POST", "/tools/:user_id/remove_branch"],
+  ],
+  dataImport: [
+    ["POST", "/api/import/start"],
+    ["POST", "/api/import/upload"],
+    ["POST", "/api/import/analyze"],
+    ["POST", "/api/import/confirm"],
+    ["POST", "/api/import/discard"],
+    ["GET", "/api/import/status/:importId"],
+    ["GET", "/api/import/supported-types"],
+    ["GET", "/api/files/records"],
+    ["DELETE", "/api/files/records"],
+    ["GET", "/api/files/download"],
+  ],
 };
 
 /** The boot smoke's source of truth: what a real app object carries. */
@@ -158,6 +160,18 @@ describe("route parity between App and the running app", () => {
       return { group, found, expected: routes.length };
     });
     expect(perGroup.filter((g) => g.found !== g.expected)).toEqual([]);
+  });
+
+  it("has a curated group for every factory in the registry", () => {
+    // The type already forbids a missing key; this is the readable failure, and
+    // it also catches a group emptied by someone "fixing" the type with a cast.
+    const registeredGroups = Object.keys(ROUTE_FACTORIES).sort();
+    const curatedGroups = Object.keys(GROUPS).sort();
+    expect(curatedGroups).toEqual(registeredGroups);
+    const empty = Object.entries(GROUPS)
+      .filter(([, routes]) => routes.length === 0)
+      .map(([group]) => group);
+    expect(empty).toEqual([]);
   });
 
   it("registers a route count in the expected order of magnitude", () => {

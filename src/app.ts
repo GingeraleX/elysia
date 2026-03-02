@@ -2,22 +2,8 @@ import Elysia, { t } from "elysia";
 import { jwt } from "@elysiajs/jwt";
 import { cors } from "@elysiajs/cors";
 import { WeaviateService } from "./weaviate/service";
-import { createSettingsRoutes } from "./routes/settings";
-import { createAdminUsersRoutes } from "./routes/admin-users";
-import { createModelCatalogRoutes } from "./routes/model-catalog";
-import { createThemeRoutes } from "./routes/theme";
-import { createSystemConfigRoutes } from "./routes/system-config";
-import createCollectionRoutes from "./routes/collections";
-import createDataImportRoutes from "./routes/data-import";
-import createFeedbackRoutes from "./routes/feedback";
-import createUtilRoutes from "./routes/util";
-import createToolsRoutes from "./routes/tools";
-import { createDiagnosticsRoutes } from "./routes/diagnostics";
-import { createApiRoutes, applyModelConfig, syncSlotState, processingMode, stackMode } from "./routes/api";
-import createTreeConfigRoutes from "./routes/tree-config";
-import createDbRoutes from "./routes/db";
-import createAuditRoutes from "./routes/audit";
-import createPresetRoutes from "./routes/presets";
+import { applyModelConfig, stackMode, syncSlotState, processingMode } from "./routes/api";
+import { ROUTE_FACTORIES, type MergedRoutes } from "./routes/registry";
 import { createAuthRoutes } from "./routes/auth";
 import { buildModelsResponse } from "./services/model-registry";
 import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/ingestion-engine";
@@ -1844,61 +1830,20 @@ export function createApp() {
 // reference to the same instance — the cast is compile-time only, and every
 // factory mutates this exact object.
 const routeApp = app as unknown as Elysia;
-// The factories mutate `routeApp` in place, but their chained return type is
-// the only place the route literals survive — Eden reads `App`, so the groups
-// the frontend has migrated are named here and merged into the exported type.
-// The values are not needed: registration already happened on the shared
-// instance, which the route-level tests prove.
-type CollectionsRoutes = ReturnType<typeof createCollectionRoutes>;
-type DbRoutes = ReturnType<typeof createDbRoutes>;
-type FeedbackRoutes = ReturnType<typeof createFeedbackRoutes>;
-type PresetRoutes = ReturnType<typeof createPresetRoutes>;
-type TreeConfigRoutes = ReturnType<typeof createTreeConfigRoutes>;
-type SettingsRoutes = ReturnType<typeof createSettingsRoutes>;
-type ThemeRoutes = ReturnType<typeof createThemeRoutes>;
-type AdminUserRoutes = ReturnType<typeof createAdminUsersRoutes>;
-type ModelCatalogRoutes = ReturnType<typeof createModelCatalogRoutes>;
-type DiagnosticsRoutes = ReturnType<typeof createDiagnosticsRoutes>;
-type SystemConfigRoutes = ReturnType<typeof createSystemConfigRoutes>;
-type CustomApiRoutes = ReturnType<typeof createApiRoutes>;
-type UtilRoutes = ReturnType<typeof createUtilRoutes>;
-type AuditRoutes = ReturnType<typeof createAuditRoutes>;
+// One registry, two consumers: this loop mounts the groups, and the route-parity
+// test iterates the same keys so a group cannot be typed here and left
+// unchecked there. The factories mutate `routeApp` in place; their chained
+// return type is the only place the route literals survive, which is what
+// `MergedRoutes` collects for Eden.
 try {
-  createSettingsRoutes(routeApp);
-  createAdminUsersRoutes(routeApp);
-  createModelCatalogRoutes(routeApp);
-  createThemeRoutes(routeApp, weaviateService);
-  createSystemConfigRoutes(routeApp);
-  createCollectionRoutes(routeApp, weaviateService);
-  createDataImportRoutes(routeApp, weaviateService);
-  createFeedbackRoutes(routeApp, weaviateService);
-  createUtilRoutes(routeApp, weaviateService);
-  createToolsRoutes(routeApp);
-  createDiagnosticsRoutes(routeApp, weaviateService);
-  createApiRoutes(routeApp, weaviateService);
-  createTreeConfigRoutes(routeApp, weaviateService);
-  createDbRoutes(routeApp, weaviateService);
-  createAuditRoutes(routeApp, weaviateService);
-  createPresetRoutes(routeApp, weaviateService);
+  for (const factory of Object.values(ROUTE_FACTORIES)) {
+    factory({ app: routeApp, weaviateService });
+  }
 } catch (e) {
   console.warn("Failed to load routes:", e);
 }
 
-  return app as typeof app &
-    CollectionsRoutes &
-    DbRoutes &
-    FeedbackRoutes &
-    PresetRoutes &
-    TreeConfigRoutes &
-    SettingsRoutes &
-    ThemeRoutes &
-    AdminUserRoutes &
-    ModelCatalogRoutes &
-    DiagnosticsRoutes &
-    SystemConfigRoutes &
-    CustomApiRoutes &
-    UtilRoutes &
-    AuditRoutes;
+  return app as typeof app & MergedRoutes;
 }
 
 /** The concrete application type. Eden imports this type, never the runtime. */
