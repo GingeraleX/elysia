@@ -56,6 +56,155 @@ export const ROUTE_FACTORIES = {
 
 export type RouteFactoryGroup = keyof typeof ROUTE_FACTORIES;
 
+
+/**
+ * Every route each group registers, as `METHOD /path`.
+ *
+ * This is the second consumer of the same key set: `createApp()` checks the
+ * declaration against what actually mounted, and the parity test mounts each
+ * factory alone and requires set equality — so a route added inside an already
+ * covered factory has to be declared here or the suite fails.
+ *
+ * Why not derive these from the App type: Elysia keeps its route map in a
+ * generic that does not survive extraction (`T extends Elysia<any, any, any,
+ * any, infer R, ...>` resolves to `never`), which produced a test that compiled
+ * while checking nothing. A declared list that is compared is worth more than a
+ * derived list that silently collapses.
+ */
+export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
+  settings: [
+    "GET /settings/admin/:tenantId",
+    "GET /settings/owner",
+    "GET /settings/user/:userId",
+    "PATCH /settings/admin/:tenantId",
+    "PATCH /settings/owner",
+    "PATCH /settings/user/:userId",
+  ],
+  adminUsers: [
+    "GET /admin/users",
+    "PATCH /admin/users/:user_id/role",
+    "PATCH /admin/users/:user_id/status",
+  ],
+  modelCatalog: [
+    "DELETE /api/custom/model-library/:key",
+    "GET /api/custom/model-library",
+    "GET /api/custom/model-library/:key/download",
+    "POST /api/custom/model-library/:key/download",
+  ],
+  theme: [
+    "DELETE /settings/theme/:id",
+    "GET /public/branding",
+    "GET /settings/theme",
+    "GET /settings/theme/active",
+    "GET /settings/theme/css-vars",
+    "POST /settings/theme",
+    "PUT /settings/theme/:id",
+    "PUT /settings/theme/:id/default",
+    "PUT /settings/theme/whitelabel",
+  ],
+  systemConfig: [
+    "GET /api/custom/slot-diagnostics",
+    "GET /system/config",
+    "GET /system/config/:section",
+    "GET /system/config/schema",
+    "GET /system/health",
+    "PATCH /system/config/:section",
+    "POST /system/config/validate",
+  ],
+  collections: [
+    "DELETE /api/files/records",
+    "DELETE /collections/:user_id/metadata/:collection_name",
+    "DELETE /collections/:user_id/metadata/delete/all",
+    "GET /api/collections/:user_id",
+    "GET /api/files/download",
+    "GET /api/files/records",
+    "GET /collections/:user_id/get_object/:collection_name/:uuid",
+    "GET /collections/:user_id/list",
+    "GET /collections/:user_id/metadata/:collection_name",
+    "GET /collections/mapping_types",
+    "PATCH /collections/:user_id/metadata/:collection_name",
+    "POST /api/import/analyze",
+    "POST /api/import/confirm",
+    "POST /api/import/discard",
+    "POST /api/import/upload",
+    "POST /collections/:user_id/view/:collection_name",
+  ],
+  dataImport: [
+    "GET /api/import/status/:importId",
+    "GET /api/import/supported-types",
+    "POST /api/import/start",
+    "POST /collections/:user_id/:collectionName/process",
+  ],
+  feedback: [
+    "GET /feedback/list",
+    "GET /feedback/metadata/:user_id",
+    "POST /feedback/add",
+    "POST /feedback/remove",
+  ],
+  util: [
+    "POST /util/debug",
+    "POST /util/follow_up_suggestions",
+    "POST /util/ner",
+    "POST /util/starters",
+    "POST /util/title",
+  ],
+  tools: [
+    "GET /tools/available",
+    "POST /tools/:user_id/add",
+    "POST /tools/:user_id/add_branch",
+    "POST /tools/:user_id/remove",
+    "POST /tools/:user_id/remove_branch",
+  ],
+  diagnostics: [
+    "GET /admin/conversations/audit",
+    "POST /admin/conversations/repair",
+    "POST /admin/conversations/wipe",
+  ],
+  api: [
+    "DELETE /api/custom/delete/:collection_name",
+    "GET /api/custom/agent-health",
+    "GET /api/custom/mode-status",
+    "GET /api/custom/model-catalog",
+    "GET /api/custom/model-status",
+    "GET /api/custom/stack-mode",
+    "POST /api/custom/apply-model-config",
+    "POST /api/custom/plan-stack",
+    "POST /api/custom/stack-mode",
+    "POST /api/custom/swap-slot-model",
+    "POST /api/custom/toggle-mode",
+    "POST /api/default_config",
+  ],
+  treeConfig: [
+    "GET /tree/config/:user_id/:conversation_id",
+    "POST /tree/config/:user_id/:conversation_id",
+    "POST /tree/config/:user_id/:conversation_id/:config_id/load",
+    "POST /tree/config/:user_id/:conversation_id/new",
+  ],
+  db: [
+    "DELETE /db/:user_id/delete_tree/:conversation_id",
+    "GET /db/:user_id/load_tree/:conversation_id",
+    "GET /db/:user_id/saved_trees",
+    "POST /db/:user_id/save_tree/:conversation_id",
+  ],
+  audit: [
+    "GET /audit/raw/:query_id",
+  ],
+  presets: [
+    "DELETE /presets/:id",
+    "GET /presets/",
+    "GET /presets/:id",
+    "GET /presets/tools",
+    "POST /presets/",
+    "POST /presets/:id/default",
+    "PUT /presets/:id",
+  ],
+};
+
+/** Routes a group registered, as `METHOD /path`, from a solo mount. */
+export function mountedRoutes(app: { routes: ReadonlyArray<{ method: string; path: string }> }): string[] {
+  return [...new Set(app.routes.map((r) => `${r.method} ${r.path}`))].sort();
+}
+
 /**
  * Every mounted group's chained return type, intersected.
  *

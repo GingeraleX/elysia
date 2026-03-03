@@ -3,7 +3,7 @@ import { jwt } from "@elysiajs/jwt";
 import { cors } from "@elysiajs/cors";
 import { WeaviateService } from "./weaviate/service";
 import { applyModelConfig, stackMode, syncSlotState, processingMode } from "./routes/api";
-import { ROUTE_FACTORIES, type MergedRoutes } from "./routes/registry";
+import { ROUTE_FACTORIES, ROUTE_PATHS, type MergedRoutes } from "./routes/registry";
 import { createAuthRoutes } from "./routes/auth";
 import { buildModelsResponse } from "./services/model-registry";
 import { extractPage, detectGlobalContext, detectLocalContext, sleep, RouterConnectionError, type ExtractedRecord } from "./services/ingestion/ingestion-engine";
@@ -1841,6 +1841,21 @@ try {
   }
 } catch (e) {
   console.warn("Failed to load routes:", e);
+}
+
+// Fail fast on drift between the declared route list and what actually mounted.
+// The list is what the parity test enforces; if it and the runtime disagree in
+// development, the next boot must not hide it. Production only warns: taking the
+// server down over a stale declaration is worse than serving with a warning.
+{
+  const registered = new Set(app.routes.map((r) => `${r.method} ${r.path}`));
+  const declared = Object.values(ROUTE_PATHS).flat();
+  const missing = declared.filter((route) => !registered.has(route));
+  if (missing.length > 0) {
+    const message = `Route registry declares ${missing.length} route(s) that did not mount: ${missing.join(", ")}`;
+    if (process.env.NODE_ENV === "production") console.warn(message);
+    else throw new Error(message);
+  }
 }
 
   return app as typeof app & MergedRoutes;
