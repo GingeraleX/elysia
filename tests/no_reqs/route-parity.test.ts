@@ -1,42 +1,101 @@
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Elysia } from "elysia";
-import { createApp, type App } from "../../src/app";
+import { createApp } from "../../src/app";
 import {
   ROUTE_FACTORIES,
   ROUTE_PATHS,
+  UNREGISTERED_ROUTES,
   mountedRoutes,
-  type MergedRoutes,
   type RouteFactoryGroup,
 } from "../../src/routes/registry";
 import { WeaviateService } from "../../src/weaviate/service";
 
 /**
- * Route parity: the App type, the declared registry and three runtime sources.
+ * Route parity: the App type, the declared registry, and the app that boots.
  *
- * `App` is built from `MergedRoutes`, the intersection of every factory in
- * `ROUTE_FACTORIES`. That list, and the per-group `ROUTE_PATHS`, live in
- * `src/routes/registry.ts` and are consumed here — the test keeps no copy, so it
- * cannot drift from what `createApp()` mounts.
+ * `App` is `typeof app & MergedRoutes`; the factories and their declared routes
+ * live in `src/routes/registry.ts` and this file keeps no copy of either.
  *
  * What is checked, and why each layer exists:
- *   1. compile time  — `App extends MergedRoutes`, and `ROUTE_PATHS` typed as
- *                      `Record<RouteFactoryGroup, …>` so a new factory needs a
- *                      group;
+ *   1. compile time  — one tripwire per group: `Elysia` must NOT extend the
+ *                      factory's return type. A factory annotated `: Elysia`
+ *                      (the trap already recorded) loses its route literals and
+ *                      fails this, which is the only way a type-level check can
+ *                      fail for the right reason. `App extends MergedRoutes` was
+ *                      deliberately removed: `App` is defined as that
+ *                      intersection, so the assertion was a tautology that
+ *                      compiled even when the type collapsed;
  *   2. solo mount    — each factory is mounted on a fresh Elysia and its routes
- *                      must EQUAL the declared list, so a route added inside an
- *                      already covered factory fails until it is declared;
- *   3. real app      — every declared route is present in `createApp().routes`;
- *   4. directory     — `/api/routes` never advertises a route that is not
+ *                      must EQUAL the declared list (both directions);
+ *   3. real app      — every declared route is present in `createApp().routes`,
+ *                      and everything registered is either declared or in
+ *                      UNREGISTERED_ROUTES — so an undeclared route, inline or
+ *                      not, fails the suite;
+ *   4. no duplicates — Elysia silently keeps the last handler for a repeated
+ *                      method+path and `app.routes` shows one entry, so the
+ *                      duplicate has to be found in the source: an inline
+ *                      registration of a path a factory already owns fails;
+ *   5. directory     — `/api/routes` never advertises a route that is not
  *                      registered.
- *
- * Deriving the lists from the types was tried first and abandoned: Elysia keeps
- * its route map in a generic that does not survive extraction, so the deriving
- * types resolved to `never` and the test compiled while checking nothing.
  */
 
 type Assert<T extends true> = T;
-/* The intersection must still carry every group's chained return type. */
-type _Merged = Assert<App extends MergedRoutes ? true : false>;
+
+/**
+ * A factory that keeps its route literals is not assignable *from* bare Elysia;
+ * one annotated `: Elysia` is. This is the live tripwire, proven by widening a
+ * factory and watching these lines fail.
+ */
+type _T0 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["collections"]> ? false : true
+>;
+type _T1 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["db"]> ? false : true
+>;
+type _T2 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["feedback"]> ? false : true
+>;
+type _T3 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["presets"]> ? false : true
+>;
+type _T4 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["settings"]> ? false : true
+>;
+type _T5 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["theme"]> ? false : true
+>;
+type _T6 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["adminUsers"]> ? false : true
+>;
+type _T7 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["modelCatalog"]> ? false : true
+>;
+type _T8 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["diagnostics"]> ? false : true
+>;
+type _T9 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["systemConfig"]> ? false : true
+>;
+type _T10 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["api"]> ? false : true
+>;
+type _T11 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["util"]> ? false : true
+>;
+type _T12 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["audit"]> ? false : true
+>;
+type _T13 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["treeConfig"]> ? false : true
+>;
+type _T14 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["tools"]> ? false : true
+>;
+type _T15 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["dataImport"]> ? false : true
+>;
 
 /** The boot smoke's source of truth: what a real app object carries. */
 const app = createApp();
@@ -44,6 +103,20 @@ const registered = new Set(app.routes.map((r) => `${r.method} ${r.path}`));
 const registeredPaths = new Set(app.routes.map((r) => r.path));
 
 const service = new WeaviateService("http://127.0.0.1:8080");
+
+/**
+ * Route paths registered directly in `src/app.ts` (the chain before the
+ * factories are mounted). Read from source because the runtime view is already
+ * de-duplicated by Elysia.
+ */
+function inlineRoutePaths(): Set<string> {
+  const source = readFileSync(join(import.meta.dir, "../../src/app.ts"), "utf8");
+  const paths = new Set<string>();
+  for (const match of source.matchAll(/\.(?:get|post|put|patch|delete)\(\s*"(\/[^"]*)"/g)) {
+    paths.add(match[1]);
+  }
+  return paths;
+}
 
 /** Mount one group alone, the way `createApp()` mounts it. */
 function soloMount(group: RouteFactoryGroup): string[] {
@@ -74,6 +147,35 @@ describe("route parity between App and the running app", () => {
     const declared = [...new Set(Object.values(ROUTE_PATHS).flat())];
     const missing = declared.filter((route) => !registered.has(route));
     expect(missing).toEqual([]);
+  });
+
+  it("accounts for every registered route: declared, or explicitly unregistered", () => {
+    // The other direction of the check above. A route nobody declared used to be
+    // invisible here; now it must be in UNREGISTERED_ROUTES, which is a reviewed
+    // list, so a new inline handler or a second auth route fails.
+    const declared = new Set(Object.values(ROUTE_PATHS).flat());
+    const accounted = new Set([...declared, ...UNREGISTERED_ROUTES]);
+    const unexplained = [...registered].filter((route) => !accounted.has(route)).sort();
+    expect(unexplained).toEqual([]);
+    const stale = UNREGISTERED_ROUTES.filter((route) => !registered.has(route)).sort();
+    expect(stale).toEqual([]);
+  });
+
+  it("never registers the same method+path twice", () => {
+    // Elysia keeps the LAST handler for a repeated path and shows one entry in
+    // `routes`, so a duplicate is invisible at runtime — it has to be read out
+    // of the source. An inline handler for a path a factory already owns is the
+    // shape that bit us: /collections/:user_id/list and the four /db/* routes
+    // were registered in app.ts as well, and which handler won depended on
+    // mount order.
+    const inlinePaths = inlineRoutePaths();
+    const factoryPaths = new Set(
+      (Object.keys(ROUTE_FACTORIES) as RouteFactoryGroup[]).flatMap((group) =>
+        soloMount(group).map((route) => route.replace(/^[A-Z]+ /, "")),
+      ),
+    );
+    const overlapping = [...inlinePaths].filter((path) => factoryPaths.has(path)).sort();
+    expect(overlapping).toEqual([]);
   });
 
   it("declares a route count that matches what the app mounts", () => {

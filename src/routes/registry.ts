@@ -200,6 +200,44 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
   ],
 };
 
+
+/**
+ * Routes the app serves that no factory in this registry owns.
+ *
+ * Not an excuse — an enumerated contract. The parity suite asserts that
+ * `createApp().routes` minus every declared group equals exactly this list, so a
+ * new inline handler (or a second auth route) fails the suite until it is
+ * written down and reviewed here.
+ *
+ *   - `createAuthRoutes`: mounted on `base` before the factories (login/register)
+ *   - inline in app.ts: init, user-config, guest collections, the directory and
+ *     health, i.e. routes that exist before a tenant is known
+ *   - the WebSocket upgrades, which are not HTTP handlers
+ *   - two CORS preflights contributed by `cors()`
+ */
+export const UNREGISTERED_ROUTES: readonly string[] = [
+  "OPTIONS /",
+  "OPTIONS /*",
+  "POST /auth/register",
+  "POST /auth/login",
+  "POST /init/user/:user_id",
+  "POST /init/tree/:user_id/:conversation_id",
+  "GET /guest/collections",
+  "GET /user/config/models",
+  "GET /user/config/:user_id/list",
+  "GET /user/config/:user_id",
+  "GET /user/config/:user_id/:config_id",
+  "GET /user/config/:user_id/:config_id/load",
+  "POST /user/config/:user_id/:config_id",
+  "POST /user/config/:user_id/new",
+  "DELETE /user/config/:user_id/:config_id",
+  "PATCH /user/config/frontend_config/:user_id",
+  "GET /api/routes",
+  "GET /api/health",
+  "WS /ws/query",
+  "WS /ws/process_collection",
+];
+
 /** Routes a group registered, as `METHOD /path`, from a solo mount. */
 export function mountedRoutes(app: { routes: ReadonlyArray<{ method: string; path: string }> }): string[] {
   return [...new Set(app.routes.map((r) => `${r.method} ${r.path}`))].sort();

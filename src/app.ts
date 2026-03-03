@@ -367,48 +367,6 @@ export function createApp() {
   // COLLECTIONS ENDPOINTS
   // ============================================
 
-  .get("/collections/:user_id/list", async ({ params, weaviateService, headers }) => {
-    try {
-      const { user_id } = params;
-
-      // Detect locale from Accept-Language header
-      const locale = detectLocale(headers["accept-language"]);
-      const msg = getMessages(locale);
-
-      logInfo(`\n📋 FETCHING COLLECTIONS FOR USER: ${user_id}`);
-
-      // Get user's tenants from Weaviate
-      const userTenants = await weaviateService.getUserTenants(user_id);
-      
-      if (!userTenants || userTenants.length === 0) {
-        console.warn(`⚠️  User has no tenants: ${user_id}`);
-        return { 
-          success: true,
-          collections: [],
-          message: msg.auth.userHasNoTenants,
-        };
-      }
-
-      // Get primary tenant (first one)
-      const primaryTenantId = userTenants[0].tenant_id;
-      logInfo(`✅ User belongs to tenant: ${primaryTenantId}`);
-
-      // Get all collections for this tenant from Weaviate
-      const collections = await weaviateService.getTenantCollections(primaryTenantId);
-      
-      logInfo(`✅ Found ${collections.length} collections`);
-
-      return {
-        success: true,
-        collections: formatCollectionList(collections),
-        tenant_id: primaryTenantId,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Error fetching collections";
-      console.error("❌ Error fetching collections:", message);
-      return { success: false, error: message, collections: [] };
-    }
-  })
 
   // Guest showcase — the Data page has no tenant of its own, so guest mode
   // reads the collections of the demo/showcase tenant instead of an empty list.
@@ -792,99 +750,12 @@ export function createApp() {
   // ============================================
 
   // Get saved trees (conversations) for a user
-  .get("/db/:user_id/saved_trees", async ({ params, weaviateService, set }) => {
-    try {
-      const { user_id } = params;
-      logInfo(`\n🌳 FETCHING SAVED TREES FOR USER: ${user_id}`);
-
-      // Get user's tenant — guests fall back to the showcase tenant
-      const tenantId = await weaviateService.resolveTenantForUser(user_id);
-
-      if (!tenantId) {
-        // No tenants at all = no conversations, return empty (not an error)
-        return { trees: {}, error: "" };
-      }
-      const trees = await weaviateService.getSavedTrees(user_id, tenantId);
-
-      logInfo(`✅ Found ${Object.keys(trees).length} saved trees`);
-      return { trees, error: "" };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to get saved trees";
-      console.error("❌ Error fetching saved trees:", message);
-      set.status = STATUS_BY_CODE.internal;
-      return { trees: {}, error: message };
-    }
-  })
 
   // Load a specific conversation tree
-  .get("/db/:user_id/load_tree/:conversation_id", async ({ params, weaviateService, set }) => {
-    try {
-      const { user_id, conversation_id } = params;
-      logInfo(`\n📖 LOADING TREE: ${conversation_id} FOR USER: ${user_id}`);
-
-      const rebuild = await weaviateService.loadTree(user_id, conversation_id);
-
-      logInfo(`✅ Tree loaded with ${rebuild.length} messages`);
-      return { rebuild, error: "" };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to load tree";
-      console.error("❌ Error loading tree:", message);
-      set.status = STATUS_BY_CODE.internal;
-      return { rebuild: [], error: message };
-    }
-  })
 
   // Save a conversation tree
-  .post("/db/:user_id/save_tree/:conversation_id", async ({ params, body, weaviateService, set }) => {
-    try {
-      const { user_id, conversation_id } = params;
-      const data = (body ?? {}) as { title?: string; rebuild?: unknown[]; tree_data?: unknown[] };
-      logInfo(`\n💾 SAVING TREE: ${conversation_id} FOR USER: ${user_id}`);
-
-      // Get user's tenant — guests persist under the showcase tenant, keyed by
-      // their device fingerprint, so their history never leaks between visitors.
-      const tenantId = await weaviateService.resolveTenantForUser(user_id);
-
-      if (!tenantId) {
-        set.status = STATUS_BY_CODE.invalid_input;
-        return { error: "User has no associated tenants" };
-      }
-
-      await weaviateService.saveTree(
-        conversation_id,
-        user_id,
-        tenantId,
-        data?.title || "Untitled",
-        data?.rebuild || data?.tree_data || []
-      );
-
-      logInfo(`✅ Tree saved`);
-      return { error: "" };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to save tree";
-      console.error("❌ Error saving tree:", message);
-      set.status = STATUS_BY_CODE.internal;
-      return { error: message };
-    }
-  })
 
   // Delete a conversation tree
-  .delete("/db/:user_id/delete_tree/:conversation_id", async ({ params, weaviateService, set }) => {
-    try {
-      const { user_id, conversation_id } = params;
-      logInfo(`\n🗑️  DELETING TREE: ${conversation_id} FOR USER: ${user_id}`);
-
-      await weaviateService.deleteTree(user_id, conversation_id);
-
-      logInfo(`✅ Tree deleted`);
-      return { error: "" };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to delete tree";
-      console.error("❌ Error deleting tree:", message);
-      set.status = STATUS_BY_CODE.internal;
-      return { error: message };
-    }
-  })
 
   // ============================================
   // DIAGNOSTIC ENDPOINT
