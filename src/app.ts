@@ -26,7 +26,7 @@ import type { FrontendConfig } from "./config/defaults";
 import { toWeaviateClassName } from "./services/collection-name-utils";
 import { plog, plogSection, fmtBytes, b64Bytes, logInfo } from "./services/pipeline-logger";
 import { detectLocale, getMessages } from "./locales";
-import { runChatTurn } from "./services/chat-turn";
+import { runChatTurn, type ChatTurnDeps } from "./services/chat-turn";
 import { parseEnv } from "@enviria/contracts";
 import { STATUS_BY_CODE } from "./http/errors";
 import { accounts } from "./repositories/account-repository";
@@ -38,7 +38,9 @@ const JWT_SECRET: string = env.JWT_SECRET;
 
 // The application's data layer instance, exported so the entry point
 // initialises the same object the routes are decorated with.
-export const weaviateService = new WeaviateService();
+export const defaultWeaviateService = new WeaviateService();
+/** Kept as the module-level instance `server.ts` and the boot path use. */
+export const weaviateService = defaultWeaviateService;
 
 // ============================================
 // BACKEND SETUP
@@ -92,24 +94,47 @@ function formatCollectionList(collections: CollectionListRow[]): Record<string, 
   });
 }
 
-const base = new Elysia()
-  .use(cors())
-  .use(jwt({
-    name: "jwt",
-    secret: JWT_SECRET,
-  }))
-  .decorate("weaviateService", weaviateService);
+/**
+ * cors + jwt + the data layer, on a fresh instance.
+ *
+ * A function rather than a constant so a test can build the same lineage around
+ * a stubbed service: the WebSocket contract is only testable if the socket
+ * handler and the injected data layer are the same object.
+ */
+function createBase(weaviateService: WeaviateService) {
+  return new Elysia()
+    .use(cors())
+    .use(jwt({
+      name: "jwt",
+      secret: JWT_SECRET,
+    }))
+    .decorate("weaviateService", weaviateService);
+}
 
 /** Application with cors, jwt and the data layer decorated: what route modules accept. */
-export type DecoratedApp = typeof base;
+export type DecoratedApp = ReturnType<typeof createBase>;
+
+export interface CreateAppDeps {
+  /** Replace the data layer; the WS test injects a stub to drive real frames. */
+  weaviateService?: WeaviateService;
+  /**
+   * Turn knobs the socket inherits. Production leaves them unset, so the WS
+   * handler behaves exactly as before; the frame test overrides the quota and
+   * account lookups to keep the transport test free of PostgreSQL.
+   */
+  chatTurn?: Pick<ChatTurnDeps, "quotaStore" | "accountStatus" | "streamIdleTimeoutMs">;
+}
 
 /**
  * Build the application graph. Route registration is the only side effect:
  * importing this module never opens a port, so tests and Eden's type-only
  * import can use it without starting a server.
  */
-export function createApp() {
-  const app = createAuthRoutes(base)
+export function createApp(deps: CreateAppDeps = {}) {
+  // Shadowing the module constant on purpose: the handlers below are written
+  // against the name, so one binding decides the data layer for every route.
+  const weaviateService = deps.weaviateService ?? defaultWeaviateService;
+  const app = createAuthRoutes(createBase(weaviateService))
 
 
   // ============================================
@@ -910,7 +935,14 @@ export function createApp() {
       // the socket wiring — JSON framing, the disconnect-safe `send`, heartbeat
       // and close — while the domain pipeline (routing, graph/edge protocol,
       // tools, streaming answer, title, persistence) lives in services/chatTurn.
-      await runChatTurn({ ws, send, data, weaviateService, presetLookup: presetLookupFor(weaviateService) });
+      await runChatTurn({
+        ws,
+        send,
+        data,
+        weaviateService,
+        presetLookup: presetLookupFor(weaviateService),
+        ...deps.chatTurn,
+      });
     },
     close(ws) {
       // Clear heartbeat timer to prevent memory leak
