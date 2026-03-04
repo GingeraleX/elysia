@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import { createApp, type CreateAppDeps } from "../../src/app";
+import { afterEach, describe, expect, it, mock } from "bun:test";
+import type { CreateAppDeps } from "../../src/app";
 import type { WeaviateService } from "../../src/weaviate/service";
 import {
   makeQuotaStore,
@@ -23,6 +23,31 @@ import {
  * involved: the quota counter, the account lookup and `fetch` are doubles.
  */
 
+/**
+ * A real account, without PostgreSQL.
+ *
+ * The tenancy checks below must run through the mounted routes, and those read
+ * the caller's row from Prisma. Mocking the singleton (the same seam
+ * routeIsolation.test.ts uses) keeps this file offline while still exercising
+ * the guard, the denial table and the HTTP status the client sees.
+ */
+const KNOWN_ACCOUNT = {
+  id: "acct-known-0001",
+  role: "MEMBER",
+  status: "APPROVED",
+  tenantId: "tenant-known",
+};
+
+void mock.module("../../src/services/prisma", () => ({
+  default: {
+    user: {
+      findUnique: async ({ where }: { where: { id?: string; email?: string } }) =>
+        where.id === KNOWN_ACCOUNT.id ? KNOWN_ACCOUNT : null,
+      findMany: async () => [KNOWN_ACCOUNT],
+    },
+  },
+}));
+
 const QUERY = {
   user_id: "guest-fingerprint",
   conversation_id: "conv-ws",
@@ -35,18 +60,33 @@ const QUERY = {
 
 type Frame = Record<string, unknown>;
 
+/**
+ * The real `fetch`, captured before any test replaces the global with a model
+ * stub. Using the global here would send the request to the stub instead of the
+ * server — which is exactly what happened the first time this was written.
+ */
+const httpFetch = globalThis.fetch;
+
 const cleanups: Array<() => void> = [];
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
 });
 
-function boot(overrides: Partial<CreateAppDeps> = {}) {
+async function boot(overrides: Partial<CreateAppDeps> = {}) {
+  // Imported here, not at the top: the Prisma mock below must be registered
+  // before the app module (and the repository it binds) is evaluated.
+  const { createApp } = await import("../../src/app");
   const { service } = makeService();
+  // The turn port is nine methods; the tenant guard also asks for the showcase
+  // tenant, so the double carries it too and the cast stays at this one seam.
+  const serviceDouble = {
+    ...service,
+    getShowcaseTenantId: async () => "showcase-tenant",
+    getSavedTrees: async () => [],
+  };
   const app = createApp({
-    // One cast, at the seam: the app only calls the nine methods the turn port
-    // declares, and the double implements exactly those.
-    weaviateService: service as unknown as WeaviateService,
+    weaviateService: serviceDouble as unknown as WeaviateService,
     chatTurn: { quotaStore: makeQuotaStore(0), accountStatus: noAccount, streamIdleTimeoutMs: 400 },
     ...overrides,
   });
@@ -130,7 +170,7 @@ describe("WS transport — frame order reaches the client", () => {
   it("sends graph once, then edges, then answer chunks, then stream_end", async () => {
     const model = stubModel(["The answer"]);
     cleanups.push(model.restore);
-    const port = boot();
+    const port = await boot();
 
     const frames = await runTurn(port);
     const types = typesOf(frames);
@@ -166,7 +206,7 @@ describe("WS transport — frame order reaches the client", () => {
     cleanups.push(() => {
       globalThis.fetch = original;
     });
-    const port = boot({ chatTurn: { quotaStore: makeQuotaStore(0), accountStatus: noAccount, streamIdleTimeoutMs: 120 } });
+    const port = await boot({ chatTurn: { quotaStore: makeQuotaStore(0), accountStatus: noAccount, streamIdleTimeoutMs: 120 } });
 
     const frames = await runTurn(port);
     const types = typesOf(frames);
@@ -181,10 +221,30 @@ describe("WS transport — frame order reaches the client", () => {
     }
   });
 
+  it("answers 403 for a guest naming a real account, over the wire", async () => {
+    const model = stubModel(["never reached"]);
+    cleanups.push(model.restore);
+    const port = await boot();
+
+    // Same route the UI calls; the refusal must arrive as HTTP, not as a throw.
+    const refused = await httpFetch(`http://127.0.0.1:${port}/collections/${KNOWN_ACCOUNT.id}/list`);
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain("tenant_mismatch");
+
+    const refusedTree = await httpFetch(`http://127.0.0.1:${port}/db/${KNOWN_ACCOUNT.id}/saved_trees`);
+    expect(refusedTree.status).toBe(403);
+
+    // A guest fingerprint is not an account, so it stays inside guest scope.
+    const guest = await httpFetch(`http://127.0.0.1:${port}/collections/guest-fingerprint/list`);
+    expect(guest.status).toBe(200);
+    const guestTree = await httpFetch(`http://127.0.0.1:${port}/db/guest-fingerprint/saved_trees`);
+    expect(guestTree.status).toBe(200);
+  });
+
   it("refuses a guest over quota with a single error frame and no graph", async () => {
     const model = stubModel(["never reached"]);
     cleanups.push(model.restore);
-    const port = boot({
+    const port = await boot({
       chatTurn: { quotaStore: makeQuotaStore(99), accountStatus: noAccount, streamIdleTimeoutMs: 400 },
     });
 
