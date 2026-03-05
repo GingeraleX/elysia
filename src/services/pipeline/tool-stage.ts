@@ -42,7 +42,29 @@ export interface ToolStageInput {
   complexEndpoint: ModelEndpoint;
   /** Raw tenant settings, read by the embedder resolution. */
   rawSettings: Record<string, unknown> | undefined;
+  /**
+   * Query embedder for the hybrid search. Defaults to the local
+   * sentence-transformer; a turn driven by tests (or a deployment with no
+   * local model) injects a stub so retrieving never downloads a model.
+   */
+  embedQuery?: QueryEmbedder;
 }
+
+/** Turns a search query into a vector, or `undefined` to fall back to BM25. */
+export type QueryEmbedder = (
+  text: string,
+  settings: Record<string, unknown> | undefined
+) => Promise<number[] | undefined>;
+
+/**
+ * Default embedder: the tenant-configured local model, loaded lazily by
+ * EmbeddingService and cached per model name for the process lifetime.
+ */
+const embedWithLocalModel: QueryEmbedder = async (text, settings) => {
+  const embedModelId = resolveEmbedModel("local", settings ?? {});
+  const vectors = await EmbeddingService.forModel(embedModelId).embed([text]);
+  return vectors[0];
+};
 
 export type ToolStageResult =
   | { completed: false }
@@ -83,6 +105,7 @@ export async function runToolStage(input: ToolStageInput): Promise<ToolStageResu
     decisionReasoning,
     complexEndpoint: complexEp,
     rawSettings,
+    embedQuery,
   } = input;
 
       // ── Step 1: Tool execution — status → fetch/aggregate/visualize ──────
@@ -270,11 +293,9 @@ export async function runToolStage(input: ToolStageInput): Promise<ToolStageResu
         // We embed once and reuse across all collection searches in this turn.
         let queryVector: number[] | undefined;
         try {
-          const embedModelId = resolveEmbedModel("local", rawSettings ?? {});
           const embedTs = Date.now();
-          const vecs = await EmbeddingService.forModel(embedModelId).embed([searchQuery]);
-          queryVector = vecs[0];
-          plog("QUERY_EMBED_DONE", { model: embedModelId, dims: queryVector?.length, durationMs: Date.now() - embedTs });
+          queryVector = await (embedQuery ?? embedWithLocalModel)(searchQuery, rawSettings);
+          plog("QUERY_EMBED_DONE", { dims: queryVector?.length, durationMs: Date.now() - embedTs });
         } catch (embedErr) {
           plog("QUERY_EMBED_SKIP", { reason: (embedErr as Error).message }, "warn");
           // Non-fatal: hybrid search falls back to BM25-only

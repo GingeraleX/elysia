@@ -1378,20 +1378,20 @@ export function createApp(deps: CreateAppDeps = {}) {
         // ── Helper: embed via Gemini Embedding API (cloud mode) ───────────
         const embedWithGemini = async (texts: string[], apiKey: string, settings?: Record<string, unknown>): Promise<number[][]> => {
           const modelId = resolveEmbedModel("cloud", settings) || "gemini-embedding-001";
-          const { GoogleGenerativeAI } = await import("@google/generative-ai");
-          const genAI = new GoogleGenerativeAI(apiKey);
-          const model = genAI.getGenerativeModel({ model: modelId });
-          // batchEmbedContents: chunks of 100 (Gemini API limit per batch)
+          const { GoogleGenAI } = await import("@google/genai");
+          const ai = new GoogleGenAI({ apiKey });
+          // embedContent accepts a batch of strings; the API limit per request is 100.
           const BATCH = 100;
           const results: number[][] = [];
           for (let i = 0; i < texts.length; i += BATCH) {
             const chunk = texts.slice(i, i + BATCH);
             send({ type: "progress", percent: 92 + Math.floor((i / texts.length) * 4), label: `Embedding ${Math.min(i + BATCH, texts.length)}/${texts.length}…` });
-            const res = await model.batchEmbedContents({
-              requests: chunk.map((t) => ({ content: { role: "user", parts: [{ text: t || " " }] } })),
+            const res = await ai.models.embedContent({
+              model: modelId,
+              contents: chunk.map((t) => t || " "),
             });
-            for (const e of res.embeddings) {
-              results.push(e.values);
+            for (const e of res.embeddings ?? []) {
+              results.push(e.values ?? []);
             }
           }
           return results;

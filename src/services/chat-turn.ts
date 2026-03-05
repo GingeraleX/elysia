@@ -23,6 +23,7 @@ import type { QuotaStore } from "../repositories/quota-repository";
 import { resolveTurn } from "./pipeline/resolve-stage";
 import { routeTurn } from "./pipeline/route-stage";
 import { runToolStage } from "./pipeline/tool-stage";
+import type { QueryEmbedder } from "./pipeline/tool-stage";
 import { streamAnswer } from "./pipeline/answer-stage";
 
 /**
@@ -78,6 +79,12 @@ export interface ChatTurnDeps {
   presetLookup?: PresetLookup;
   /** Stream idle timeout, lowered by tests to reach the cut-short path. */
   streamIdleTimeoutMs?: number;
+  /**
+   * Query embedder for hybrid retrieval. Omitted in production, where the local
+   * sentence-transformer is used; tests inject a stub so an offline turn never
+   * loads (or downloads) a model.
+   */
+  embedQuery?: QueryEmbedder;
 }
 
 export async function runChatTurn({
@@ -89,6 +96,7 @@ export async function runChatTurn({
   accountStatus = accounts.findStatusById,
   presetLookup = NO_AUTHORED_PRESETS,
   streamIdleTimeoutMs,
+  embedQuery,
 }: ChatTurnDeps): Promise<void> {
       // Legacy brain_context path — pre-existing pipeline that pre-fetches
       // Weaviate results client-side and sends them here for system-message building.
@@ -257,6 +265,7 @@ export async function runChatTurn({
         decisionReasoning,
         complexEndpoint: complexEp,
         rawSettings,
+        embedQuery,
       });
       if (!tool.completed) return;
       const { envRecords, systemMessage, toolMessage } = tool;

@@ -17,15 +17,29 @@
 import type { ProcessingMode} from "../model-registry";
 import { LOCAL_ROUTER_PORTS, LOCAL_CONFIG, resolveOcrModel, resolveCloudModel, resolveLocalModel, getMaxOutputTokens } from "../model-registry";
 import { plog, fmtBytes, logInfo } from "../pipeline-logger";
-import type { GoogleGenerativeAI } from "@google/generative-ai";
+import type { GoogleGenAI, Part } from "@google/genai";
 
 /**
- * Structural alias for the dynamically-imported @google/generative-ai client.
+ * Structural alias for the dynamically-imported @google/genai client.
  * The package is an optional (cloud-mode) dependency loaded via dynamic import
  * inside try/catch, so we reference its constructor type instead of importing
  * the value statically.
  */
-type GenAIConstructor = typeof GoogleGenerativeAI;
+type GenAIConstructor = typeof GoogleGenAI;
+
+/**
+ * Loads the optional cloud client, or null when the package is not installed.
+ * Cloud mode is the only consumer, so a missing package must degrade to "no
+ * cloud extraction" rather than crash the process at import time.
+ */
+async function loadGenAI(): Promise<GenAIConstructor | null> {
+  try {
+    const mod = await import("@google/genai");
+    return mod.GoogleGenAI;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Headers for a call to the local endpoint (router or a slot port).
@@ -229,23 +243,28 @@ export async function detectGlobalContext(
   googleApiKey: string,
   settings?: Record<string, unknown>
 ): Promise<string> {
-  let GoogleGenerativeAI: GenAIConstructor;
+  const GoogleGenAI = await loadGenAI();
+  if (!GoogleGenAI) return "";
   try {
-    const mod = await import("@google/generative-ai");
-    GoogleGenerativeAI = mod.GoogleGenerativeAI;
-  } catch {
-    return "";
-  }
-  try {
-    const genAI = new GoogleGenerativeAI(googleApiKey);
+    const ai = new GoogleGenAI({ apiKey: googleApiKey });
     const modelId = resolveCloudModel("base", settings) ?? resolveCloudModel("complex", settings);
-    const model = genAI.getGenerativeModel({ model: modelId });
-    const result = await model.generateContent([
-      "Analyze the header of this document. Identify Company Name and Year. " +
-      "Reply with ONLY a short label (e.g. 'Studio Martelli 2024'). No explanation, no punctuation.",
-      { inlineData: { data: imageBase64, mimeType } },
-    ]);
-    const label = result.response.text().trim();
+    const result = await ai.models.generateContent({
+      model: modelId,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text:
+                "Analyze the header of this document. Identify Company Name and Year. " +
+                "Reply with ONLY a short label (e.g. 'Studio Martelli 2024'). No explanation, no punctuation.",
+            },
+            { inlineData: { data: imageBase64, mimeType } },
+          ],
+        },
+      ],
+    });
+    const label = (result.text ?? "").trim();
     // Accept only reasonably short, non-empty labels
     return label.length > 0 && label.length < 80 ? label : "";
   } catch {
@@ -786,25 +805,20 @@ export async function extractCloud(
   cloudModel?: string,
   settings?: Record<string, unknown>
 ): Promise<ExtractedRecord[]> {
-  let GoogleGenerativeAI: GenAIConstructor;
-  try {
-    const mod = await import("@google/generative-ai");
-    GoogleGenerativeAI = mod.GoogleGenerativeAI;
-  } catch {
-    console.warn("[IngestionEngine] @google/generative-ai not installed — cloud extraction unavailable");
+  const GoogleGenAI = await loadGenAI();
+  if (!GoogleGenAI) {
+    console.warn("[IngestionEngine] @google/genai not installed — cloud extraction unavailable");
     return [];
   }
 
   const modelId = cloudModel ?? resolveCloudModel("complex", settings);
 
   try {
-    const genAI = new GoogleGenerativeAI(googleApiKey);
-    const model = genAI.getGenerativeModel({ model: modelId });
+    const ai = new GoogleGenAI({ apiKey: googleApiKey });
     const prompt = buildExtractionPrompt(context);
 
-    let result: Awaited<ReturnType<typeof model.generateContent>>;
-
     // Text-based MIME types: send as text part, not inline data
+    let parts: Part[];
     if (mimeType === "text/plain" || mimeType === "text/markdown" || mimeType === "text/csv") {
       let textContent: string;
       try {
@@ -815,10 +829,7 @@ export async function extractCloud(
       if (mimeType === "text/csv") {
         textContent = csvToText(textContent, filename);
       }
-      result = await model.generateContent([
-        prompt,
-        `File: ${filename}\n\n${textContent}`,
-      ]);
+      parts = [{ text: prompt }, { text: `File: ${filename}\n\n${textContent}` }];
     } else if (mimeType === "application/json") {
       let jsonText: string;
       try {
@@ -826,19 +837,18 @@ export async function extractCloud(
       } catch {
         jsonText = imageBase64;
       }
-      result = await model.generateContent([
-        prompt,
-        `File: ${filename}\n\nJSON Content:\n${jsonText}`,
-      ]);
+      parts = [{ text: prompt }, { text: `File: ${filename}\n\nJSON Content:\n${jsonText}` }];
     } else {
       // Image or binary (image/png, image/jpeg, application/pdf, DOCX, etc.)
-      result = await model.generateContent([
-        prompt,
-        { inlineData: { data: imageBase64, mimeType } },
-      ]);
+      parts = [{ text: prompt }, { inlineData: { data: imageBase64, mimeType } }];
     }
 
-    const text: string = result.response.text();
+    const result = await ai.models.generateContent({
+      model: modelId,
+      contents: [{ role: "user", parts }],
+    });
+
+    const text: string = result.text ?? "";
     const records = parseExtractionJson(stripThinkingBlocks(text));
     records.forEach((r) => { r.source_filename = filename; });
     return records;

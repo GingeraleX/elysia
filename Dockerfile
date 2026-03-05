@@ -6,11 +6,14 @@
 #
 # Stage 2 (runner): minimal Bun image with:
 #   - dist/server.js   (minified JS bundle, no .ts)
-#   - node_modules/    (Linux binaries for native deps: bcrypt, prisma, xenova)
+#   - node_modules/    (Linux binaries for native deps: prisma, transformers)
 #   - prisma/          (schema + migrations for migrate deploy on startup)
 #
 # Native deps that cannot be bundled (kept as require() in the bundle):
-#   bcrypt  @prisma/client  @xenova/transformers  pdf-parse
+#   @prisma/client  @huggingface/transformers  pdf-parse
+#
+# Password hashing uses Bun.password, so the native bcrypt binding is no
+# longer built or shipped.
 # =============================================================================
 
 # ── Stage 1: Build ────────────────────────────────────────────────────────────
@@ -36,9 +39,8 @@ RUN bun build src/index.ts \
     --target bun \
     --outfile dist/server.js \
     --minify \
-    --external bcrypt \
     --external "@prisma/client" \
-    --external "@xenova/transformers" \
+    --external "@huggingface/transformers" \
     --external "pdf-parse"
 
 # ── Stage 2: Runtime ──────────────────────────────────────────────────────────
@@ -47,7 +49,7 @@ RUN bun build src/index.ts \
 FROM oven/bun:1 AS runner
 WORKDIR /app
 
-# Install production deps (Linux native binaries for bcrypt, prisma, xenova)
+# Install production deps (Linux native binaries for prisma and transformers)
 # devDeps are excluded — prisma CLI is copied explicitly below for migrate deploy
 COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile --production

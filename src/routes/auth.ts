@@ -1,4 +1,3 @@
-import * as bcrypt from "bcrypt";
 import { t } from "elysia";
 import type { DecoratedApp } from "../app";
 import { detectLocale, getMessages } from "../locales";
@@ -56,8 +55,11 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
         };
       }
 
-      // Hash password
-      const passwordHash = await bcrypt.hash(password, 10);
+      // Hash password. Bun.password is the runtime's own bcrypt/argon2
+      // implementation, so the native `bcrypt` binding is no longer a
+      // dependency; bcrypt output here stays compatible with the hashes
+      // already in PostgreSQL ($2b$).
+      const passwordHash = await Bun.password.hash(password, { algorithm: "bcrypt", cost: 10 });
 
       // Generate tenant ID first
       const tenantId = `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -166,8 +168,9 @@ export function createAuthRoutes(app: DecoratedApp): DecoratedApp {
         };
       }
 
-      // Verify password
-      const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
+      // Verify password — Bun.password detects the stored algorithm, so
+      // pre-existing bcrypt hashes verify unchanged.
+      const isPasswordValid = await Bun.password.verify(password, user.passwordHash);
       if (!isPasswordValid) {
         set.status = STATUS_BY_CODE.unauthorized;
         return {

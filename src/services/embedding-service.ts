@@ -3,13 +3,9 @@
  * Clean, simple local embedding using sentence-transformers
  */
 
-import { pipeline } from "@xenova/transformers";
+import { pipeline } from "@huggingface/transformers";
+import type { FeatureExtractionPipeline } from "@huggingface/transformers";
 import { logInfo } from "../services/pipeline-logger";
-
-type FeatureExtractor = (
-  text: string,
-  options: { pooling: string; normalize: boolean }
-) => Promise<{ data: ArrayLike<number> }>;
 
 export interface EmbeddingResult {
   text: string;
@@ -25,7 +21,7 @@ const KNOWN_DIMS: Record<string, number> = {
 };
 
 export class EmbeddingService {
-  private extractor: FeatureExtractor | null = null;
+  private extractor: FeatureExtractionPipeline | null = null;
   private isInitializing = false;
 
   /** Default local embed model — matches LOCAL_EMBED_MODELS[0] in modelRegistry.ts */
@@ -81,7 +77,9 @@ export class EmbeddingService {
               pooling: "mean",
               normalize: true,
             });
-            return Array.from(result.data) as number[];
+            // `Tensor.data` is a union of typed arrays; Number() narrows each
+            // element to a number without asserting a concrete buffer type.
+            return Array.from(result.data, (value) => Number(value));
           } catch (error) {
             console.error(`Error embedding text: ${error}`);
             return new Array(this.getDimension()).fill(0);
@@ -104,7 +102,7 @@ export class EmbeddingService {
     this.isInitializing = true;
     try {
       logInfo(`⏳ Loading embedding model: ${this.MODEL}`);
-      this.extractor = (await pipeline("feature-extraction", this.MODEL)) as unknown as FeatureExtractor;
+      this.extractor = await pipeline("feature-extraction", this.MODEL);
       logInfo(`✅ Model loaded successfully`);
     } catch (error) {
       console.error(`❌ Failed to load model:`, error);

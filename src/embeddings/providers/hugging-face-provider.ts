@@ -1,20 +1,18 @@
 /**
  * HuggingFace Provider
- * Local embedding via @xenova/transformers
+ * Local embedding via @huggingface/transformers (the maintained successor to
+ * the archived @xenova/transformers package; model ids are unchanged so stored
+ * collection metadata keeps resolving).
  */
 
-import { pipeline } from "@xenova/transformers";
+import { pipeline } from "@huggingface/transformers";
+import type { FeatureExtractionPipeline } from "@huggingface/transformers";
 import type { ModelProvider } from "../types";
 import { logInfo } from "../../services/pipeline-logger";
 
-type FeatureExtractor = (
-  text: string,
-  options: { pooling: string; normalize: boolean }
-) => Promise<{ data: ArrayLike<number> }>;
-
 export class HuggingFaceProvider implements ModelProvider {
   private modelName: string;
-  private extractor: FeatureExtractor | null = null;
+  private extractor: FeatureExtractionPipeline | null = null;
   private isLoading = false;
 
   constructor(modelName: string) {
@@ -49,7 +47,9 @@ export class HuggingFaceProvider implements ModelProvider {
             pooling: "mean",
             normalize: true,
           });
-          return Array.from(result.data) as number[];
+          // `Tensor.data` is a union of typed arrays; Number() narrows each
+          // element to a number without asserting a concrete buffer type.
+          return Array.from(result.data, (value) => Number(value));
         })
       );
       return results;
@@ -75,10 +75,10 @@ export class HuggingFaceProvider implements ModelProvider {
     this.isLoading = true;
     try {
       logInfo(`⏳ Loading model: ${this.modelName}`);
-      this.extractor = (await pipeline(
+      this.extractor = await pipeline(
         "feature-extraction",
         this.modelName
-      )) as unknown as FeatureExtractor;
+      );
       logInfo(`✓ Model loaded: ${this.modelName}`);
     } catch (error) {
       console.error(`❌ Failed to load model ${this.modelName}:`, error);

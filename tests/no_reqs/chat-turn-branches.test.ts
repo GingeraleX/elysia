@@ -48,6 +48,9 @@ function turn(opts: {
     quotaStore: opts.quotaStore ?? makeQuotaStore(1),
     accountStatus: noAccount,
     presetLookup: noPresets,
+    // No model download in a branch test: retrieval falls back to BM25, which
+    // is what the assertions inspect anyway.
+    embedQuery: async () => undefined,
   }) };
 }
 
