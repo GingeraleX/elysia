@@ -9,12 +9,12 @@
  *   DELETE /:user_id/delete_tree/:conv_id       → delete a conversation
  */
 
-import type { Elysia } from "elysia";
+import type { DecoratedApp } from "../app/base";
 import type { WeaviateService } from "../weaviate/service";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
 import { STATUS_BY_CODE } from "../http/errors";
 
-export default function createDbRoutes(app: Elysia, weaviateService: WeaviateService) {
+export default function createDbRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
   /**
    * Conversation rows are addressed by `:user_id` in the path, which used to be
    * taken at face value: the tenant — and the rows — were whatever the path

@@ -21,7 +21,7 @@
  * validates and reports — see add_branch below.
  */
 
-import type { Elysia } from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { isWebSearchConfigured } from "../services/searxng-service";
 import {
   TOOL_SPECS,
@@ -38,7 +38,7 @@ function isValidTool(id: unknown): id is ToolName {
   return typeof id === "string" && id in TOOL_SPECS;
 }
 
-export default function createToolsRoutes(app: Elysia) {
+export default function createToolsRoutes(app: DecoratedApp) {
   return app
 
     // GET /tools/available — registered tools for this deployment + user state

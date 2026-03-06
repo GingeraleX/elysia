@@ -12,7 +12,7 @@
  * - Complete audit trail
  */
 
-import type { Elysia} from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { IngestionManager } from "../embeddings/ingestion-manager";
 import { EmbeddingRouter } from "../embeddings/embedding-router";
 import { AuditLogger } from "../audit/audit-logger";
@@ -70,7 +70,7 @@ interface EmbedderConfig {
   [key: string]: unknown;
 }
 
-export default function createDataImportRoutes(app: Elysia, weaviateService: WeaviateService) {
+export default function createDataImportRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
   return app
     // ========================================
     // START IMPORT - Main ingestion endpoint

@@ -18,7 +18,7 @@
  * reason this is not a socket message type.
  */
 
-import type { Elysia } from "elysia";
+import type { DecoratedApp } from "../app/base";
 import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import {
@@ -98,7 +98,7 @@ function json(status: number, body: unknown): Response {
 }
 
 export default function createAuditRoutes(
-  app: Elysia,
+  app: DecoratedApp,
   weaviateService: WeaviateService
 ) {
   return app.group("/audit", (app) =>

@@ -9,7 +9,7 @@
  *   GET /public/branding   — resolves domain → white-label config
  */
 
-import type { Elysia} from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { ThemeService, normaliseDomain } from "../services/theme-service";
 import type { WeaviateService } from "../weaviate/service";
@@ -78,7 +78,7 @@ function publicWhiteLabel(themeJson: string): Record<string, unknown> {
   };
 }
 
-export function createThemeRoutes(app: Elysia, weaviateService: WeaviateService) {
+export function createThemeRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
   const themeService = new ThemeService(weaviateService);
 
   return app

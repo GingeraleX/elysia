@@ -21,7 +21,7 @@
  *   MODEL_CATALOG_TOKEN  shared bearer for the mutating calls
  */
 
-import type { Elysia} from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { requireOwner } from "./admin-users";
 import { verifyToken } from "../middleware/tenancy";
@@ -120,7 +120,7 @@ async function requireApprovedActor(ctx: CatalogContext): Promise<Actor | null> 
   return actor;
 }
 
-export function createModelCatalogRoutes(app: Elysia) {
+export function createModelCatalogRoutes(app: DecoratedApp) {
   // ── GET /api/custom/model-library ───────────────────────────────────────
   // Default payload is the *downloaded* subset — that is what Settings needs.
   // `?all=1` (OWNER only) returns the full catalog for /admin/models.

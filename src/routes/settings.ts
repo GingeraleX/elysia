@@ -3,12 +3,12 @@
  * Stores USER, ADMIN, and OWNER settings in Weaviate
  */
 
-import type { Elysia} from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 
-export const createSettingsRoutes = (app: Elysia) => {
+export const createSettingsRoutes = (app: DecoratedApp) => {
   
   // ============================================
   // USER SETTINGS - Personal preferences

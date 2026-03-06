@@ -14,8 +14,9 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, mock } from "bun:test";
-import { Elysia } from "elysia";
 import { SignJWT } from "jose";
+import { createBase, type DecoratedApp } from "../../src/app/base";
+import type { WeaviateService } from "../../src/weaviate/service";
 
 const SECRET = "route-isolation-secret-at-least-32-chars";
 const SHOWCASE = "tenant-showcase";
@@ -184,10 +185,15 @@ async function token(userId: string, role = "MEMBER") {
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
 
 // ── app assembly, after the mock is in place ────────────────────────────────
-type RouteFactory = (
-  app: Elysia,
-  service: unknown
-) => unknown;
+//
+// The factories take the decorated app (cors + jwt + the data layer), so the
+// harness builds one with `createBase` instead of a bare `new Elysia()`. The
+// service stays erased: this file's whole point is to inject a partial double in
+// place of a twenty-method class, which is not representable without erasure at
+// the single boundary where the double enters.
+interface RouteFactory {
+  (app: DecoratedApp, service: WeaviateService): unknown;
+}
 
 let collectionsRoutes: RouteFactory;
 let dbRoutes: RouteFactory;
@@ -197,11 +203,11 @@ let auditRoutes: RouteFactory;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = SECRET;
-  collectionsRoutes = (await import("../../src/routes/collections")).default as RouteFactory;
-  dbRoutes = (await import("../../src/routes/db")).default as RouteFactory;
-  feedbackRoutes = (await import("../../src/routes/feedback")).default as RouteFactory;
-  presetsRoutes = (await import("../../src/routes/presets")).default as RouteFactory;
-  auditRoutes = (await import("../../src/routes/audit")).default as RouteFactory;
+  collectionsRoutes = (await import("../../src/routes/collections")).default;
+  dbRoutes = (await import("../../src/routes/db")).default;
+  feedbackRoutes = (await import("../../src/routes/feedback")).default;
+  presetsRoutes = (await import("../../src/routes/presets")).default;
+  auditRoutes = (await import("../../src/routes/audit")).default;
 });
 
 const originalSecret = process.env.JWT_SECRET;
@@ -211,16 +217,20 @@ afterAll(() => {
 });
 
 function appWith(factory: RouteFactory, service: unknown) {
-  const app = new Elysia();
-  factory(app, service);
+  // One erasure, at the only place the partial double enters: the factories are
+  // typed against the real twenty-method client, and a test double for it is not
+  // expressible as a `WeaviateService` without listing every member.
+  const double = service as WeaviateService;
+  const app = createBase(double, SECRET);
+  factory(app, double);
   return app;
 }
 
-const get = (app: Elysia, path: string, headers: Record<string, string> = {}) =>
+const get = (app: DecoratedApp, path: string, headers: Record<string, string> = {}) =>
   app.handle(new Request(`http://test.local${path}`, { method: "GET", headers }));
 
 const post = (
-  app: Elysia,
+  app: DecoratedApp,
   path: string,
   body: unknown,
   headers: Record<string, string> = {}
@@ -233,7 +243,7 @@ const post = (
     })
   );
 
-const drop = (app: Elysia, path: string, headers: Record<string, string> = {}) =>
+const drop = (app: DecoratedApp, path: string, headers: Record<string, string> = {}) =>
   app.handle(new Request(`http://test.local${path}`, { method: "DELETE", headers }));
 
 // ── collections ─────────────────────────────────────────────────────────────

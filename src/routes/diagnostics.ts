@@ -16,7 +16,7 @@
  *   POST /admin/conversations/wipe     { conversation_ids?, tenant_id?, only_unrepairable?, dry_run? }
  */
 
-import type { Elysia } from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { requireOwner } from "./admin-users";
 import type { WeaviateService } from "../weaviate/service";
 import { isBrokenTitle, sanitizeTitle } from "../services/conversation-title";
@@ -193,7 +193,7 @@ function repairTranscript(rebuild: TranscriptTurn[], conversationTitle: string, 
   };
 }
 
-export function createDiagnosticsRoutes(app: Elysia, weaviateService: WeaviateService) {
+export function createDiagnosticsRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
   /** Resolve the OWNER caller, mirroring /admin/users. */
   const guardOwner = async (ctx: DiagContext) => {
     const guard = await requireOwner(ctx);

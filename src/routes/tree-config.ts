@@ -8,7 +8,7 @@
  * in the Conversation Weaviate class (alongside saved tree data).
  */
 
-import type { Elysia } from "elysia";
+import type { DecoratedApp } from "../app/base";
 import type { WeaviateService } from "../weaviate/service";
 import type {
   BackendConfig,
@@ -70,7 +70,7 @@ async function loadDefaultTreeConfig(weaviateService: WeaviateService, user_id: 
   return cfg;
 }
 
-export default function createTreeConfigRoutes(app: Elysia, weaviateService: WeaviateService) {
+export default function createTreeConfigRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
   return app
 
     // GET /tree/config/:user_id/:conversation_id

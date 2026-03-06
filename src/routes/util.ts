@@ -2,7 +2,7 @@
  * Utility Routes
  * Mirrors: elysia/api/routes/utils.py
  */
-import type { Elysia} from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { resolveModelEndpoint, LOCAL_ROUTER_BASE_URL } from "../services/model-registry";
 import type { WeaviateService } from "../weaviate/service";
@@ -268,7 +268,7 @@ function isUsableStarter(question: string, identifiers: string[]): boolean {
 const starterCache = new Map<string, { at: number; starters: string[] }>();
 const STARTER_CACHE_TTL_MS = 10 * 60_000;
 
-export default function createUtilRoutes(app: Elysia, weaviateService?: WeaviateService) {
+export default function createUtilRoutes(app: DecoratedApp, weaviateService?: WeaviateService) {
   return app
     // Starter questions for an empty chat — grounded in what the tenant's data
     // actually holds.

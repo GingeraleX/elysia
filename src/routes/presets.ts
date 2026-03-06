@@ -26,7 +26,7 @@
  * localized message and a machine-readable code instead of a generic 422.
  */
 
-import type { Elysia } from "elysia";
+import type { DecoratedApp } from "../app/base";
 import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { detectLocale, getMessages } from "../locales";
@@ -150,7 +150,7 @@ function ok(body: Record<string, unknown>, status = 200): Response {
 }
 
 export default function createPresetRoutes(
-  app: Elysia,
+  app: DecoratedApp,
   weaviateService: WeaviateService
 ) {
   const presets = new GraphPresetService(weaviateService);

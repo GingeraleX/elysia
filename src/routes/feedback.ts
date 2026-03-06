@@ -3,7 +3,7 @@
  * Mirrors: elysia/api/routes/feedback.py
  */
 import { fail, unavailable } from "../http/errors";
-import type { Elysia} from "elysia";
+import type { DecoratedApp } from "../app/base";
 import type { WeaviateService } from "../weaviate/service";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
@@ -11,7 +11,7 @@ import { isSuperAdminEmail } from "../middleware/super-admin";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 
-export default function createFeedbackRoutes(app: Elysia, weaviateService: WeaviateService) {
+export default function createFeedbackRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
   return app
     .post("/feedback/add", async ({ body, headers, set }) => {
       try {

@@ -306,6 +306,19 @@ export class WeaviateService {
   }
 
   /**
+   * The raw client, for the two callers that still speak GraphQL directly.
+   *
+   * The ingestion socket used to reach it through `service["client"]`, i.e. by
+   * indexing past TypeScript's private modifier. That hid the coupling and would
+   * survive a rename of the field. This accessor is the honest version: one
+   * named seam, easy to find, and the migration to the typed client can delete
+   * it along with its two call sites.
+   */
+  graphqlClient(): WeaviateClient {
+    return this.client;
+  }
+
+  /**
    * Wait for Weaviate to be healthy and responsive
    * Polls the health endpoint until Weaviate is ready
    */

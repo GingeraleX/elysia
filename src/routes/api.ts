@@ -6,7 +6,7 @@
  * This file is reserved for future API organization
  */
 
-import type { Elysia } from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { spawn } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import type { WeaviateService } from "../weaviate/service";
@@ -365,7 +365,7 @@ export async function applyModelConfig(opts: {
   return results;
 }
 
-export const createApiRoutes = (app: Elysia, weaviateService: WeaviateService) => {
+export const createApiRoutes = (app: DecoratedApp, weaviateService: WeaviateService) => {
 
   // GET /api/custom/mode-status
   const x1 = app.get("/api/custom/mode-status", () => {

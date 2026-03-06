@@ -4,7 +4,7 @@
  * Including URLs, ports, gRPC, agent styles, and other parameters
  */
 
-import type { Elysia} from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
@@ -246,7 +246,7 @@ let systemConfig = {
   },
 };
 
-export const createSystemConfigRoutes = (app: Elysia) => {
+export const createSystemConfigRoutes = (app: DecoratedApp) => {
   
   /**
    * Get system configuration

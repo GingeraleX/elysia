@@ -10,7 +10,7 @@
  * - Multi-tenant isolation
  */
 
-import type { Elysia} from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import type { WeaviateService } from "../weaviate/service";
 import { analyseCollection } from "../services/collection-analysis-service";
@@ -50,7 +50,7 @@ const MAPPING_TYPES: Record<string, { description: string; fields: Record<string
   "link":         { description: "URL/link display",              fields: { "url": "URL", "title": "Title", "description": "Description" } },
 };
 
-export default function createCollectionRoutes(app: Elysia, weaviateService: WeaviateService) {
+export default function createCollectionRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
 
   /**
    * The caller's scope, or the denial to answer with.

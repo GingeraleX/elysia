@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Elysia } from "elysia";
-import { createApp } from "../../src/app";
+import { createApp, type App } from "../../src/app";
 import {
   ROUTE_FACTORIES,
   ROUTE_PATHS,
@@ -96,6 +96,35 @@ type _T14 = Assert<
 type _T15 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["dataImport"]> ? false : true
 >;
+type _T16 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["auth"]> ? false : true
+>;
+type _T17 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["init"]> ? false : true
+>;
+type _T18 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["userConfig"]> ? false : true
+>;
+type _T19 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["publicDiagnostics"]> ? false : true
+>;
+type _T20 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["wsProcessCollection"]> ? false : true
+>;
+type _T21 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["wsQuery"]> ? false : true
+>;
+
+/**
+ * The other half of the tripwires: `App` is what Eden's `treaty` reads, so a
+ * group whose literals survived the factory but not `MergedRoutes` is invisible
+ * to the client while the server still answers it. `auth` is the one this caught:
+ * it used to be mounted outside the registry, so annotating the composed value
+ * back to the decorated app dropped `/auth/*` from the type.
+ */
+type AppRouteRoots = keyof App["~Routes"];
+type _Root = Assert<"auth" extends AppRouteRoots ? true : false>;
+type _RootWs = Assert<"ws" extends AppRouteRoots ? true : false>;
 
 /** The boot smoke's source of truth: what a real app object carries. */
 const app = createApp();

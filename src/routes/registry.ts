@@ -1,5 +1,11 @@
-import type { Elysia } from "elysia";
+import type { DecoratedApp, CreateAppDeps } from "../app/base";
 import type { WeaviateService } from "../weaviate/service";
+import { createAuthRoutes } from "./auth";
+import { createInitRoutes } from "./init";
+import { createUserConfigRoutes } from "./user-config";
+import { createPublicDiagnosticRoutes } from "./public-diagnostics";
+import { createQuerySocketRoutes } from "../ws/query-handler";
+import { createProcessCollectionSocketRoutes } from "../ws/process-collection-handler";
 import createCollectionRoutes from "./collections";
 import createDbRoutes from "./db";
 import createFeedbackRoutes from "./feedback";
@@ -31,11 +37,21 @@ import createToolsRoutes from "./tools";
  * exported `App` is that return-type intersection.
  */
 export interface RouteFactoryContext {
-  app: Elysia;
+  app: DecoratedApp;
   weaviateService: WeaviateService;
+  /** Turn knobs the query socket inherits; unset in production. */
+  chatTurn?: CreateAppDeps["chatTurn"];
 }
 
 export const ROUTE_FACTORIES = {
+  auth: (c: RouteFactoryContext) => createAuthRoutes(c.app),
+  init: (c: RouteFactoryContext) => createInitRoutes(c.app),
+  userConfig: (c: RouteFactoryContext) => createUserConfigRoutes(c.app),
+  publicDiagnostics: (c: RouteFactoryContext) => createPublicDiagnosticRoutes(c.app),
+  wsProcessCollection: (c: RouteFactoryContext) =>
+    createProcessCollectionSocketRoutes(c.app, c.weaviateService),
+  wsQuery: (c: RouteFactoryContext) =>
+    createQuerySocketRoutes(c.app, c.weaviateService, { chatTurn: c.chatTurn }),
   settings: (c: RouteFactoryContext) => createSettingsRoutes(c.app),
   adminUsers: (c: RouteFactoryContext) => createAdminUsersRoutes(c.app),
   modelCatalog: (c: RouteFactoryContext) => createModelCatalogRoutes(c.app),
@@ -72,6 +88,36 @@ export type RouteFactoryGroup = keyof typeof ROUTE_FACTORIES;
  * derived list that silently collapses.
  */
 export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
+  auth: [
+    "POST /auth/login",
+    "POST /auth/register",
+  ],
+  init: [
+    "POST /init/tree/:user_id/:conversation_id",
+    "POST /init/user/:user_id",
+  ],
+  userConfig: [
+    "DELETE /user/config/:user_id/:config_id",
+    "GET /guest/collections",
+    "GET /user/config/models",
+    "GET /user/config/:user_id",
+    "GET /user/config/:user_id/:config_id",
+    "GET /user/config/:user_id/:config_id/load",
+    "GET /user/config/:user_id/list",
+    "PATCH /user/config/frontend_config/:user_id",
+    "POST /user/config/:user_id/:config_id",
+    "POST /user/config/:user_id/new",
+  ],
+  publicDiagnostics: [
+    "GET /api/health",
+    "GET /api/routes",
+  ],
+  wsProcessCollection: [
+    "WS /ws/process_collection",
+  ],
+  wsQuery: [
+    "WS /ws/query",
+  ],
   settings: [
     "GET /settings/admin/:tenantId",
     "GET /settings/owner",
@@ -206,36 +252,13 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
  *
  * Not an excuse — an enumerated contract. The parity suite asserts that
  * `createApp().routes` minus every declared group equals exactly this list, so a
- * new inline handler (or a second auth route) fails the suite until it is
- * written down and reviewed here.
+ * new inline handler fails the suite until it is written down and reviewed here.
  *
- *   - `createAuthRoutes`: mounted on `base` before the factories (login/register)
- *   - inline in app.ts: init, user-config, guest collections, the directory and
- *     health, i.e. routes that exist before a tenant is known
- *   - the WebSocket upgrades, which are not HTTP handlers
- *   - two CORS preflights contributed by `cors()`
+ *   - the CORS preflights contributed by `cors()`
  */
 export const UNREGISTERED_ROUTES: readonly string[] = [
   "OPTIONS /",
   "OPTIONS /*",
-  "POST /auth/register",
-  "POST /auth/login",
-  "POST /init/user/:user_id",
-  "POST /init/tree/:user_id/:conversation_id",
-  "GET /guest/collections",
-  "GET /user/config/models",
-  "GET /user/config/:user_id/list",
-  "GET /user/config/:user_id",
-  "GET /user/config/:user_id/:config_id",
-  "GET /user/config/:user_id/:config_id/load",
-  "POST /user/config/:user_id/:config_id",
-  "POST /user/config/:user_id/new",
-  "DELETE /user/config/:user_id/:config_id",
-  "PATCH /user/config/frontend_config/:user_id",
-  "GET /api/routes",
-  "GET /api/health",
-  "WS /ws/query",
-  "WS /ws/process_collection",
 ];
 
 /** Routes a group registered, as `METHOD /path`, from a solo mount. */

@@ -11,7 +11,7 @@
  * trusted from the JWT alone), so demotions take effect immediately.
  */
 
-import type { Elysia} from "elysia";
+import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import type { Messages } from "../locales";
 import { detectLocale, getMessages } from "../locales";
@@ -91,7 +91,7 @@ export async function requireOwner(ctx: OwnerGuardContext): Promise<OwnerGuard> 
   return { denied: false, actor, msg };
 }
 
-export function createAdminUsersRoutes(app: Elysia) {
+export function createAdminUsersRoutes(app: DecoratedApp) {
   // List every account (super-admins oversee all tenants)
   const a1 = app.get("/admin/users", async (ctx) => {
     const guard = await requireOwner(ctx);
