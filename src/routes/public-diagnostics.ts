@@ -5,7 +5,7 @@
  * Both are read-only and answer questions about the deployment itself: "which
  * endpoints exist" and "is the data layer answering". The route inventory in
  * `/api/routes` is hand-maintained and deliberately a *map, not a
- * specification*; `tests/no_reqs/route-parity.test.ts` drives this handler and
+ * specification*; `tests/no-reqs/route-parity.test.ts` drives this handler and
  * refuses to let it advertise a path that is not actually registered.
  */
 import type { DecoratedApp } from "../app/base";

@@ -43,7 +43,7 @@ variable is documented in [`../docs/configuration.md`](../docs/configuration.md)
 | `bun run typecheck`     | `tsc --noEmit`                                               |
 | `bun run lint`          | `eslint src tests --ext .ts --max-warnings=0`                |
 | `bun run lint:fix`      | ESLint with `--fix`                                          |
-| `bun test`              | unit tests (`tests/no_reqs` need no external services)       |
+| `bun test`              | unit tests (`tests/no-reqs` need no external services)       |
 | `bun run test:coverage` | coverage report                                              |
 | `bun run test:security` | `bun test --grep 'CRITICAL'` (tenant-isolation / auth tests) |
 
@@ -72,8 +72,8 @@ prisma/
 migrations/       Prisma migrations
 mcp-server/       MCP helpers (repo-brain, weaviate-inspector)
 tests/
-  no_reqs/        run with no external services
-  requires_env/   need a live Weaviate + PostgreSQL
+  no-reqs/        run with no external services
+  requires-env/   need a live Weaviate + PostgreSQL
 ```
 
 **Thin routes, fat services.** Every input is validated with Elysia `t.*`. There is
@@ -92,8 +92,8 @@ These are correctness and security rules, not style preferences:
 
 ## Tests
 
-`bun:test`, TypeScript, co-located as `*.test.ts`. `tests/no_reqs/` runs without
-services; `tests/requires_env/` needs a live Weaviate and PostgreSQL. Mock the Prisma
+`bun:test`, TypeScript, co-located as `*.test.ts`. `tests/no-reqs/` runs without
+services; `tests/requires-env/` needs a live Weaviate and PostgreSQL. Mock the Prisma
 singleton and the Weaviate client — unit tests never touch real infrastructure. Security
 tests are named `it("🔒 CRITICAL: …")`. Every new route or service needs a happy path,
 unauthenticated (401), tenant isolation (403/404), role authorization, input validation

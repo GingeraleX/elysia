@@ -101,11 +101,11 @@ pip install ".[dev]"
 
 Due to the nature of Elysia's development being heavily involved with LLMs and Weaviate collections, tests are split into two categories:
 
-- `no_reqs`, which have no requirements and deal with the base functionality of Elysia
-- `requires_env`, which require several API keys in your environment
+- `no-reqs`, which have no requirements and deal with the base functionality of Elysia
+- `requires-env`, which require several API keys in your environment
 
-The `requires_env` directory of tests require access to a Weaviate cluster as well as an OpenAI API key and an OpenRouter API key. There is no guarantee that running the tests in `requires_env` will be cheap - there will be a lot of LLM calls in these tests. It is not required for you to pass all of the tests in `requires_env`. Any serious contributions can be tested by the Elysia team fully without requirements for you to pay for running the tests.
+The `requires-env` directory of tests require access to a Weaviate cluster as well as an OpenAI API key and an OpenRouter API key. There is no guarantee that running the tests in `requires-env` will be cheap - there will be a lot of LLM calls in these tests. It is not required for you to pass all of the tests in `requires-env`. Any serious contributions can be tested by the Elysia team fully without requirements for you to pay for running the tests.
 
-But you should be expected that if your contributions contain changes to the codebase, at least all of the tests in the `no_reqs` directory pass successfully.
+But you should be expected that if your contributions contain changes to the codebase, at least all of the tests in the `no-reqs` directory pass successfully.
 
 Any questions please send an email to me at danny@weaviate.io!

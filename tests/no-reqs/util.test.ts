@@ -2,7 +2,7 @@
  * Unit tests for util routes
  * Tests: NER logic, follow-up suggestions, debug auth guard
  *
- * Run: bun test backend/tests/no_reqs/util.test.ts
+ * Run: bun test backend/tests/no-reqs/util.test.ts
  */
 
 import { describe, it, expect } from "bun:test";

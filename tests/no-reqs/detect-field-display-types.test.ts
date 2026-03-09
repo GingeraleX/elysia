@@ -3,7 +3,7 @@
  * and updateCollectionMetadata() field_display_types merge behaviour.
  *
  * These are pure-function / mock-only tests — no external services required.
- * Run: bun test backend/tests/no_reqs/detectFieldDisplayTypes.test.ts
+ * Run: bun test backend/tests/no-reqs/detectFieldDisplayTypes.test.ts
  */
 
 import { describe, it, expect } from "bun:test";
