@@ -25,7 +25,7 @@ import {
   type RegistryOptions,
   type ToolName,
 } from "./tool-registry";
-import type { GraphNode, GraphPayload } from "./turn-graph";
+import type { GraphNode, GraphPayload } from "@enviria/contracts";
 
 /**
  * The node id a tool's answer hangs off.

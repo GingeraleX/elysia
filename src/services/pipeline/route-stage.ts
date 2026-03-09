@@ -7,7 +7,7 @@ import { leafNodeId } from "../graph-model";
 import type { PresetGraph } from "../preset-validation";
 import type { Locale } from "../../locales/types";
 import type { PresetLookup, TurnPreset } from "../preset-resolver";
-import type { EdgePayload } from "../turn-graph";
+import type { EdgePayload } from "@enviria/contracts";
 import type { ModelEndpoint } from "../model-registry";
 import { isWebSearchConfigured } from "../searxng-service";
 import { reasoningText } from "../graph-model";

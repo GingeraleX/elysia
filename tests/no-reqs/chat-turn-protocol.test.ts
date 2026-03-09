@@ -30,7 +30,7 @@ await mock.module("../../src/services/prisma", () => ({
 // Imported after the prisma mock so chatTurn binds the stub, not a real client.
 const { runChatTurn } = await import("../../src/services/chat-turn");
 import type { WeaviateService } from "../../src/weaviate/service";
-import type { GraphPayload, EdgePayload } from "../../src/services/turn-graph";
+import type { GraphPayload, EdgePayload } from "@enviria/contracts";
 
 /** A wire message as the handler emits it — only `type`/`payload` are asserted. */
 type Sent = { type: string; payload?: unknown; [key: string]: unknown };

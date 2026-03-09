@@ -1,4 +1,4 @@
-import type { EdgePayload } from "../turn-graph";
+import type { EdgePayload } from "@enviria/contracts";
 import type { PresetGraph } from "../preset-validation";
 import type { ToolName } from "../tool-registry";
 import type { ChatTurnService } from "../chat-turn-port";

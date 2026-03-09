@@ -16,7 +16,7 @@
 import type { Locale } from "../locales";
 import { getMessage } from "../locales";
 import { buildAvailableGraph } from "./graph-model";
-import type { GraphNode } from "./turn-graph";
+import type { GraphNode } from "@enviria/contracts";
 
 /** The reserved id of the synthesised preset. Never a stored row. */
 export const CANONICAL_PRESET_ID = "canonical";
