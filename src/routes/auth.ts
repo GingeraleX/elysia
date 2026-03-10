@@ -1,5 +1,6 @@
 import { t } from "elysia";
 import type { DecoratedApp } from "../app/base";
+import type { ConfigPort, TenantPort } from "./route-deps";
 import { detectLocale, getMessages } from "../locales";
 import { isSuperAdminEmail } from "../middleware/super-admin";
 import { STATUS_BY_CODE, SUCCESS_STATUS } from "../http/errors";
@@ -11,12 +12,15 @@ import { accounts } from "../repositories/account-repository";
  * is what carries the two route literals into `MergedRoutes` — the same reason
  * every other factory returns its chain rather than the app it was handed.
  */
-export function createAuthRoutes(app: DecoratedApp) {
+export function createAuthRoutes(
+  app: DecoratedApp,
+  weaviateService: TenantPort & ConfigPort
+) {
   return (
     app
       .post(
         "/auth/register",
-        async ({ body, weaviateService, set, headers }) => {
+        async ({ body, set, headers }) => {
           // Detect locale from Accept-Language header (outside try block for error handling)
           const locale = detectLocale(headers["accept-language"]);
           const msg = getMessages(locale);
@@ -154,7 +158,7 @@ export function createAuthRoutes(app: DecoratedApp) {
       // Login endpoint
       .post(
         "/auth/login",
-        async ({ body, jwt, weaviateService, set, headers }) => {
+        async ({ body, jwt, set, headers }) => {
           // Detect locale from Accept-Language header
           const locale = detectLocale(headers["accept-language"]);
           const msg = getMessages(locale);

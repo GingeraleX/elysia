@@ -9,12 +9,16 @@
  * refuses to let it advertise a path that is not actually registered.
  */
 import type { DecoratedApp } from "../app/base";
+import type { ClientPort } from "./route-deps";
 import { STATUS_BY_CODE } from "../http/errors";
 
 // Chained factories cannot declare `DecoratedApp` as their return type: Elysia's
 // `Routes`/`Metadata` generics are invariant, so the chained value is not
 // assignable back to the un-chained one. Inference keeps the route literals.
-export function createPublicDiagnosticRoutes(app: DecoratedApp) {
+export function createPublicDiagnosticRoutes(
+  app: DecoratedApp,
+  weaviateService: ClientPort
+) {
   return app
     // List all registered routes
     .get("/api/routes", async () => {
@@ -96,7 +100,7 @@ export function createPublicDiagnosticRoutes(app: DecoratedApp) {
     })
 
     // Health check endpoint
-    .get("/api/health", async ({ weaviateService, set }) => {
+    .get("/api/health", async ({ set }) => {
       try {
         // Check Weaviate
         await weaviateService.waitForWeaviate(2, 500);

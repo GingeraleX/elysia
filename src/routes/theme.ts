@@ -12,7 +12,7 @@
 import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { ThemeService, normaliseDomain } from "../services/theme-service";
-import type { WeaviateService } from "../weaviate/service";
+import type { ClientPort, TenantPort } from "./route-deps";
 import { STATUS_BY_CODE, SUCCESS_STATUS } from "../http/errors";
 
 function getTenantIdFromJwt(headers: Record<string, string | undefined>): string | null {
@@ -78,7 +78,10 @@ function publicWhiteLabel(themeJson: string): Record<string, unknown> {
   };
 }
 
-export function createThemeRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
+export function createThemeRoutes(
+  app: DecoratedApp,
+  weaviateService: TenantPort & ClientPort
+) {
   const themeService = new ThemeService(weaviateService);
 
   return app

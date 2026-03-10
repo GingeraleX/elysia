@@ -186,11 +186,11 @@ const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
 
 // ── app assembly, after the mock is in place ────────────────────────────────
 //
-// The factories take the decorated app (cors + jwt + the data layer), so the
-// harness builds one with `createBase` instead of a bare `new Elysia()`. The
-// service stays erased: this file's whole point is to inject a partial double in
-// place of a twenty-method class, which is not representable without erasure at
-// the single boundary where the double enters.
+// The factories take the decorated app (cors + jwt) plus the data layer as a
+// parameter, so the harness builds a base and hands the double to the factory.
+// The service stays erased: this file's whole point is to inject a partial double
+// in place of a twenty-method class, which is not representable without erasure
+// at the single boundary where the double enters.
 interface RouteFactory {
   (app: DecoratedApp, service: WeaviateService): unknown;
 }
@@ -221,7 +221,7 @@ function appWith(factory: RouteFactory, service: unknown) {
   // typed against the real twenty-method client, and a test double for it is not
   // expressible as a `WeaviateService` without listing every member.
   const double = service as WeaviateService;
-  const app = createBase(double, SECRET);
+  const app = createBase(SECRET);
   factory(app, double);
   return app;
 }

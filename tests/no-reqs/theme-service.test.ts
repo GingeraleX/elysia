@@ -61,8 +61,13 @@ const mockClient = {
   },
 };
 
+/**
+ * The service's only dependency: the client. The double used to expose a `client`
+ * property because the service reached into it with a cast; the named accessor is
+ * what it calls now, so the double implements the accessor.
+ */
 const mockWeaviateService = {
-  client: mockClient,
+  graphqlClient: () => mockClient,
 };
 
 // ── Tests ───────────────────────────────────────────────────────────────────

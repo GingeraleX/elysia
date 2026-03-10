@@ -19,8 +19,11 @@
  */
 
 import type { Locale } from "../locales";
-import type { WeaviateService } from "../weaviate/service";
-import { GraphPresetService, type GraphPresetRow } from "./graph-preset-service";
+import {
+  GraphPresetService,
+  type GraphPresetRow,
+  type PresetDataPort,
+} from "./graph-preset-service";
 import { localizePresetGraph } from "./graph-model";
 import {
   authorizePresetAction,
@@ -137,7 +140,7 @@ export async function resolveTurnPreset(deps: {
   };
 }
 
-/** Build a resolver bound to a Weaviate service — what `chatTurn` uses. */
-export function presetLookupFor(weaviateService: WeaviateService): PresetLookup {
-  return new GraphPresetService(weaviateService);
+/** Build a resolver bound to a data layer — what `chatTurn` uses. */
+export function presetLookupFor(deps: PresetDataPort): PresetLookup {
+  return new GraphPresetService(deps);
 }

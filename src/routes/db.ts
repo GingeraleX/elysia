@@ -10,11 +10,14 @@
  */
 
 import type { DecoratedApp } from "../app/base";
-import type { WeaviateService } from "../weaviate/service";
+import type { ConversationPort, TenantPort } from "./route-deps";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
 import { STATUS_BY_CODE } from "../http/errors";
 
-export default function createDbRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
+export default function createDbRoutes(
+  app: DecoratedApp,
+  weaviateService: ConversationPort & TenantPort
+) {
   /**
    * Conversation rows are addressed by `:user_id` in the path, which used to be
    * taken at face value: the tenant — and the rows — were whatever the path

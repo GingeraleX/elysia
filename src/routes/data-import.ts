@@ -16,7 +16,7 @@ import type { DecoratedApp } from "../app/base";
 import { IngestionManager } from "../embeddings/ingestion-manager";
 import { EmbeddingRouter } from "../embeddings/embedding-router";
 import { AuditLogger } from "../audit/audit-logger";
-import type { WeaviateService } from "../weaviate/service";
+import type { CollectionPort } from "./route-deps";
 import { toWeaviateClassName } from "../services/collection-name-utils";
 import weaviate from "weaviate-ts-client";
 import { logInfo } from "../services/pipeline-logger";
@@ -70,7 +70,10 @@ interface EmbedderConfig {
   [key: string]: unknown;
 }
 
-export default function createDataImportRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
+export default function createDataImportRoutes(
+  app: DecoratedApp,
+  weaviateService: CollectionPort
+) {
   return app
     // ========================================
     // START IMPORT - Main ingestion endpoint

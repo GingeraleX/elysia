@@ -79,11 +79,20 @@ function toRow(raw: RawPresetRow): GraphPresetRow | null {
   };
 }
 
+/**
+ * The one capability authored presets need: the raw client.
+ *
+ * This used to be the whole service, reached through an `as unknown as { client }`
+ * cast — indexing past a private field, so a rename of that field would not have
+ * failed the build. The named accessor is the same value without the lie.
+ */
+export type PresetDataPort = Pick<WeaviateService, "graphqlClient">;
+
 export class GraphPresetService {
-  constructor(private readonly weaviate: WeaviateService) {}
+  constructor(private readonly weaviate: PresetDataPort) {}
 
   private get client(): WeaviateClient {
-    return (this.weaviate as unknown as { client: WeaviateClient }).client;
+    return this.weaviate.graphqlClient();
   }
 
   private tenancyFilter(tenantId: string) {

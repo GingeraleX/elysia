@@ -9,7 +9,12 @@
  * frame vocabulary.
  */
 import type { DecoratedApp } from "../app/base";
-import type { WeaviateService } from "../weaviate/service";
+import type {
+  ClientPort,
+  CollectionPort,
+  ConfigPort,
+  TenantPort,
+} from "../routes/route-deps";
 import { detectLocale, getMessages } from "../locales";
 import { accounts } from "../repositories/account-repository";
 import { analyseCollection } from "../services/collection-analysis-service";
@@ -44,7 +49,7 @@ import type { WsInbound } from "./query-handler";
 // chained `.ws()` value is not assignable back to the un-chained `DecoratedApp`.
 export function createProcessCollectionSocketRoutes(
   app: DecoratedApp,
-  weaviateService: WeaviateService,
+  weaviateService: CollectionPort & ConfigPort & TenantPort & ClientPort,
 ) {
   // WS /ws/process_collection — post-ingestion collection analysis
   // Mirrors: remote/elysia/elysia/preprocessing/collection.py preprocess_async()

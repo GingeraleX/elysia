@@ -1,9 +1,16 @@
 /**
- * The decorated application base — cors, JWT and the data layer.
+ * The decorated application base — cors and JWT.
  *
  * Everything that must exist *once* for a route to be mounted lives here, and
  * nothing else does: this module never imports a route factory, so route
  * modules can import `DecoratedApp` from it without a cycle.
+ *
+ * The data layer used to be decorated here as well, which made it reachable
+ * from every handler without a parameter — a route could call any of sixty
+ * methods and nothing in its signature said so. Each factory now takes the port
+ * it uses (see `routes/route-deps.ts`), so what a route may touch is on its
+ * face. Nothing read the decorator after that change, and it is gone rather
+ * than left as a way to reintroduce the ambient dependency.
  *
  * Construction is explicit rather than module-scope on purpose. `createApp()`
  * used to validate the environment and instantiate `WeaviateService` as an
@@ -19,24 +26,17 @@ import { parseEnv } from "@enviria/contracts";
 import type { WeaviateService } from "../weaviate/service";
 import type { ChatTurnDeps } from "../services/chat-turn";
 
-/**
- * cors + jwt + the data layer, on a fresh instance.
- *
- * A function rather than a constant so a test can build the same lineage around
- * a stubbed service: the WebSocket contract is only testable if the socket
- * handler and the injected data layer are the same object.
- */
-export function createBase(weaviateService: WeaviateService, jwtSecret: string) {
+/** cors + jwt, on a fresh instance: the lineage every route factory extends. */
+export function createBase(jwtSecret: string) {
   return new Elysia()
     .use(cors())
     .use(jwt({
       name: "jwt",
       secret: jwtSecret,
-    }))
-    .decorate("weaviateService", weaviateService);
+    }));
 }
 
-/** Application with cors, jwt and the data layer decorated: what route modules accept. */
+/** Application with cors and jwt: what route modules accept. */
 export type DecoratedApp = ReturnType<typeof createBase>;
 
 export interface CreateAppDeps {

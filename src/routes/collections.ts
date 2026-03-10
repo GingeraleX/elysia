@@ -12,7 +12,7 @@
 
 import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
-import type { WeaviateService } from "../weaviate/service";
+import type { CollectionPort, ConfigPort, TenantPort } from "./route-deps";
 import { analyseCollection } from "../services/collection-analysis-service";
 // User rows are read only through the account repository, via the caller-scope
 // guard, which is where the role/tenant lookup belongs. This module used to
@@ -50,7 +50,10 @@ const MAPPING_TYPES: Record<string, { description: string; fields: Record<string
   "link":         { description: "URL/link display",              fields: { "url": "URL", "title": "Title", "description": "Description" } },
 };
 
-export default function createCollectionRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
+export default function createCollectionRoutes(
+  app: DecoratedApp,
+  weaviateService: CollectionPort & ConfigPort & TenantPort
+) {
 
   /**
    * The caller's scope, or the denial to answer with.

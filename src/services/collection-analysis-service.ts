@@ -370,8 +370,21 @@ function tryParseJson(raw: string): unknown {
 
 // ─── Main export ─────────────────────────────────────────────────────────────
 
+/**
+ * The two collection operations an analysis performs.
+ *
+ * Narrowed from the whole service: analysis is documented as read-and-annotate,
+ * and this is the type that makes it impossible for it to become anything else
+ * without the signature saying so.
+ */
+export type AnalysisDataPort = Pick<
+  WeaviateService,
+  "getPaginatedCollectionData" | "updateCollectionMetadata"
+>;
+
 export interface AnalyseCollectionOptions {
-  weaviateService: WeaviateService;
+  /** What analysis reads and writes: page the collection, annotate its metadata. */
+  weaviateService: AnalysisDataPort;
   collectionName: string;
   /** "cloud" | "local" — currently only affects fallback messaging */
   mode?: "cloud" | "local";

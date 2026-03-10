@@ -44,10 +44,12 @@ export interface RouteFactoryContext {
 }
 
 export const ROUTE_FACTORIES = {
-  auth: (c: RouteFactoryContext) => createAuthRoutes(c.app),
-  init: (c: RouteFactoryContext) => createInitRoutes(c.app),
-  userConfig: (c: RouteFactoryContext) => createUserConfigRoutes(c.app),
-  publicDiagnostics: (c: RouteFactoryContext) => createPublicDiagnosticRoutes(c.app),
+  auth: (c: RouteFactoryContext) => createAuthRoutes(c.app, c.weaviateService),
+  init: (c: RouteFactoryContext) => createInitRoutes(c.app, c.weaviateService),
+  userConfig: (c: RouteFactoryContext) =>
+    createUserConfigRoutes(c.app, c.weaviateService),
+  publicDiagnostics: (c: RouteFactoryContext) =>
+    createPublicDiagnosticRoutes(c.app, c.weaviateService),
   wsProcessCollection: (c: RouteFactoryContext) =>
     createProcessCollectionSocketRoutes(c.app, c.weaviateService),
   wsQuery: (c: RouteFactoryContext) =>

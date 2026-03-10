@@ -12,6 +12,7 @@
  */
 import { t } from "elysia";
 import type { DecoratedApp } from "../app/base";
+import type { ConfigPort, TenantPort } from "./route-deps";
 import {
   defaultBackendConfig,
   defaultFrontendConfig,
@@ -81,12 +82,15 @@ function formatCollectionList(collections: CollectionListRow[]): Record<string, 
 // Chained factories cannot declare `DecoratedApp` as their return type: Elysia's
 // `Routes`/`Metadata` generics are invariant, so the chained value is not
 // assignable back to the un-chained one. Inference keeps the route literals.
-export function createUserConfigRoutes(app: DecoratedApp) {
+export function createUserConfigRoutes(
+  app: DecoratedApp,
+  weaviateService: TenantPort & ConfigPort
+) {
   return app
     // Guest showcase — the Data page has no tenant of its own, so guest mode
     // reads the collections of the demo/showcase tenant instead of an empty list.
     // Resolved via GUEST_TENANT_ID, or the tenant with the most collections.
-    .get("/guest/collections", async ({ weaviateService, headers }) => {
+    .get("/guest/collections", async ({ headers }) => {
       try {
         const locale = detectLocale(headers["accept-language"]);
         const msg = getMessages(locale);
@@ -128,7 +132,7 @@ export function createUserConfigRoutes(app: DecoratedApp) {
     })
 
     // Get user config list
-    .get("/user/config/:user_id/list", async ({ params, weaviateService, set }) => {
+    .get("/user/config/:user_id/list", async ({ params, set }) => {
       try {
         const { user_id } = params;
         logInfo(`\n📋 FETCHING CONFIGS FOR USER: ${user_id}`);
@@ -166,7 +170,7 @@ export function createUserConfigRoutes(app: DecoratedApp) {
     })
 
     // Get current user config (default/active)
-    .get("/user/config/:user_id", async ({ params, weaviateService, set }) => {
+    .get("/user/config/:user_id", async ({ params, set }) => {
       try {
         const { user_id } = params;
         logInfo(`\n📖 FETCHING CURRENT CONFIG FOR USER: ${user_id}`);
@@ -202,7 +206,7 @@ export function createUserConfigRoutes(app: DecoratedApp) {
     })
 
     // Get single config by ID
-    .get("/user/config/:user_id/:config_id", async ({ params, weaviateService, set }) => {
+    .get("/user/config/:user_id/:config_id", async ({ params, set }) => {
       try {
         const { config_id } = params;
         logInfo(`\n📖 FETCHING CONFIG: ${config_id}`);
@@ -224,7 +228,7 @@ export function createUserConfigRoutes(app: DecoratedApp) {
     })
 
     // Load config endpoint (alias - loads and returns full config)
-    .get("/user/config/:user_id/:config_id/load", async ({ params, weaviateService, set }) => {
+    .get("/user/config/:user_id/:config_id/load", async ({ params, set }) => {
       try {
         const { user_id, config_id } = params;
         logInfo(`\n📖 LOADING CONFIG: ${config_id} for user: ${user_id}`);
@@ -246,7 +250,7 @@ export function createUserConfigRoutes(app: DecoratedApp) {
     })
 
     // Save/update config
-    .post("/user/config/:user_id/:config_id", async ({ params, body, weaviateService, set }) => {
+    .post("/user/config/:user_id/:config_id", async ({ params, body, set }) => {
       try {
         const { user_id } = params;
         let { config_id } = params;
@@ -350,7 +354,7 @@ export function createUserConfigRoutes(app: DecoratedApp) {
     })
 
     // Create new config
-    .post("/user/config/:user_id/new", async ({ params, weaviateService, set }) => {
+    .post("/user/config/:user_id/new", async ({ params, set }) => {
       try {
         const { user_id } = params;
         const newConfigId = `config-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -386,7 +390,7 @@ export function createUserConfigRoutes(app: DecoratedApp) {
     })
 
     // Delete config
-    .delete("/user/config/:user_id/:config_id", async ({ params, weaviateService, set }) => {
+    .delete("/user/config/:user_id/:config_id", async ({ params, set }) => {
       try {
         const { user_id, config_id } = params;
         logInfo(`\n🗑️  DELETING CONFIG: ${config_id} FOR USER: ${user_id}`);
@@ -403,7 +407,7 @@ export function createUserConfigRoutes(app: DecoratedApp) {
 
     // Update frontend config only (save_trees_to_weaviate, timeouts, etc.)
     // Mirrors: remote/elysia/elysia/api/routes/user_config.py update_frontend_config
-    .patch("/user/config/frontend_config/:user_id", async ({ params, body, weaviateService, set }) => {
+    .patch("/user/config/frontend_config/:user_id", async ({ params, body, set }) => {
       try {
         const { user_id } = params;
 

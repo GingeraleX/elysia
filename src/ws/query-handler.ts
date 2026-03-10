@@ -8,7 +8,8 @@
  * a service change and never a socket change.
  */
 import type { DecoratedApp, CreateAppDeps } from "../app/base";
-import type { WeaviateService } from "../weaviate/service";
+import type { ChatTurnService } from "../services/chat-turn-port";
+import type { ClientPort } from "../routes/route-deps";
 import { runChatTurn } from "../services/chat-turn";
 import { presetLookupFor } from "../services/preset-resolver";
 
@@ -19,7 +20,7 @@ export type WsInbound = Record<string, unknown>;
 // chained `.ws()` value is not assignable back to the un-chained `DecoratedApp`.
 export function createQuerySocketRoutes(
   app: DecoratedApp,
-  weaviateService: WeaviateService,
+  weaviateService: ChatTurnService & ClientPort,
   deps: Pick<CreateAppDeps, "chatTurn"> = {},
 ) {
   // WS /ws/query — full brain-enhanced query pipeline

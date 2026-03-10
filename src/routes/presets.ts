@@ -27,7 +27,8 @@
  */
 
 import type { DecoratedApp } from "../app/base";
-import type { WeaviateService } from "../weaviate/service";
+import type { ClientPort, TenantPort } from "./route-deps";
+import type { ScopeTenantPort } from "../services/caller-scope";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { detectLocale, getMessages } from "../locales";
 import type { Messages } from "../locales/types";
@@ -103,7 +104,7 @@ const summarise = (row: GraphPresetRow, editable: boolean): PresetSummary => ({
 /** Who is calling, as PostgreSQL sees them plus the tenancy Weaviate knows. */
 async function resolveViewer(
   authorization: string | undefined,
-  weaviateService: WeaviateService
+  weaviateService: ScopeTenantPort
 ): Promise<PresetViewer | null> {
   const token = extractToken(authorization);
   const payload = token ? await verifyToken(token) : null;
@@ -151,7 +152,7 @@ function ok(body: Record<string, unknown>, status = 200): Response {
 
 export default function createPresetRoutes(
   app: DecoratedApp,
-  weaviateService: WeaviateService
+  weaviateService: TenantPort & ClientPort
 ) {
   const presets = new GraphPresetService(weaviateService);
 

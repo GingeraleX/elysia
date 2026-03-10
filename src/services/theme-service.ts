@@ -4,7 +4,6 @@
  */
 
 import type { WeaviateService } from "../weaviate/service";
-import type { WeaviateClient } from "weaviate-ts-client";
 
 // Minimal TenantTheme shape mirrored from frontend/app/types/theme.ts
 // (kept in sync manually — no shared package yet)
@@ -50,13 +49,16 @@ export function normaliseDomain(raw: string): string {
 }
 
 export class ThemeService {
-  constructor(private readonly weaviate: WeaviateService) {}
+  constructor(
+    private readonly weaviate: Pick<WeaviateService, "graphqlClient">
+  ) {}
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
   private get client() {
-    // Access the weaviate client via the service's internal client getter
-    return (this.weaviate as unknown as { client: WeaviateClient }).client;
+    // Access the client through the service's named seam, not by indexing past
+    // its private field: the cast that used to be here survived a rename.
+    return this.weaviate.graphqlClient();
   }
 
   private tenancyFilter(tenantId: string) {

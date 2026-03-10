@@ -18,7 +18,7 @@
 
 import type { DecoratedApp } from "../app/base";
 import { requireOwner } from "./admin-users";
-import type { WeaviateService } from "../weaviate/service";
+import type { ConversationPort } from "./route-deps";
 import { isBrokenTitle, sanitizeTitle } from "../services/conversation-title";
 import { TOOL_SPECS, primaryOutcome, type ToolName } from "../services/tool-registry";
 import { STATUS_BY_CODE } from "../http/errors";
@@ -193,7 +193,10 @@ function repairTranscript(rebuild: TranscriptTurn[], conversationTitle: string, 
   };
 }
 
-export function createDiagnosticsRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
+export function createDiagnosticsRoutes(
+  app: DecoratedApp,
+  weaviateService: ConversationPort
+) {
   /** Resolve the OWNER caller, mirroring /admin/users. */
   const guardOwner = async (ctx: DiagContext) => {
     const guard = await requireOwner(ctx);

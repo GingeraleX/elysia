@@ -9,6 +9,7 @@
  */
 import { t } from "elysia";
 import type { DecoratedApp } from "../app/base";
+import type { ClientPort, ConfigPort, TenantPort } from "./route-deps";
 import {
   defaultBackendConfig,
   defaultFrontendConfig,
@@ -30,9 +31,12 @@ import { logInfo } from "../services/pipeline-logger";
 // a chained `.post().post()` value is not assignable back to the un-chained
 // `DecoratedApp`. Letting inference carry the chained type is also what keeps
 // the route literals alive for `MergedRoutes` (Eden's client type).
-export function createInitRoutes(app: DecoratedApp) {
+export function createInitRoutes(
+  app: DecoratedApp,
+  weaviateService: TenantPort & ConfigPort & ClientPort
+) {
   return app
-    .post("/init/user/:user_id", async ({ params, weaviateService, set }) => {
+    .post("/init/user/:user_id", async ({ params, set }) => {
       try {
         const { user_id } = params;
 
@@ -158,7 +162,7 @@ export function createInitRoutes(app: DecoratedApp) {
      * Initialize a conversation tree for a user
      * This is called when starting a new conversation or loading an existing one
      */
-    .post("/init/tree/:user_id/:conversation_id", async ({ params, body, headers, weaviateService, set }) => {
+    .post("/init/tree/:user_id/:conversation_id", async ({ params, body, headers, set }) => {
       try {
         const { user_id, conversation_id } = params;
         const requestData = body;

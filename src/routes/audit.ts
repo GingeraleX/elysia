@@ -19,7 +19,7 @@
  */
 
 import type { DecoratedApp } from "../app/base";
-import type { WeaviateService } from "../weaviate/service";
+import type { ConfigPort } from "./route-deps";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import {
   authorizeRawAudit,
@@ -54,7 +54,7 @@ const MESSAGE: Record<RawAuditDenialReason, (m: Messages) => string> = {
  * configuration says otherwise, so a fresh deployment never serves it.
  */
 async function rawAuditEnabledFor(
-  weaviateService: WeaviateService,
+  weaviateService: ConfigPort,
   tenantId: string
 ): Promise<boolean> {
   try {
@@ -99,7 +99,7 @@ function json(status: number, body: unknown): Response {
 
 export default function createAuditRoutes(
   app: DecoratedApp,
-  weaviateService: WeaviateService
+  weaviateService: ConfigPort
 ) {
   return app.group("/audit", (app) =>
     app.get("/raw/:query_id", async ({ params, query, headers }) => {

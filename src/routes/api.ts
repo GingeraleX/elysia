@@ -9,7 +9,7 @@
 import type { DecoratedApp } from "../app/base";
 import { spawn } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
-import type { WeaviateService } from "../weaviate/service";
+import type { CollectionPort } from "./route-deps";
 import type { ProcessingMode, SlotType} from "../services/model-registry";
 import { ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, LOCAL_ROUTER_PORTS, getDisplayNameForGguf } from "../services/model-registry";
 import { defaultBackendConfig, defaultFrontendConfig, defaultSettings } from "../config/defaults";
@@ -365,7 +365,7 @@ export async function applyModelConfig(opts: {
   return results;
 }
 
-export const createApiRoutes = (app: DecoratedApp, weaviateService: WeaviateService) => {
+export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPort) => {
 
   // GET /api/custom/mode-status
   const x1 = app.get("/api/custom/mode-status", () => {

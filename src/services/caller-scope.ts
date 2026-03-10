@@ -155,15 +155,25 @@ export async function resolveCallerScope(
   };
 }
 
+/**
+ * The two lookups scoping needs from the data layer. Narrower than the service
+ * on purpose: a route that resolves a caller does not thereby get to write
+ * collections, and this is the type that says so.
+ */
+export type ScopeTenantPort = Pick<
+  WeaviateService,
+  "resolveTenantForUser" | "getShowcaseTenantId"
+>;
+
 /** The production wiring of {@link ScopeDeps} for a route that has the service. */
-export function scopeDepsFor(weaviateService: WeaviateService): ScopeDeps {
+export function scopeDepsFor(deps: ScopeTenantPort): ScopeDeps {
   return {
     verify: verifyToken,
     findUser: async (id) => {
       return accounts.findByIdentity(id);
     },
-    resolveTenantForUser: (id) => weaviateService.resolveTenantForUser(id),
-    showcaseTenantId: () => weaviateService.getShowcaseTenantId(),
+    resolveTenantForUser: (id) => deps.resolveTenantForUser(id),
+    showcaseTenantId: () => deps.getShowcaseTenantId(),
   };
 }
 

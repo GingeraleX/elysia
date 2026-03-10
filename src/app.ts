@@ -36,7 +36,7 @@ export function createApp(deps: CreateAppDeps = {}) {
   // otherwise this call is the only place a client is built.
   const weaviateService = deps.weaviateService ?? new WeaviateService();
 
-  const base = createBase(weaviateService, resolveJwtSecret());
+  const base = createBase(resolveJwtSecret());
   // Typed as the un-chained base: every route, auth included, is added by a
   // factory below. The literals live in the factories' return types, which is
   // what `MergedRoutes` collects — annotating the accumulated value would drop

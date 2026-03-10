@@ -9,7 +9,7 @@
  */
 
 import type { DecoratedApp } from "../app/base";
-import type { WeaviateService } from "../weaviate/service";
+import type { ConfigPort, TenantPort } from "./route-deps";
 import type {
   BackendConfig,
   Settings} from "../config/defaults";
@@ -52,7 +52,10 @@ export function peekTreeConfig(user_id: string, conversation_id: string): Backen
  * New chats and Reset both start from this — not from the hardcoded factory
  * defaults — so "any new chat starts from the settings one" holds.
  */
-async function loadDefaultTreeConfig(weaviateService: WeaviateService, user_id: string): Promise<BackendConfig> {
+async function loadDefaultTreeConfig(
+  weaviateService: ConfigPort & TenantPort,
+  user_id: string
+): Promise<BackendConfig> {
   const userTenants = await weaviateService.getUserTenants(user_id).catch(() => null);
   if (userTenants && userTenants.length > 0) {
     const tenantId = userTenants[0].tenant_id;
@@ -70,7 +73,10 @@ async function loadDefaultTreeConfig(weaviateService: WeaviateService, user_id: 
   return cfg;
 }
 
-export default function createTreeConfigRoutes(app: DecoratedApp, weaviateService: WeaviateService) {
+export default function createTreeConfigRoutes(
+  app: DecoratedApp,
+  weaviateService: ConfigPort & TenantPort
+) {
   return app
 
     // GET /tree/config/:user_id/:conversation_id
