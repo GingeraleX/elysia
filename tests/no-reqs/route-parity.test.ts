@@ -114,6 +114,12 @@ type _T20 = Assert<
 type _T21 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["wsQuery"]> ? false : true
 >;
+type _T22 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["collectionsMetadata"]> ? false : true
+>;
+type _T23 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["collectionsImport"]> ? false : true
+>;
 
 /**
  * The other half of the tripwires: `App` is what Eden's `treaty` reads, so a

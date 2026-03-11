@@ -6,7 +6,9 @@ import { createUserConfigRoutes } from "./user-config";
 import { createPublicDiagnosticRoutes } from "./public-diagnostics";
 import { createQuerySocketRoutes } from "../ws/query-handler";
 import { createProcessCollectionSocketRoutes } from "../ws/process-collection-handler";
-import createCollectionRoutes from "./collections";
+import createCollectionRoutes from "./collections-read";
+import createCollectionsMetadataRoutes from "./collections-metadata";
+import createCollectionsImportRoutes from "./collections-import";
 import createDbRoutes from "./db";
 import createFeedbackRoutes from "./feedback";
 import createPresetRoutes from "./presets";
@@ -60,6 +62,10 @@ export const ROUTE_FACTORIES = {
   theme: (c: RouteFactoryContext) => createThemeRoutes(c.app, c.weaviateService),
   systemConfig: (c: RouteFactoryContext) => createSystemConfigRoutes(c.app),
   collections: (c: RouteFactoryContext) => createCollectionRoutes(c.app, c.weaviateService),
+  collectionsMetadata: (c: RouteFactoryContext) =>
+    createCollectionsMetadataRoutes(c.app, c.weaviateService),
+  collectionsImport: (c: RouteFactoryContext) =>
+    createCollectionsImportRoutes(c.app, c.weaviateService),
   dataImport: (c: RouteFactoryContext) => createDataImportRoutes(c.app, c.weaviateService),
   feedback: (c: RouteFactoryContext) => createFeedbackRoutes(c.app, c.weaviateService),
   util: (c: RouteFactoryContext) => createUtilRoutes(c.app, c.weaviateService),
@@ -160,22 +166,26 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
     "POST /system/config/validate",
   ],
   collections: [
+    "GET /api/collections/:user_id",
+    "GET /collections/:user_id/get_object/:collection_name/:uuid",
+    "GET /collections/:user_id/list",
+    "GET /collections/mapping_types",
+    "POST /collections/:user_id/view/:collection_name",
+  ],
+  collectionsMetadata: [
     "DELETE /api/files/records",
     "DELETE /collections/:user_id/metadata/:collection_name",
     "DELETE /collections/:user_id/metadata/delete/all",
-    "GET /api/collections/:user_id",
     "GET /api/files/download",
     "GET /api/files/records",
-    "GET /collections/:user_id/get_object/:collection_name/:uuid",
-    "GET /collections/:user_id/list",
     "GET /collections/:user_id/metadata/:collection_name",
-    "GET /collections/mapping_types",
     "PATCH /collections/:user_id/metadata/:collection_name",
+  ],
+  collectionsImport: [
     "POST /api/import/analyze",
     "POST /api/import/confirm",
     "POST /api/import/discard",
     "POST /api/import/upload",
-    "POST /collections/:user_id/view/:collection_name",
   ],
   dataImport: [
     "GET /api/import/status/:importId",

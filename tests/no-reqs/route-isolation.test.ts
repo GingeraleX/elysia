@@ -196,6 +196,7 @@ interface RouteFactory {
 }
 
 let collectionsRoutes: RouteFactory;
+let collectionsMetadataRoutes: RouteFactory;
 let dbRoutes: RouteFactory;
 let feedbackRoutes: RouteFactory;
 let presetsRoutes: RouteFactory;
@@ -203,7 +204,8 @@ let auditRoutes: RouteFactory;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = SECRET;
-  collectionsRoutes = (await import("../../src/routes/collections")).default;
+  collectionsRoutes = (await import("../../src/routes/collections-read")).default;
+  collectionsMetadataRoutes = (await import("../../src/routes/collections-metadata")).default;
   dbRoutes = (await import("../../src/routes/db")).default;
   feedbackRoutes = (await import("../../src/routes/feedback")).default;
   presetsRoutes = (await import("../../src/routes/presets")).default;
@@ -216,13 +218,15 @@ afterAll(() => {
   mock.restore();
 });
 
-function appWith(factory: RouteFactory, service: unknown) {
+function appWith(factory: RouteFactory | RouteFactory[], service: unknown) {
   // One erasure, at the only place the partial double enters: the factories are
   // typed against the real twenty-method client, and a test double for it is not
   // expressible as a `WeaviateService` without listing every member.
   const double = service as WeaviateService;
   const app = createBase(SECRET);
-  factory(app, double);
+  // The collection routes are two groups since the split; mounting both keeps
+  // this file's subjects (list, object, view, metadata) on one app.
+  for (const mount of Array.isArray(factory) ? factory : [factory]) mount(app, double);
   return app;
 }
 
@@ -254,7 +258,7 @@ describe("GET /collections/:user_id/list", () => {
 
   it("🔒 CRITICAL: refuses a guest who names an account", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await get(app, "/collections/user-a/list");
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe("tenant_mismatch");
@@ -263,14 +267,14 @@ describe("GET /collections/:user_id/list", () => {
 
   it("🔒 CRITICAL: refuses a member who names another user", async () => {
     const { service } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await get(app, "/collections/user-b/list", bearer(await token("user-a")));
     expect(res.status).toBe(403);
   });
 
   it("serves a member their own tenant", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await get(app, "/collections/user-a/list", bearer(await token("user-a")));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { collections: Array<{ name: string }> };
@@ -280,7 +284,7 @@ describe("GET /collections/:user_id/list", () => {
 
   it("serves a guest the guest scope, never a tenant", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await get(app, "/collections/guest-fingerprint/list");
     expect(res.status).toBe(200);
     const body = (await res.json()) as { collections: Array<{ name: string }> };
@@ -292,7 +296,7 @@ describe("GET /collections/:user_id/list", () => {
 describe("GET /collections/:user_id/get_object/:collection_name/:uuid", () => {
   it("🔒 CRITICAL: refuses an object from another tenant's collection", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await get(
       app,
       "/collections/user-a/get_object/Secrets/abc",
@@ -304,7 +308,7 @@ describe("GET /collections/:user_id/get_object/:collection_name/:uuid", () => {
 
   it("serves an object from the caller's own collection", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await get(
       app,
       "/collections/user-a/get_object/Invoices/abc",
@@ -318,7 +322,7 @@ describe("GET /collections/:user_id/get_object/:collection_name/:uuid", () => {
 describe("POST /collections/:user_id/view/:collection_name", () => {
   it("🔒 CRITICAL: refuses a foreign collection for a member", async () => {
     const { service } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await post(
       app,
       "/collections/user-a/view/Secrets",
@@ -330,7 +334,7 @@ describe("POST /collections/:user_id/view/:collection_name", () => {
 
   it("lets a guest view a showcase collection", async () => {
     const { service } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await post(app, "/collections/guest-fp/view/Demos", { page_size: 5 });
     expect(res.status).toBe(200);
   });
@@ -339,7 +343,7 @@ describe("POST /collections/:user_id/view/:collection_name", () => {
 describe("metadata routes", () => {
   it("🔒 CRITICAL: refuses to read another tenant's metadata", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await get(
       app,
       "/collections/user-a/metadata/Secrets",
@@ -351,7 +355,7 @@ describe("metadata routes", () => {
 
   it("🔒 CRITICAL: refuses to rewrite another tenant's metadata", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await app.handle(
       new Request("http://test.local/collections/user-a/metadata/Secrets", {
         method: "PATCH",
@@ -365,7 +369,7 @@ describe("metadata routes", () => {
 
   it("writes metadata on the caller's own collection", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await app.handle(
       new Request("http://test.local/collections/user-a/metadata/Invoices", {
         method: "PATCH",
@@ -379,7 +383,7 @@ describe("metadata routes", () => {
 
   it("🔒 CRITICAL: refuses a PENDING account a metadata write", async () => {
     const { service } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await app.handle(
       new Request("http://test.local/collections/pending/metadata/Invoices", {
         method: "PATCH",
@@ -392,7 +396,7 @@ describe("metadata routes", () => {
 
   it("🔒 CRITICAL: refuses a guest clearing every collection's metadata", async () => {
     const { service } = fakeService();
-    const app = appWith(collectionsRoutes, service);
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
     const res = await drop(app, "/collections/guest-fp/metadata/delete/all");
     expect(res.status).toBe(401);
   });
