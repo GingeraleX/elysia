@@ -49,7 +49,7 @@ type Assert<T extends true> = T;
  * factory and watching these lines fail.
  */
 type _T0 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["collections"]> ? false : true
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["collectionsRead"]> ? false : true
 >;
 type _T1 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["db"]> ? false : true

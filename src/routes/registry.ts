@@ -6,7 +6,7 @@ import { createUserConfigRoutes } from "./user-config";
 import { createPublicDiagnosticRoutes } from "./public-diagnostics";
 import { createQuerySocketRoutes } from "../ws/query-handler";
 import { createProcessCollectionSocketRoutes } from "../ws/process-collection-handler";
-import createCollectionRoutes from "./collections-read";
+import createCollectionsReadRoutes from "./collections-read";
 import createCollectionsMetadataRoutes from "./collections-metadata";
 import createCollectionsImportRoutes from "./collections-import";
 import createDbRoutes from "./db";
@@ -61,7 +61,7 @@ export const ROUTE_FACTORIES = {
   modelCatalog: (c: RouteFactoryContext) => createModelCatalogRoutes(c.app),
   theme: (c: RouteFactoryContext) => createThemeRoutes(c.app, c.weaviateService),
   systemConfig: (c: RouteFactoryContext) => createSystemConfigRoutes(c.app),
-  collections: (c: RouteFactoryContext) => createCollectionRoutes(c.app, c.weaviateService),
+  collectionsRead: (c: RouteFactoryContext) => createCollectionsReadRoutes(c.app, c.weaviateService),
   collectionsMetadata: (c: RouteFactoryContext) =>
     createCollectionsMetadataRoutes(c.app, c.weaviateService),
   collectionsImport: (c: RouteFactoryContext) =>
@@ -165,7 +165,7 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
     "PATCH /system/config/:section",
     "POST /system/config/validate",
   ],
-  collections: [
+  collectionsRead: [
     "GET /api/collections/:user_id",
     "GET /collections/:user_id/get_object/:collection_name/:uuid",
     "GET /collections/:user_id/list",
