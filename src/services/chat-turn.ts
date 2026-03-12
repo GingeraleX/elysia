@@ -1,4 +1,3 @@
-import { processingMode } from "../routes/api";
 import { peekTreeConfig } from "../routes/tree-config";
 import {
   buildSystemMessage,
@@ -9,7 +8,9 @@ import { sanitizeTitle } from "./conversation-title";
 import {
   resolveModelEndpoint,
   type ModelEndpoint,
+  type ProcessingMode,
 } from "./model-registry";
+import type { StackMode } from "./runtime/runtime-state";
 import { plog, plogSection } from "./pipeline-logger";
 import { detectLocale } from "../locales";
 import { recordRawAudit } from "./raw-audit";
@@ -85,6 +86,16 @@ export interface ChatTurnDeps {
    * loads (or downloads) a model.
    */
   embedQuery?: QueryEmbedder;
+  /**
+   * The process's active processing mode, supplied by the caller that owns the
+   * runtime state. A per-message `processing_mode` on the socket wins.
+   */
+  processingMode?: ProcessingMode;
+  /**
+   * The active GPU stack mode. Routes intent decisions to the brain endpoint in
+   * `big_brain`, where the flash slot is not running.
+   */
+  stackMode?: StackMode;
 }
 
 export async function runChatTurn({
@@ -97,6 +108,8 @@ export async function runChatTurn({
   presetLookup = NO_AUTHORED_PRESETS,
   streamIdleTimeoutMs,
   embedQuery,
+  processingMode = "cloud",
+  stackMode = "conversation",
 }: ChatTurnDeps): Promise<void> {
       // Legacy brain_context path — pre-existing pipeline that pre-fetches
       // Weaviate results client-side and sends them here for system-message building.
@@ -232,6 +245,7 @@ export async function runChatTurn({
         requestedPresetId: typeof data.preset_id === "string" ? data.preset_id : null,
         baseEndpoint: baseEp,
         complexEndpoint: complexEp,
+        stackMode,
       });
       const {
         decision,

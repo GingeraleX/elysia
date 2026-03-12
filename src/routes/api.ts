@@ -7,8 +7,6 @@
  */
 
 import type { DecoratedApp } from "../app/base";
-import { spawn } from "child_process";
-import { existsSync, readFileSync, writeFileSync } from "fs";
 import type { CollectionPort } from "./route-deps";
 import type { ProcessingMode, SlotType} from "../services/model-registry";
 import { ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, LOCAL_ROUTER_PORTS, getDisplayNameForGguf } from "../services/model-registry";
@@ -17,6 +15,13 @@ import { ingestionActive } from "../services/slot-state";
 import { plan as planStack } from "../services/resource-planner";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import type { RuntimeState, SlotKey, StackMode } from "../services/runtime/runtime-state";
+import {
+  probeSsh,
+  spawnSlotSwap,
+  spawnStackRestart,
+} from "../services/runtime/process-supervisor";
+import { applyModelConfig } from "../services/runtime/model-runtime";
 
 /** Host of a provider's endpoint — "" for providers without a fixed URL (azure). */
 function providerHost(provider: string): string {
@@ -30,342 +35,19 @@ function providerHost(provider: string): string {
 }
 
 // ─────────────────────────────────────────────────
-// SHARED STATE
-// In production this should be stored in a DB or env; for now in-memory.
+// RUNTIME STATE — see services/runtime/runtime-state.ts
+// Processing mode, stack mode and the per-slot GGUFs used to live here as two
+// `let`s and a mutable object, initialised by an `initSlotState()` call at module
+// scope. They are a `RuntimeState` instance owned by the composition root now,
+// handed to this factory, so importing this module reads nothing and mutates
+// nothing.
 // ─────────────────────────────────────────────────
-let processingMode: ProcessingMode = (process.env.PROCESSING_MODE as ProcessingMode) ?? "cloud";
 
-export type StackMode = "conversation" | "ingestion" | "ingestion-full" | "ocr-solo" | "big_brain" | "flash";
-let stackMode: StackMode = "conversation";
-
-export { processingMode, stackMode };
-
-// ── Slot state: tracks which GGUF is currently loaded on each port. ──────────
-// Source of truth for "what's running now" — avoids unnecessary swaps when the
-// user saves Settings with no model change.
-// Initialised from AGENTS_ENV_FILE (or derived from AGENTS_SCRIPT path) at
-// module load; updated in-memory on every successful applyModelConfig call.
-const slotState: { flash: string; brain: string; ocr: string } = {
-  flash: "Qwen3.5-4B-Q4_K_M.gguf",               // start_agents.sh FLASH_MODEL default
-  brain: "Qwen3.5-9B-Q4_K_M.gguf",                // start_agents.sh BRAIN_MODEL default
-  ocr:   "Qwen3-VL-8B-Thinking-UD-Q4_K_XL.gguf",  // start_agents.sh OCR_MODEL default
-};
-
-/** Derive env.local path from configured env vars. */
-function resolveEnvLocalPath(): string | null {
-  if (process.env.AGENTS_ENV_FILE) return process.env.AGENTS_ENV_FILE;
-  if (process.env.AGENTS_SCRIPT)
-    return process.env.AGENTS_SCRIPT.replace(/\/[^/]+$/, "/env.local");
-  return null;
-}
-
-/** Read FLASH_MODEL / BRAIN_MODEL / OCR_MODEL from env.local on startup. */
-function initSlotState(): void {
-  const envFile = resolveEnvLocalPath();
-  if (!envFile || !existsSync(envFile)) return;
-  try {
-    const content = readFileSync(envFile, "utf8");
-    const parse = (key: string) =>
-      content.match(new RegExp(`^${key}=(.+)`, "m"))?.[1]?.trim();
-    const flash = parse("FLASH_MODEL");
-    const brain = parse("BRAIN_MODEL");
-    const ocr   = parse("OCR_MODEL");
-    if (flash) slotState.flash = flash;
-    if (brain) slotState.brain = brain;
-    if (ocr)   slotState.ocr   = ocr;
-    logInfo(`📋  slotState initialised from env.local — flash=${slotState.flash} brain=${slotState.brain} ocr=${slotState.ocr}`);
-  } catch { /* ignore parse errors — fall back to defaults */ }
-}
-initSlotState();
-
-/** Upsert KEY=VALUE in a local file. Creates the file if absent. */
-function upsertEnvVarLocal(filePath: string, key: string, value: string): void {
-  let content = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
-  const line = `${key}=${value}`;
-  const re = new RegExp(`^${key}=.*`, "m");
-  if (re.test(content)) {
-    content = content.replace(re, line);
-  } else {
-    content = content.endsWith("\n") ? `${content}${line}\n` : `${content}\n${line}\n`;
-  }
-  writeFileSync(filePath, content, "utf8");
-}
-
-/**
- * Write model vars to env.local on the agent machine.
- * - Local (AGENTS_SCRIPT or AGENTS_ENV_FILE): writes directly via fs.
- * - SSH (SSH_AGENTS_CMD):  derives remote path from the script path and runs
- *   an inline sed/echo command — no external files, no quoting hazard.
- *   GGUF filenames are alphanumeric + [._-] so the sed delimiter | is safe.
- */
-async function writeEnvLocal(vars: Record<string, string>): Promise<void> {
-  if (Object.keys(vars).length === 0) return;
-
-  const sshAgentsCmd = process.env.SSH_AGENTS_CMD?.trim();
-  const localEnvFile = resolveEnvLocalPath();
-
-  if (localEnvFile && !sshAgentsCmd) {
-    // Local mode — write directly
-    for (const [k, v] of Object.entries(vars)) upsertEnvVarLocal(localEnvFile, k, v);
-    return;
-  }
-
-  if (sshAgentsCmd) {
-    // SSH mode: derive remote env.local from the remote script path
-    const parts = sshAgentsCmd.split(/\s+/);
-    const sshBin     = parts[0];
-    const sshHost    = parts[1];
-    const remotePath = parts.slice(2)[0] ?? "";
-    const remoteDir  = remotePath.replace(/\/[^/]+$/, "");
-    const remoteFile = `${remoteDir}/env.local`;
-    // Build one compound command — one sed/echo per var joined by &&
-    const cmds = Object.entries(vars)
-      .map(([k, v]) =>
-        `grep -q "^${k}=" "${remoteFile}" 2>/dev/null ` +
-        `&& sed -i "s|^${k}=.*|${k}=${v}|" "${remoteFile}" ` +
-        `|| echo "${k}=${v}" >> "${remoteFile}"`)
-      .join(" && ");
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(sshBin, [sshHost, cmds], { stdio: "ignore" });
-      child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`writeEnvLocal SSH exit ${code}`)));
-      child.on("error", reject);
-    });
-    return;
-  }
-
-  console.warn("⚠️  writeEnvLocal: no AGENTS_ENV_FILE / AGENTS_SCRIPT / SSH_AGENTS_CMD configured — env.local not updated");
-}
-
-export type SlotKey = "flash" | "brain" | "ocr";
-
-/**
- * Sync slotState from a tenant config's settings object.
- *
- * Called after any config load or save so that applyModelConfig can correctly
- * skip slots that already have the right model loaded, preventing spurious
- * restarts when the user just saves settings without changing any model.
- *
- * Only updates slots where the settings specify a recognised alias/key.
- * Slots with no setting (null/empty) are left as-is.
- */
-export function syncSlotState(settings?: Record<string, unknown>): void {
-  if (!settings) return;
-
-  const baseAlias    = (settings.LOCAL_BASE_MODEL    as string) || "";
-  const complexAlias = (settings.LOCAL_COMPLEX_MODEL as string) || "";
-  const ocrAlias     = (settings.LOCAL_OCR_MODEL     as string) || complexAlias;
-
-  const flashSpec = baseAlias    ? resolveSwapModel(baseAlias)    : null;
-  const brainSpec = complexAlias ? resolveSwapModel(complexAlias) : null;
-  const ocrSpec   = ocrAlias     ? resolveSwapModel(ocrAlias)     : null;
-
-  if (flashSpec?.gguf) slotState.flash = flashSpec.gguf;
-  if (brainSpec?.gguf) slotState.brain = brainSpec.gguf;
-  if (ocrSpec?.gguf)   slotState.ocr   = ocrSpec.gguf;
-}
-
-/**
- * Apply user model config: resolve aliases → GGUFs, skip unchanged slots,
- * call swap_slot.sh only for changed slots, write env.local for persistence.
- *
- * Fire-and-forget safe: spawned child processes are detached and unref'd.
- * Returns per-slot result so callers can surface feedback to the UI.
- *
- * Slot-port contract: flash→8082, brain→8081, ocr→8083 always.
- * The catalog entry's port is ignored — the user's intended slot determines
- * which port is restarted. This allows assigning any GGUF to any slot.
- *
- * Temp/ctx: when provided, applied as extra_flags/ctx to swap_slot.sh so
- * the newly spawned llama-server starts with the user's configured values.
- */
-export async function applyModelConfig(opts: {
-  flash?: string;  // Gemini alias or catalog key, e.g. "gemini-1.5-flash-8b"
-  brain?: string;
-  ocr?:   string;
-  // Per-slot inference overrides — applied even when only temp/ctx changed (GGUF unchanged)
-  flashTemp?: number; brainTemp?: number; ocrTemp?: number;
-  flashCtx?:  number; brainCtx?:  number; ocrCtx?:  number;
-}): Promise<Array<{ slot: SlotKey; spawned: boolean; message: string }>> {
-  const results: Array<{ slot: SlotKey; spawned: boolean; message: string }> = [];
-  const swapScript       = process.env.SWAP_SCRIPT;
-  const sshSwapCmd       = process.env.SSH_SWAP_CMD;
-  const agentsRouterCtrl = process.env.AGENTS_ROUTER_CONTROL_URL?.replace(/\/+$/, "");
-
-  // Slot → physical port (always fixed, regardless of catalog entry)
-  const SLOT_PORT: Record<SlotKey, number> = { flash: 8082, brain: 8081, ocr: 8083 };
-
-  // All aliases registered for a slot — used so the server accepts every routing alias after swap
-  const allAliasesForSlot = (slot: SlotKey): string =>
-    Object.values(MODEL_SWAP_CATALOG).filter(s => s.slot === slot).map(s => s.alias).join(" ");
-
-  const slotsToCheck: Array<{
-    key: SlotKey; alias?: string; temp?: number; ctx?: number
-  }> = [
-    { key: "flash", alias: opts.flash, temp: opts.flashTemp, ctx: opts.flashCtx },
-    { key: "brain", alias: opts.brain, temp: opts.brainTemp, ctx: opts.brainCtx },
-    { key: "ocr",   alias: opts.ocr,   temp: opts.ocrTemp,   ctx: opts.ocrCtx  },
-  ];
-
-  const envUpdates: Record<string, string> = {};
-
-  for (const { key, alias, temp, ctx } of slotsToCheck) {
-    if (!alias && temp === undefined && ctx === undefined) continue;
-
-    // Resolve GGUF from alias — if no alias given, use whatever is currently in slotState
-    const spec = alias ? resolveSwapModel(alias) : null;
-    if (alias && !spec) {
-      results.push({ slot: key, spawned: false, message: `Unknown model "${alias}" — skipped` });
-      continue;
-    }
-
-    // big_brain absorbs flash + ocr — only the brain slot (which IS the big brain model)
-    // and temp/ctx changes are valid. Flash is not loaded in brain mode.
-    if (stackMode === "big_brain" && key === "flash") {
-      results.push({ slot: key, spawned: false, message: "Brain mode active — flash slot not loaded, swap skipped" });
-      continue;
-    }
-
-
-    // Use the GGUF from spec if available, else keep current slotState GGUF (temp/ctx-only change)
-    const targetGguf  = spec?.gguf  ?? slotState[key];
-    const targetMmproj = spec?.mmproj ?? null;
-
-    // Skip if GGUF unchanged AND no temp/ctx override requested
-    const ggufChanged = slotState[key] !== targetGguf;
-    const paramChanged = temp !== undefined || ctx !== undefined;
-    if (!ggufChanged && !paramChanged) {
-      results.push({ slot: key, spawned: false, message: `Slot ${key} already running ${targetGguf} with same params — skipped` });
-      continue;
-    }
-
-
-    // Use the SLOT's natural port (flash=8082, brain=8081, ocr=8083) — NOT spec.port.
-    // This allows assigning any GGUF to any slot (e.g. a 2B model as the "brain").
-    const targetPort = SLOT_PORT[key];
-    const slotAliases = allAliasesForSlot(key);
-
-    // Build effective ctx and extra_flags, incorporating user overrides
-    const effectiveCtx   = ctx   ?? spec?.ctxSize   ?? 32768;
-    const effectiveBatch = spec?.batchSize ?? 512;
-    const tempFlag       = temp !== undefined ? ` --temp ${temp}` : "";
-    const effectiveFlags = `${spec?.extraFlags ?? ""}${tempFlag}`.trim();
-
-    const envKey = key === "flash" ? "FLASH_MODEL" : key === "brain" ? "BRAIN_MODEL" : "OCR_MODEL";
-    const label  = spec?.label ?? targetGguf;
-
-    // In big_brain mode, brain slot IS the big brain — persist to both BRAIN_MODEL and BIG_BRAIN_MODEL
-    const extraEnvKeys: Record<string, string> = {};
-    if (stackMode === "big_brain" && key === "brain") {
-      extraEnvKeys["BIG_BRAIN_MODEL"] = targetGguf;
-      if (targetMmproj) extraEnvKeys["BIG_BRAIN_MMPROJ"] = targetMmproj;
-    }
-
-    // ── Priority 1: Router control API — same-machine or Docker deploy ──────
-    // When AGENTS_ROUTER_CONTROL_URL is set, the backend calls temp_router.py's
-    // /control/restart-stack which runs start_agents.sh directly on the same host.
-    // This is the recommended path when frontend + backend + local-ai all run on
-    // the inference machine (no SSH needed, Start button works immediately).
-    if (agentsRouterCtrl) {
-      try {
-        const ctrlRes = await fetch(`${agentsRouterCtrl}/control/swap-slot`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            port:        targetPort,
-            model:       targetGguf,
-            mmproj:      targetMmproj ?? "",
-            aliases:     slotAliases,
-            ctx:         effectiveCtx,
-            batch:       effectiveBatch,
-            extra_flags: effectiveFlags,
-          }),
-          signal: AbortSignal.timeout(5000),
-        });
-        if (ctrlRes.ok) {
-          const ctrlBody = await ctrlRes.json() as Record<string, unknown>;
-          slotState[key] = targetGguf;
-          envUpdates[envKey] = targetGguf;
-          Object.assign(envUpdates, extraEnvKeys);
-          if (targetMmproj) envUpdates["OCR_MMPROJ"] = targetMmproj;
-          logInfo(`🔄  applyModelConfig (router ctrl): ${key}→:${targetPort}  ${label}`);
-          results.push({
-            slot: key, spawned: !!(ctrlBody.spawned),
-            message: String(ctrlBody.message ?? `Swapping ${key} → ${label} via router control`),
-          });
-          continue;
-        }
-        console.error(`⚠️  Router control API returned ${ctrlRes.status} for ${key} swap — falling through to SSH/script`);
-      } catch (e) {
-        console.error(`⚠️  Router control swap unreachable for ${key} — falling through:`, String(e));
-      }
-    }
-
-    // No swap script configured — update in-memory + env.local so next restart picks it up
-    if (!swapScript && !sshSwapCmd) {
-      slotState[key] = targetGguf;
-      envUpdates[envKey] = targetGguf;
-      Object.assign(envUpdates, extraEnvKeys);
-      if (targetMmproj) envUpdates["OCR_MMPROJ"] = targetMmproj;
-      results.push({
-        slot: key,
-        spawned: false,
-        message: `SWAP_SCRIPT not configured — env.local updated; changes take effect on next stack restart`,
-      });
-      continue;
-    }
-
-    // ── Priority 2/3: SSH or local spawn ─────────────────────────────────────
-    const args = [
-      String(targetPort),
-      targetGguf,
-      targetMmproj ?? "",
-      slotAliases,
-      String(effectiveCtx),
-      String(effectiveBatch),
-      effectiveFlags,
-    ];
-
-    try {
-      let child;
-      if (sshSwapCmd) {
-        const [sshCmd, ...sshArgs] = sshSwapCmd.split(/\s+/);
-        child = spawn(sshCmd, [...sshArgs, ...args], { detached: true, stdio: "ignore" });
-      } else {
-        child = spawn("bash", [swapScript!, ...args], {
-          detached: true,
-          stdio:    "ignore",
-          env:      { ...process.env },
-        });
-      }
-      child.unref();
-
-      slotState[key] = targetGguf;
-      envUpdates[envKey] = targetGguf;
-      Object.assign(envUpdates, extraEnvKeys);
-      if (targetMmproj) envUpdates["OCR_MMPROJ"] = targetMmproj;
-
-      logInfo(`🔄  applyModelConfig: ${key}→:${targetPort}  ${label}  ctx=${effectiveCtx}  temp=${temp ?? "default"}  pid=${child.pid}`);
-      results.push({
-        slot:    key,
-        spawned: true,
-        message: `Swapping ${key} → ${label} (port ${targetPort}). Poll /api/custom/model-status for readiness.`,
-      });
-    } catch (err) {
-      console.error(`❌  applyModelConfig spawn failed for ${key}:`, err);
-      results.push({ slot: key, spawned: false, message: `Spawn failed: ${String(err)}` });
-    }
-  }
-
-  // Persist all changed model vars to env.local in one write
-  if (Object.keys(envUpdates).length > 0) {
-    writeEnvLocal(envUpdates).catch((e) =>
-      console.warn("⚠️  writeEnvLocal failed (non-fatal):", String(e)));
-  }
-
-  return results;
-}
-
-export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPort) => {
+export const createApiRoutes = (
+  app: DecoratedApp,
+  weaviateService: CollectionPort,
+  runtime: RuntimeState
+) => {
 
   // GET /api/custom/mode-status
   const x1 = app.get("/api/custom/mode-status", () => {
@@ -385,13 +67,13 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
     });
 
     return {
-      mode: processingMode,
+      mode: runtime.processingMode,
       // Label follows the configured cloud provider instead of naming one.
       label:
-        processingMode === "cloud"
+        runtime.processingMode === "cloud"
           ? `☁️ Online — ${ONLINE_CONFIG.BASE_PROVIDER}/${ONLINE_CONFIG.BASE_MODEL}`
           : `🖥️ Offline — ${localDefaults.LOCAL_BASE_MODEL} (local GPU)`,
-      isOffline: processingMode === "local",
+      isOffline: runtime.processingMode === "local",
       has_cloud_api_keys: hasCloudApiKeys,
       cloud: {
         base_model:      ONLINE_CONFIG.BASE_MODEL,
@@ -424,16 +106,16 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
       return { success: false, error: 'Invalid mode. Use "cloud" or "local".' };
     }
 
-    const previous = processingMode;
-    processingMode = mode;
+    const previous = runtime.processingMode;
+    runtime.setProcessingMode(mode);
 
-    logInfo(`\n🔄 Processing mode changed: ${previous} → ${processingMode}`);
+    logInfo(`\n🔄 Processing mode changed: ${previous} → ${runtime.processingMode}`);
 
     return {
       success: true,
-      mode: processingMode,
+      mode: runtime.processingMode,
       label:
-        processingMode === "cloud"
+        runtime.processingMode === "cloud"
           ? "☁️ Online — Gemini 2.0 Flash + Gemini 2.5 Pro"
           : "🖥️ Offline — Qwen 3.5 Flash + Qwen 3.5 Pro (local GPU)",
     };
@@ -453,7 +135,7 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
     }
 
     return {
-      stack_mode: stackMode,
+      stack_mode: runtime.stackMode,
       label: {
         conversation:    "💬 Conversation — Flash:8082 + Brain:8081",
         ingestion:       "📥 Ingestion — Flash:8082 + OCR-VL:8083 (Brain skipped)",
@@ -461,8 +143,8 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
         "ocr-solo":      "📄 OCR-Solo — OCR-VL:8083 only",
         flash:           "⚡ Flash-only — Flash:8082",
         big_brain:       "🧠 Big Brain — Qwen3-VL-32B solo (all aliases, 128k, vision+thinking)",
-      }[stackMode] ?? stackMode,
-      big_brain_active: stackMode === "big_brain",
+      }[runtime.stackMode] ?? runtime.stackMode,
+      big_brain_active: runtime.stackMode === "big_brain",
       // ── Control-plane configuration status ───────────────────────────────
       scripts_configured:        !!(agentsScript || sshAgentsCmd || agentsRouterCtrl),
       ssh_mode:                  !!(sshAgentsCmd),
@@ -519,11 +201,11 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
     // ── Skip-if-same-mode (no overrides → no restart needed) ──────────────
     // `force: true` bypasses the skip — needed when the UI detects slots are
     // "Not running" but the backend already thinks it's in the requested mode
-    // (e.g. initial page load where stackMode defaulted to "conversation").
-    if (!force && mode === stackMode && !base_model && !complex_model && !ocr_model) {
+    // (e.g. initial page load where runtime.stackMode defaulted to "conversation").
+    if (!force && mode === runtime.stackMode && !base_model && !complex_model && !ocr_model) {
       return {
         success: true,
-        stack_mode: stackMode,
+        stack_mode: runtime.stackMode,
         spawned: false,
         message: `Already in ${mode} mode — no restart needed.`,
       };
@@ -580,13 +262,13 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
         });
         if (ctrlRes.ok) {
           const ctrlBody = await ctrlRes.json() as Record<string, unknown>;
-          stackMode = mode;
+          runtime.setStackMode(mode);
           const modelWarnings = Array.isArray(ctrlBody.model_warnings) ? ctrlBody.model_warnings as string[] : [];
           if (modelWarnings.length > 0) {
             console.warn(`⚠️  Stack restart model warnings for mode=${mode}:`, modelWarnings);
           }
           return {
-            success: true, stack_mode: stackMode, spawned: !!(ctrlBody.spawned),
+            success: true, stack_mode: runtime.stackMode, spawned: !!(ctrlBody.spawned),
             scripts_configured: true, ssh_mode: false,
             message: String(ctrlBody.message ?? `Stack restart via router control API`),
             model_warnings: modelWarnings,
@@ -599,10 +281,10 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
       // If router control was the only option (Docker deploy — no SSH/script fallback),
       // don't silently succeed. Return a clear error so the frontend can guide the user.
       if (!agentsScript && !sshAgentsCmd) {
-        stackMode = mode;
+        runtime.setStackMode(mode);
         return {
           success: false,
-          stack_mode: stackMode,
+          stack_mode: runtime.stackMode,
           spawned: false,
           scripts_configured: true,
           router_control_configured: true,
@@ -612,10 +294,10 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
     }
 
     if (!agentsScript && !sshAgentsCmd) {
-      stackMode = mode;
+      runtime.setStackMode(mode);
       return {
         success: true,
-        stack_mode: stackMode,
+        stack_mode: runtime.stackMode,
         spawned: false,
         scripts_configured: false,
         message: "State updated in memory only. Set SSH_AGENTS_CMD (remote GPU) or AGENTS_SCRIPT (local GPU) in backend/.env to enable automatic stack restart.",
@@ -623,52 +305,13 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
     }
 
     try {
-      let child;
-      const spawnEnv = { ...process.env, ...modelEnvOverrides };
-      if (sshAgentsCmd) {
-        // SSH mode: "ssh <host> <script_path>"
-        // model overrides must be injected as inline env-var assignments before the script,
-        // because SSH runs a remote shell command — we can't pass env via spawn's env option.
-        // Result: ssh <host> "FLASH_MODEL=xxx BRAIN_MODEL=yyy /path/start_agents.sh <mode>"
-        const parts = sshAgentsCmd.trim().split(/\s+/);
-        const sshBin  = parts[0];              // "ssh"
-        const sshHost = parts[1];              // "c01-ts"  (or "-p 2222 host", etc.)
-        const remoteScriptArgs = parts.slice(2); // ["/workspace/enviria/local-ai/start_agents.sh", ...]
-
-        const envStr = Object.entries(modelEnvOverrides)
-          .map(([k, v]) => `${k}=${v}`)        // values are GGUF filenames — safe without quoting
-          .join(" ");
-
-        // Build the full remote command string that the remote shell will execute
-        const remoteScript = remoteScriptArgs.join(" ");
-        const remoteCmd = envStr
-          ? `${envStr} ${remoteScript} ${mode}`
-          : `${remoteScript} ${mode}`;
-
-        // SSH interprets each arg after the host as part of the remote command joined by spaces.
-        // Passing a single string as the last arg causes SSH to run it verbatim in a remote shell.
-        child = spawn(sshBin, [sshHost, remoteCmd], { detached: true, stdio: "ignore" });
-        logInfo(`🔄 Stack restart via SSH: ${sshBin} ${sshHost} "${remoteCmd}"  pid=${child.pid}`);
-      } else {
-        child = spawn("bash", [agentsScript!, mode], {
-          detached: true,
-          stdio:    "ignore",
-          env:      spawnEnv,
-        });
-        logInfo(`🔄 Stack restart spawned: ${agentsScript} ${mode}  pid=${child.pid}`);
-      }
-
-      // Catch async spawn errors (ENOENT, EACCES, etc.) — log but don't block.
-      // The response is already sent, but we log so ops can diagnose.
-      child.on("error", (err: Error) => {
-        console.error(`❌ Stack restart spawn error (pid=${child.pid}):`, err.message);
-      });
-
-      child.unref();
-      stackMode = mode;
+      // SSH or local script; the supervisor owns the command building and the
+      // detached/unref'd launch, so this route only decides and reports.
+      spawnStackRestart(mode, modelEnvOverrides);
+      runtime.setStackMode(mode);
       return {
         success:     true,
-        stack_mode:  stackMode,
+        stack_mode:  runtime.stackMode,
         spawned:     true,
         scripts_configured: true,
         ssh_mode:    !!sshAgentsCmd,
@@ -693,7 +336,7 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
     const scriptsConfigured = !!(agentsScript || sshAgentsCmd || agentsRouterCtrl);
     const swapConfigured    = !!(swapScript   || sshSwapCmd   || agentsRouterCtrl);
 
-    if (processingMode === "cloud") {
+    if (runtime.processingMode === "cloud") {
       return {
         mode: "cloud",
         ready: true,
@@ -743,7 +386,7 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
         : `Router probe failed: ${msg}`;
     }
 
-    const isBigBrain = stackMode === "big_brain";
+    const isBigBrain = runtime.stackMode === "big_brain";
 
     // ── Sync slotState with physical GPU state ───────────────────────────
     // If the router control API is configured and reachable, poll /control/slot-state
@@ -762,7 +405,7 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
               // which maps to a GGUF via MODEL_SWAP_CATALOG
               const spec = resolveSwapModel(info.models[0]);
               if (spec) {
-                slotState[slotKey as "flash" | "brain" | "ocr"] = spec.gguf;
+                runtime.setSlotModel(slotKey as SlotKey, spec.gguf);
               }
             }
           }
@@ -792,20 +435,20 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
     const ocrAlias   = loadedAliases.find(a => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8083);
 
     const flashModelName = flashReady
-      ? getDisplayNameForGguf(slotState.flash, flashAlias)
+      ? getDisplayNameForGguf(runtime.slotModel("flash"), flashAlias)
       : "Not running";
     const brainModelName = isBigBrain
-      ? getDisplayNameForGguf(slotState.brain, brainAlias ?? "gemini-big-brain")
+      ? getDisplayNameForGguf(runtime.slotModel("brain"), brainAlias ?? "gemini-big-brain")
       : brainReady
-        ? getDisplayNameForGguf(slotState.brain, brainAlias)
+        ? getDisplayNameForGguf(runtime.slotModel("brain"), brainAlias)
         : "Not running";
     const ocrModelName = ocrReady
-      ? getDisplayNameForGguf(slotState.ocr, ocrAlias)
+      ? getDisplayNameForGguf(runtime.slotModel("ocr"), ocrAlias)
       : "Not running";
 
     return {
       mode: "local",
-      stack_mode: stackMode,
+      stack_mode: runtime.stackMode,
       ready: routerReady && (isBigBrain ? brainReady : flashReady),
       // ── Control-plane status ────────────────────────────────────────────
       scripts_configured: scriptsConfigured,
@@ -863,42 +506,9 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
     }
 
     // 2. Test SSH connectivity (fire-and-forget echo test, 3-second timeout)
-    let sshReachable: boolean | null = null;
-    let sshError: string | null = null;
-    if (sshAgentsCmd) {
-      const parts  = sshAgentsCmd.trim().split(/\s+/);
-      const sshBin  = parts[0];   // "ssh"
-      const sshHost = parts[1];   // "c01-ts"
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          sshReachable = false;
-          sshError = "SSH test timed out after 3 s — check c01-ts in ~/.ssh/config";
-          child.kill();
-          resolve();
-        }, 3000);
-        const child = spawn(sshBin, ["-o", "ConnectTimeout=3", "-o", "BatchMode=yes", sshHost, "echo ok"], {
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-        const out: string[] = [];
-        child.stdout?.on("data", (d: Buffer) => out.push(d.toString()));
-        child.on("close", (code: number | null) => {
-          clearTimeout(timer);
-          if (code === 0 && out.join("").includes("ok")) {
-            sshReachable = true;
-          } else {
-            sshReachable = false;
-            sshError = `SSH test exited with code ${code}`;
-          }
-          resolve();
-        });
-        child.on("error", (err: Error) => {
-          clearTimeout(timer);
-          sshReachable = false;
-          sshError = `SSH spawn error: ${err.message}`;
-          resolve();
-        });
-      });
-    }
+    const sshProbe = await probeSsh(sshAgentsCmd);
+    const sshReachable = sshProbe.reachable;
+    const sshError = sshProbe.error;
 
     // 3. Test router control reachability (if configured)
     let routerCtrlReachable: boolean | null = null;
@@ -941,8 +551,8 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
 
     return {
       ok: scriptsConfigured && (sshMode ? sshReachable === true : true) && routerReachable,
-      processing_mode:              processingMode,
-      stack_mode:                   stackMode,
+      processing_mode:              runtime.processingMode,
+      stack_mode:                   runtime.stackMode,
       scripts_configured:           scriptsConfigured,
       swap_configured:              swapConfigured,
       ssh_mode:                     sshMode,
@@ -1041,34 +651,25 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
       };
     }
 
-    // Build swap command arguments:
-    //   swap_slot.sh <port> <gguf> [mmproj] [aliases] [ctx_size] [batch_size] [extra_flags]
+    // Build swap command arguments (the supervisor takes them as a typed object)
     const allAliases = Object.values(MODEL_SWAP_CATALOG)
       .filter(s => s.slot === spec.slot)
       .map(s => s.alias)
       .join(" ");
-    const args = [
-      String(spec.port),
-      spec.gguf,
-      spec.mmproj ?? "",
-      allAliases,
-      String(effectiveCtx),
-      String(spec.batchSize),
-      spec.extraFlags,
-    ];
 
     try {
-      let child;
-      if (sshSwapCmd) {
-        // SSH mode: "ssh gpu-host /path/swap_slot.sh <args>"
-        const [sshCmd, ...sshArgs] = sshSwapCmd.split(" ");
-        child = spawn(sshCmd, [...sshArgs, ...args], { detached: true, stdio: "ignore" });
-      } else {
-        child = spawn("bash", [swapScript!, ...args], { detached: true, stdio: "ignore", env: { ...process.env } });
-      }
-      child.unref();
+      // swap_slot.sh <port> <gguf> [mmproj] [aliases] [ctx] [batch] [extra_flags]
+      const outcome = spawnSlotSwap({
+        port: spec.port,
+        gguf: spec.gguf,
+        mmproj: spec.mmproj ?? "",
+        aliases: allAliases,
+        ctx: effectiveCtx,
+        batch: spec.batchSize,
+        extraFlags: spec.extraFlags,
+      });
 
-      logInfo(`🔄  swap-slot-model: Swapping ${spec.slot} slot to ${spec.label} (port ${spec.port}, pid=${child.pid})`);
+      logInfo(`🔄  swap-slot-model: Swapping ${spec.slot} slot to ${spec.label} (port ${spec.port}, pid=${outcome.pid})`);
 
       return {
         success: true,
@@ -1154,7 +755,7 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
   // Resolves aliases → GGUFs, skips unchanged slots, calls swap_slot.sh only for
   // slots that actually changed, and persists the new choices to env.local.
   const x10 = x9.post("/api/custom/apply-model-config", async ({ body, set }) => {
-    if (processingMode !== "local") {
+    if (runtime.processingMode !== "local") {
       set.status = STATUS_BY_CODE.invalid_input;
       return { success: false, error: "apply-model-config is only meaningful in local mode" };
     }
@@ -1167,7 +768,7 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
       flash_temperature?: number; brain_temperature?: number; ocr_temperature?: number;
       flash_ctx?: number; brain_ctx?: number; ocr_ctx?: number;
     };
-    const swaps = await applyModelConfig({
+    const swaps = await applyModelConfig(runtime, {
       flash, brain, ocr,
       flashTemp: flash_temperature, brainTemp: brain_temperature, ocrTemp: ocr_temperature,
       flashCtx:  flash_ctx,         brainCtx:  brain_ctx,         ocrCtx:  ocr_ctx,
@@ -1210,7 +811,7 @@ export const createApiRoutes = (app: DecoratedApp, weaviateService: CollectionPo
     const overrides = (body as Record<string, unknown>) ?? {};
 
     const defaults = {
-      processing_mode: processingMode,
+      processing_mode: runtime.processingMode,
       cloud: {
         model: ONLINE_CONFIG.BASE_MODEL,
         embedding_model: "gemini-embedding-001",

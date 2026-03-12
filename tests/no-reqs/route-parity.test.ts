@@ -11,6 +11,7 @@ import {
   type RouteFactoryGroup,
 } from "../../src/routes/registry";
 import { WeaviateService } from "../../src/weaviate/service";
+import { RuntimeState } from "../../src/services/runtime/runtime-state";
 
 /**
  * Route parity: the App type, the declared registry, and the app that boots.
@@ -138,6 +139,7 @@ const registered = new Set(app.routes.map((r) => `${r.method} ${r.path}`));
 const registeredPaths = new Set(app.routes.map((r) => r.path));
 
 const service = new WeaviateService("http://127.0.0.1:8080");
+const runtime = new RuntimeState();
 
 /**
  * Route paths registered directly in `src/app.ts` (the chain before the
@@ -156,7 +158,7 @@ function inlineRoutePaths(): Set<string> {
 /** Mount one group alone, the way `createApp()` mounts it. */
 function soloMount(group: RouteFactoryGroup): string[] {
   const solo = new Elysia();
-  ROUTE_FACTORIES[group]({ app: solo as never, weaviateService: service });
+  ROUTE_FACTORIES[group]({ app: solo as never, weaviateService: service, runtime });
   return mountedRoutes(solo);
 }
 

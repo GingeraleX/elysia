@@ -1,5 +1,6 @@
 import type { DecoratedApp, CreateAppDeps } from "../app/base";
 import type { WeaviateService } from "../weaviate/service";
+import type { RuntimeState } from "../services/runtime/runtime-state";
 import { createAuthRoutes } from "./auth";
 import { createInitRoutes } from "./init";
 import { createUserConfigRoutes } from "./user-config";
@@ -41,6 +42,12 @@ import createToolsRoutes from "./tools";
 export interface RouteFactoryContext {
   app: DecoratedApp;
   weaviateService: WeaviateService;
+  /**
+   * Processing mode, stack mode and the per-slot GGUFs. Owned by `createApp()`,
+   * not by a module: the routes that change it and the sockets that read it
+   * share one instance instead of importing a `let` from a route module.
+   */
+  runtime: RuntimeState;
   /** Turn knobs the query socket inherits; unset in production. */
   chatTurn?: CreateAppDeps["chatTurn"];
 }
@@ -49,13 +56,13 @@ export const ROUTE_FACTORIES = {
   auth: (c: RouteFactoryContext) => createAuthRoutes(c.app, c.weaviateService),
   init: (c: RouteFactoryContext) => createInitRoutes(c.app, c.weaviateService),
   userConfig: (c: RouteFactoryContext) =>
-    createUserConfigRoutes(c.app, c.weaviateService),
+    createUserConfigRoutes(c.app, c.weaviateService, c.runtime),
   publicDiagnostics: (c: RouteFactoryContext) =>
     createPublicDiagnosticRoutes(c.app, c.weaviateService),
   wsProcessCollection: (c: RouteFactoryContext) =>
-    createProcessCollectionSocketRoutes(c.app, c.weaviateService),
+    createProcessCollectionSocketRoutes(c.app, c.weaviateService, c.runtime),
   wsQuery: (c: RouteFactoryContext) =>
-    createQuerySocketRoutes(c.app, c.weaviateService, { chatTurn: c.chatTurn }),
+    createQuerySocketRoutes(c.app, c.weaviateService, c.runtime, { chatTurn: c.chatTurn }),
   settings: (c: RouteFactoryContext) => createSettingsRoutes(c.app),
   adminUsers: (c: RouteFactoryContext) => createAdminUsersRoutes(c.app),
   modelCatalog: (c: RouteFactoryContext) => createModelCatalogRoutes(c.app),
@@ -71,7 +78,8 @@ export const ROUTE_FACTORIES = {
   util: (c: RouteFactoryContext) => createUtilRoutes(c.app, c.weaviateService),
   tools: (c: RouteFactoryContext) => createToolsRoutes(c.app),
   diagnostics: (c: RouteFactoryContext) => createDiagnosticsRoutes(c.app, c.weaviateService),
-  api: (c: RouteFactoryContext) => createApiRoutes(c.app, c.weaviateService),
+  api: (c: RouteFactoryContext) =>
+    createApiRoutes(c.app, c.weaviateService, c.runtime),
   treeConfig: (c: RouteFactoryContext) => createTreeConfigRoutes(c.app, c.weaviateService),
   db: (c: RouteFactoryContext) => createDbRoutes(c.app, c.weaviateService),
   audit: (c: RouteFactoryContext) => createAuditRoutes(c.app, c.weaviateService),

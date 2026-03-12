@@ -21,6 +21,7 @@
 import { WeaviateService } from "./weaviate/service";
 import type { DecoratedApp, CreateAppDeps } from "./app/base";
 import { createBase, resolveJwtSecret } from "./app/base";
+import { RuntimeState } from "./services/runtime/runtime-state";
 import { ROUTE_FACTORIES, ROUTE_PATHS, type MergedRoutes } from "./routes/registry";
 
 export type { CreateAppDeps, DecoratedApp };
@@ -35,6 +36,10 @@ export function createApp(deps: CreateAppDeps = {}) {
   // One data layer per application: the caller may inject one (tests do), and
   // otherwise this call is the only place a client is built.
   const weaviateService = deps.weaviateService ?? new WeaviateService();
+  // One runtime state per application: the routes that mutate it (mode, stack,
+  // model swaps) and the sockets that read it share this instance. It used to be
+  // module-level in `routes/api.ts`, which made services import a route module.
+  const runtime = deps.runtime ?? new RuntimeState();
 
   const base = createBase(resolveJwtSecret());
   // Typed as the un-chained base: every route, auth included, is added by a
@@ -50,7 +55,7 @@ export function createApp(deps: CreateAppDeps = {}) {
   // `MergedRoutes` collects for Eden.
   try {
     for (const factory of Object.values(ROUTE_FACTORIES)) {
-      factory({ app, weaviateService, chatTurn: deps.chatTurn });
+      factory({ app, weaviateService, runtime, chatTurn: deps.chatTurn });
     }
   } catch (e) {
     console.warn("Failed to load routes:", e);

@@ -42,7 +42,7 @@ import {
   plogSection,
 } from "../services/pipeline-logger";
 import { setIngestionActive } from "../services/slot-state";
-import { stackMode } from "../routes/api";
+import type { RuntimeState } from "../services/runtime/runtime-state";
 import type { WsInbound } from "./query-handler";
 
 // No return annotation: Elysia's `Routes`/`Metadata` generics are invariant, so a
@@ -50,6 +50,7 @@ import type { WsInbound } from "./query-handler";
 export function createProcessCollectionSocketRoutes(
   app: DecoratedApp,
   weaviateService: CollectionPort & ConfigPort & TenantPort & ClientPort,
+  runtime: RuntimeState,
 ) {
   // WS /ws/process_collection — post-ingestion collection analysis
   // Mirrors: remote/elysia/elysia/preprocessing/collection.py preprocess_async()
@@ -210,7 +211,7 @@ export function createProcessCollectionSocketRoutes(
         // If the user imports images or PDFs, vision extraction quality will be
         // reduced without the OCR slot (:8083). Warn but don't block.
         if (mode === "local") {
-          const currentStackMode = stackMode;
+          const currentStackMode = runtime.stackMode;
           const hasImageFiles = files.some(f =>
             f.mime_type.startsWith("image/") ||
             f.mime_type === "application/pdf"
@@ -333,7 +334,7 @@ export function createProcessCollectionSocketRoutes(
         // ── Stack mode + slot health summary ────────────────────────────────
         // Logged once before the extraction loop so we can see exactly which
         // models/ports will be used for this ingestion run.
-        const currentStackModeLog = stackMode;
+        const currentStackModeLog = runtime.stackMode;
         plog("STACK_STATE", {
           stackMode: currentStackModeLog,
           processingMode: mode,
@@ -378,7 +379,7 @@ export function createProcessCollectionSocketRoutes(
           // Local standard: image/* — text PDFs are pre-converted to text/plain by FilePreprocessor;
           //   image-only PDFs are converted to image/jpeg by pdftoppm and show as Vision here.
           // Local big_brain: image/* — Qwen3-VL-32B handles vision via brain slot (8081).
-          const currentStackMode = stackMode; // capture module-level value at this tick
+          const currentStackMode = runtime.stackMode; // capture the current value at this tick
           const usingVision =
             mode === "cloud"
               ? file.mime_type.startsWith("image/") || file.mime_type === "application/pdf"

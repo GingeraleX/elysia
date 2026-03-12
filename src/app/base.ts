@@ -24,6 +24,7 @@ import { jwt } from "@elysiajs/jwt";
 import { cors } from "@elysiajs/cors";
 import { parseEnv } from "@enviria/contracts";
 import type { WeaviateService } from "../weaviate/service";
+import type { RuntimeState } from "../services/runtime/runtime-state";
 import type { ChatTurnDeps } from "../services/chat-turn";
 
 /** cors + jwt, on a fresh instance: the lineage every route factory extends. */
@@ -42,6 +43,12 @@ export type DecoratedApp = ReturnType<typeof createBase>;
 export interface CreateAppDeps {
   /** Replace the data layer; the WS test injects a stub to drive real frames. */
   weaviateService?: WeaviateService;
+  /**
+   * Replace the runtime state (processing mode, stack mode, slot GGUFs). The
+   * default is a fresh `RuntimeState`, so a test can drive both the routes that
+   * change it and the sockets that read it with one object.
+   */
+  runtime?: RuntimeState;
   /**
    * Turn knobs the socket inherits. Production leaves them unset, so the WS
    * handler behaves exactly as before; the frame test overrides the quota and

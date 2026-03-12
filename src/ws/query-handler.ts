@@ -9,6 +9,7 @@
  */
 import type { DecoratedApp, CreateAppDeps } from "../app/base";
 import type { ChatTurnService } from "../services/chat-turn-port";
+import type { RuntimeState } from "../services/runtime/runtime-state";
 import type { ClientPort } from "../routes/route-deps";
 import { runChatTurn } from "../services/chat-turn";
 import { presetLookupFor } from "../services/preset-resolver";
@@ -21,6 +22,7 @@ export type WsInbound = Record<string, unknown>;
 export function createQuerySocketRoutes(
   app: DecoratedApp,
   weaviateService: ChatTurnService & ClientPort,
+  runtime: RuntimeState,
   deps: Pick<CreateAppDeps, "chatTurn"> = {},
 ) {
   // WS /ws/query — full brain-enhanced query pipeline
@@ -61,6 +63,8 @@ export function createQuerySocketRoutes(
         data,
         weaviateService,
         presetLookup: presetLookupFor(weaviateService),
+        processingMode: runtime.processingMode,
+        stackMode: runtime.stackMode,
         ...deps.chatTurn,
       });
     },

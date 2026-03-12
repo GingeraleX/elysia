@@ -12,7 +12,7 @@ import type { ModelEndpoint } from "../model-registry";
 import { isWebSearchConfigured } from "../searxng-service";
 import { reasoningText } from "../graph-model";
 import { plog } from "../pipeline-logger";
-import { stackMode } from "../../routes/api";
+import type { StackMode } from "../runtime/runtime-state";
 import type { ChatTurnService } from "../chat-turn-port";
 import { loadTurnViewer } from "../turn-viewer";
 import type { FrameSender } from "./frame-sender";
@@ -33,6 +33,11 @@ export interface RouteStageInput {
   requestedPresetId: string | null;
   baseEndpoint: ModelEndpoint;
   complexEndpoint: ModelEndpoint;
+  /**
+   * The GPU stack mode. In `big_brain` the flash slot is not running, so intent
+   * routing has to use the complex endpoint rather than wait for a dead port.
+   */
+  stackMode: StackMode;
 }
 
 export interface RouteStageResult {
@@ -74,6 +79,7 @@ export async function routeTurn(input: RouteStageInput): Promise<RouteStageResul
     baseEndpoint: baseEp,
     complexEndpoint: complexEp,
     presetLookup,
+    stackMode,
   } = input;
 
       // ── AgentService: intent routing (Fix 7 — plan_chat.md) ─────────────

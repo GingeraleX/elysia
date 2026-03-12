@@ -22,15 +22,12 @@ import { STATUS_BY_CODE } from "../http/errors";
 import { detectLocale, getMessages } from "../locales";
 import { accounts } from "../repositories/account-repository";
 import {
-  applyModelConfig,
-  processingMode,
-  syncSlotState,
-} from "./api";
-import {
   buildModelsResponse,
   CLOUD_EMBED_MODELS,
   LOCAL_EMBED_MODELS,
 } from "../services/model-registry";
+import type { RuntimeState } from "../services/runtime/runtime-state";
+import { applyModelConfig } from "../services/runtime/model-runtime";
 import { logInfo } from "../services/pipeline-logger";
 
 /** A stored Collection row as returned by WeaviateService.getTenantCollections. */
@@ -84,7 +81,8 @@ function formatCollectionList(collections: CollectionListRow[]): Record<string, 
 // assignable back to the un-chained one. Inference keeps the route literals.
 export function createUserConfigRoutes(
   app: DecoratedApp,
-  weaviateService: TenantPort & ConfigPort
+  weaviateService: TenantPort & ConfigPort,
+  runtime: RuntimeState
 ) {
   return app
     // Guest showcase — the Data page has no tenant of its own, so guest mode
@@ -189,7 +187,7 @@ export function createUserConfigRoutes(
         if (defaultMeta?.uuid) {
           const loaded = await weaviateService.getTenantConfig(defaultMeta.uuid);
           if (loaded) {
-            syncSlotState(loaded.backend?.settings as unknown as Record<string, unknown> | undefined);
+            runtime.syncFromSettings(loaded.backend?.settings as unknown as Record<string, unknown> | undefined);
             return { error: "", config: loaded.backend, frontend_config: loaded.frontend };
           }
         }
@@ -217,7 +215,7 @@ export function createUserConfigRoutes(
           return { success: false, error: "Config not found", config: null, frontend_config: null, warnings: [] };
         }
 
-        syncSlotState(loaded.backend?.settings as unknown as Record<string, unknown> | undefined);
+        runtime.syncFromSettings(loaded.backend?.settings as unknown as Record<string, unknown> | undefined);
         return { success: true, error: "", config: loaded.backend, frontend_config: loaded.frontend, warnings: [] };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to get config";
@@ -239,7 +237,7 @@ export function createUserConfigRoutes(
           return { success: false, error: "Config not found", config: null, frontend_config: null, warnings: ["Config not found"] };
         }
 
-        syncSlotState(loaded.backend?.settings as unknown as Record<string, unknown> | undefined);
+        runtime.syncFromSettings(loaded.backend?.settings as unknown as Record<string, unknown> | undefined);
         return { success: true, error: "", config: loaded.backend, frontend_config: loaded.frontend, warnings: [] };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to load config";
@@ -314,15 +312,15 @@ export function createUserConfigRoutes(
         // ── Auto-apply local model config ─────────────────────────────────────
         // When the user saves Settings while in local mode, immediately hot-swap
         // any slots whose model changed — only changed slots are restarted.
-        if (processingMode === "local") {
+        if (runtime.processingMode === "local") {
           const s = backendData?.settings ?? {};
-          // Sync slotState first so applyModelConfig can correctly detect unchanged slots
-          syncSlotState(s as Record<string, unknown>);
+          // Sync the slots first so applyModelConfig can correctly detect unchanged slots
+          runtime.syncFromSettings(s as Record<string, unknown>);
           const flash = (s.LOCAL_BASE_MODEL    as string | undefined) || undefined;
           const brain = (s.LOCAL_COMPLEX_MODEL as string | undefined) || undefined;
           const ocr   = (s.LOCAL_OCR_MODEL     as string | undefined) || undefined;
           if (flash || brain || ocr) {
-            applyModelConfig({ flash, brain, ocr })
+            applyModelConfig(runtime, { flash, brain, ocr })
               .then((swaps) => {
                 const changed = swaps.filter(r => r.spawned).map(r => r.slot);
                 if (changed.length > 0)
