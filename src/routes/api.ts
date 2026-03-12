@@ -50,7 +50,7 @@ export const createApiRoutes = (
 ) => {
 
   // GET /api/custom/mode-status
-  const x1 = app.get("/api/custom/mode-status", () => {
+  const modeStatus = app.get("/api/custom/mode-status", () => {
     // The values the backend actually resolves for a tenant. Advertising a port
     // or a model this process does not use is how the old :8090/temp_router
     // stayed on the screen months after it stopped existing.
@@ -98,7 +98,7 @@ export const createApiRoutes = (
   });
 
   // POST /api/custom/toggle-mode
-  const x2 = x1.post("/api/custom/toggle-mode", ({ body, set }) => {
+  const toggleMode = modeStatus.post("/api/custom/toggle-mode", ({ body, set }) => {
     const { mode } = body as { mode?: ProcessingMode };
 
     if (!mode || !["cloud", "local"].includes(mode)) {
@@ -122,7 +122,7 @@ export const createApiRoutes = (
   });
 
   // GET /api/custom/stack-mode — current GPU stack state + control-plane config status
-  const x3 = x2.get("/api/custom/stack-mode", () => {
+  const stackModeStatus = toggleMode.get("/api/custom/stack-mode", () => {
     const agentsScript     = process.env.AGENTS_SCRIPT;
     const sshAgentsCmd     = process.env.SSH_AGENTS_CMD;
     const swapScript       = process.env.SWAP_SCRIPT;
@@ -160,7 +160,7 @@ export const createApiRoutes = (
   // Set AGENTS_SCRIPT env var for local bash execution, or SSH_AGENTS_CMD for remote GPU machines:
   //   AGENTS_SCRIPT=/workspace/enviria/local-ai/start_agents.sh          ← local / WSL
   //   SSH_AGENTS_CMD=ssh c01-ts /workspace/enviria/local-ai/start_agents.sh  ← remote over SSH
-  const x4 = x3.post("/api/custom/stack-mode", async ({ body, set }) => {
+  const stackModeControl = stackModeStatus.post("/api/custom/stack-mode", async ({ body, set }) => {
     const {
       mode,
       base_model,
@@ -327,7 +327,7 @@ export const createApiRoutes = (
   // GET /api/custom/model-status
   // Probes local inference via temp_router /v1/models (works over SSH tunnel).
   // Cloud mode: returns configured model names immediately (always "ready").
-  const x5 = x4.get("/api/custom/model-status", async () => {
+  const modelStatus = stackModeControl.get("/api/custom/model-status", async () => {
     const agentsScript     = process.env.AGENTS_SCRIPT;
     const sshAgentsCmd     = process.env.SSH_AGENTS_CMD;
     const swapScript       = process.env.SWAP_SCRIPT;
@@ -474,7 +474,7 @@ export const createApiRoutes = (
   // GET /api/custom/agent-health
   // Returns whether SSH is reachable, router port is accessible, and which
   // scripts are configured. Use this to diagnose "nothing happens" issues.
-  const x6 = x5.get("/api/custom/agent-health", async () => {
+  const agentHealth = modelStatus.get("/api/custom/agent-health", async () => {
     const agentsScript     = process.env.AGENTS_SCRIPT;
     const sshAgentsCmd     = process.env.SSH_AGENTS_CMD;
     const swapScript       = process.env.SWAP_SCRIPT;
@@ -576,7 +576,7 @@ export const createApiRoutes = (
 
   // GET /api/custom/model-catalog?slot=ocr|flash|brain
   // Returns all downloadable models for a slot, with download status hints.
-  const x7 = x6.get("/api/custom/model-catalog", ({ query }) => {
+  const modelCatalog = agentHealth.get("/api/custom/model-catalog", ({ query }) => {
     const slot = ((query as { slot?: string })?.slot as SlotType) || undefined;
     if (slot && !["flash", "brain", "ocr"].includes(slot)) {
       return { error: 'slot must be "flash", "brain", or "ocr"' };
@@ -610,7 +610,7 @@ export const createApiRoutes = (
   //
   // Requires: SWAP_SCRIPT env var pointing to local-ai/swap_slot.sh on the GPU machine.
   //   For SSH-tunneled setups, use SSH_SWAP_CMD="ssh gpu-host /workspace/enviria/local-ai/swap_slot.sh"
-  const x8 = x7.post("/api/custom/swap-slot-model", ({ body, set }) => {
+  const swapSlot = modelCatalog.post("/api/custom/swap-slot-model", ({ body, set }) => {
     const { model, ctx_size } = body as { model?: string; ctx_size?: number };
     if (!model) {
       set.status = STATUS_BY_CODE.invalid_input;
@@ -691,7 +691,7 @@ export const createApiRoutes = (
   // Pure computation — returns PlanResult (fits, perSlot, remediations). No spawning.
   // Called by the frontend ModelMemoryBar on every dropdown/ctx change (debounced).
   // When stack_mode is provided, slots not active in that mode are excluded from the plan.
-  const x9 = x8.post("/api/custom/plan-stack", ({ body }) => {
+  const stackPlan = swapSlot.post("/api/custom/plan-stack", ({ body }) => {
     const {
       flash, brain, ocr,
       flash_ctx, brain_ctx, ocr_ctx,
@@ -754,7 +754,7 @@ export const createApiRoutes = (
   // be called directly from the frontend when a model dropdown changes in local mode.
   // Resolves aliases → GGUFs, skips unchanged slots, calls swap_slot.sh only for
   // slots that actually changed, and persists the new choices to env.local.
-  const x10 = x9.post("/api/custom/apply-model-config", async ({ body, set }) => {
+  const applyConfig = stackPlan.post("/api/custom/apply-model-config", async ({ body, set }) => {
     if (runtime.processingMode !== "local") {
       set.status = STATUS_BY_CODE.invalid_input;
       return { success: false, error: "apply-model-config is only meaningful in local mode" };
@@ -779,7 +779,7 @@ export const createApiRoutes = (
 
   // DELETE /api/custom/delete/:collection_name
   // Mirrors remote/features/delete_collection.py
-  const x11 = x10.delete("/api/custom/delete/:collection_name", async ({ params, set }) => {
+  const deleteCollection = applyConfig.delete("/api/custom/delete/:collection_name", async ({ params, set }) => {
     const { collection_name } = params;
     logInfo(`\n🗑️  CUSTOM DELETE COLLECTION: ${collection_name}`);
 
@@ -807,7 +807,7 @@ export const createApiRoutes = (
   // POST /api/default_config
   // Returns system defaults merged with any request body overrides.
   // Mirrors the config shape expected by the frontend importer.
-  const x12 = x11.post("/api/default_config", ({ body }) => {
+  return deleteCollection.post("/api/default_config", ({ body }) => {
     const overrides = (body as Record<string, unknown>) ?? {};
 
     const defaults = {
@@ -837,8 +837,6 @@ export const createApiRoutes = (
 
     return { ...defaults, ...overrides };
   });
-
-  return x12;
 };
 
 export default createApiRoutes;
