@@ -34,6 +34,8 @@ import {
   resolveEmbedModel,
   type ProcessingMode,
 } from "../services/model-registry";
+import { embedRecords } from "../services/ingestion/pipeline/embed-stage";
+import { upsertObjects } from "../services/ingestion/pipeline/upsert-stage";
 import {
   b64Bytes,
   fmtBytes,
@@ -44,6 +46,49 @@ import {
 import { setIngestionActive } from "../services/slot-state";
 import type { RuntimeState } from "../services/runtime/runtime-state";
 import type { WsInbound } from "./query-handler";
+
+/** One object as Weaviate's batch endpoint expects it. */
+interface WeaviateBatchObject {
+  class: string;
+  properties: Record<string, unknown>;
+  vector: number[];
+}
+
+/**
+ * POST one batch and count what Weaviate accepted. A rejected request counts as
+ * zero: the previous inline version reported the attempted count as stored, which
+ * made a total failure indistinguishable from a success in the `done` frame.
+ */
+async function persistWeaviateBatch(
+  weaviateUrl: string,
+  collectionName: string,
+  batch: readonly WeaviateBatchObject[]
+): Promise<number> {
+  try {
+    const res = await fetch(`${weaviateUrl}/v1/batch/objects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ objects: batch }),
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      console.error(`[WS process_collection] Weaviate batch insert error ${res.status}: ${errText}`);
+      plog("WEAVIATE_INSERT_ERROR", { class: collectionName, status: res.status, error: errText.slice(0, 200) }, "error");
+      return 0;
+    }
+    const results = await res.json();
+    if (Array.isArray(results)) {
+      const accepted = results.filter((r: { id?: unknown; result?: { status?: string } }) => r.id || r.result?.status === "SUCCESS").length;
+      return accepted > 0 ? accepted : results.length;
+    }
+    const inner = (results as { results?: unknown })?.results;
+    return Array.isArray(inner) ? inner.length : batch.length;
+  } catch (err) {
+    console.error("[WS process_collection] Batch insert failed:", (err as Error).message);
+    plog("WEAVIATE_INSERT_ERROR", { class: collectionName, error: (err as Error).message }, "error");
+    return 0;
+  }
+}
 
 // No return annotation: Elysia's `Routes`/`Metadata` generics are invariant, so a
 // chained `.ws()` value is not assignable back to the un-chained `DecoratedApp`.
@@ -476,26 +521,16 @@ export function createProcessCollectionSocketRoutes(
         const localEmbedModelId = resolveEmbedModel("local", tenantSettings);
         let embedderModel = localEmbedModelId;
 
-        // ── Helper: embed via Gemini Embedding API (cloud mode) ───────────
-        const embedWithGemini = async (texts: string[], apiKey: string, settings?: Record<string, unknown>): Promise<number[][]> => {
-          const modelId = resolveEmbedModel("cloud", settings) || "gemini-embedding-001";
+        // ── Helper: embed one batch via Gemini Embedding API (cloud mode) ──
+        // Batching and progress belong to the embed stage, so this only owns the request.
+        const embedBatchWithGemini = async (texts: string[], apiKey: string, modelId: string): Promise<number[][]> => {
           const { GoogleGenAI } = await import("@google/genai");
           const ai = new GoogleGenAI({ apiKey });
-          // embedContent accepts a batch of strings; the API limit per request is 100.
-          const BATCH = 100;
-          const results: number[][] = [];
-          for (let i = 0; i < texts.length; i += BATCH) {
-            const chunk = texts.slice(i, i + BATCH);
-            send({ type: "progress", percent: 92 + Math.floor((i / texts.length) * 4), label: `Embedding ${Math.min(i + BATCH, texts.length)}/${texts.length}…` });
-            const res = await ai.models.embedContent({
-              model: modelId,
-              contents: chunk.map((t) => t || " "),
-            });
-            for (const e of res.embeddings ?? []) {
-              results.push(e.values ?? []);
-            }
-          }
-          return results;
+          const res = await ai.models.embedContent({
+            model: modelId,
+            contents: texts.map((t) => t || " "),
+          });
+          return (res.embeddings ?? []).map((e) => e.values ?? []);
         };
 
         if (allRecords.length > 0 && collection_name) {
@@ -536,42 +571,43 @@ export function createProcessCollectionSocketRoutes(
             console.warn("[WS process_collection] Schema check/create failed:", (schemaErr as Error).message);
           }
 
-          // 2. Embed — cloud mode uses Gemini Embedding API; local falls back to sentence-transformers
-          let vectors: number[][] = [];
-          try {
-            if (mode === "cloud" && googleApiKey) {
-              send({ type: "progress", percent: 93, label: "Generating cloud embeddings…" });
-              plog("EMBED_START", { model: "gemini-embedding", provider: "gemini", records: texts.length });
-              const embedTs = Date.now();
-              vectors = await embedWithGemini(texts, googleApiKey, tenantSettings);
-              embedderProvider = "gemini";
-              embedderModel = resolveEmbedModel("cloud", tenantSettings) || "gemini-embedding-001";
-              plog("EMBED_DONE", { model: embedderModel, provider: "gemini", vectors: vectors.length, dims: vectors[0]?.length, durationMs: Date.now() - embedTs });
-            } else {
-              send({ type: "progress", percent: 93, label: "Generating local embeddings…" });
-              plog("EMBED_START", { model: localEmbedModelId, provider: "local", records: texts.length });
-              const embedTs = Date.now();
-              // Use the tenant-configured LOCAL_EMBED_MODEL via the per-model cached instance.
-              // Falls back to the default (all-MiniLM-L6-v2) when no model is configured.
-              vectors = await EmbeddingService.forModel(localEmbedModelId).embed(texts);
-              embedderProvider = "local";
-              embedderModel = localEmbedModelId;
-              plog("EMBED_DONE", { model: embedderModel, provider: "local", vectors: vectors.length, dims: vectors[0]?.length, durationMs: Date.now() - embedTs });
-            }
-          } catch (embedErr) {
-            // Embedding failed — use zero vectors so records still get stored (content searchable)
-            console.warn("[WS process_collection] Embedding failed, using zero vectors:", (embedErr as Error).message);
+          // 2. Embed — the stage owns batching, progress and the zero-vector fallback;
+          //    this handler only decides which vectorizer is available.
+          const useGemini = mode === "cloud" && Boolean(googleApiKey);
+          const embedModel = useGemini
+            ? resolveEmbedModel("cloud", tenantSettings) || "gemini-embedding-001"
+            : localEmbedModelId;
+          // Dimensions for the zero-vector fallback:
+          //   cloud: gemini-embedding-001 = 3072 dims
+          //   local: look up from LOCAL_EMBED_MODELS catalog; default 384 (MiniLM)
+          const localEmbedDim = LOCAL_EMBED_MODELS.find(m => m.value === localEmbedModelId)?.dims ?? 384;
+
+          send({ type: "progress", percent: 93, label: useGemini ? "Generating cloud embeddings…" : "Generating local embeddings…" });
+          plog("EMBED_START", { model: embedModel, provider: useGemini ? "gemini" : "local", records: texts.length });
+          const embedTs = Date.now();
+          const embedding = await embedRecords(typedRecords, {
+            // Cloud uses the Gemini Embedding API; local falls back to sentence-transformers,
+            // via the tenant-configured LOCAL_EMBED_MODEL and the per-model cached instance
+            // (default all-MiniLM-L6-v2 when no model is configured).
+            embed: (batch) => useGemini && googleApiKey
+              ? embedBatchWithGemini(batch, googleApiKey, embedModel)
+              : EmbeddingService.forModel(localEmbedModelId).embed(batch),
+            provider: useGemini ? "gemini" : "local",
+            model: embedModel,
+            fallbackDimensions: mode === "cloud" ? 3072 : localEmbedDim,
+            onProgress: (done, total) => send({ type: "progress", percent: 93 + Math.floor((done / total) * 3), label: `Embedding ${done}/${total}…` }),
+          });
+          if (embedding.error) {
+            // Records are still worth storing: content search works without vectors.
+            console.warn("[WS process_collection] Embedding failed, using zero vectors:", embedding.error);
             send({ type: "progress", percent: 94, label: "Embedding unavailable — storing without vectors…" });
-            plog("EMBED_WARN", { reason: (embedErr as Error).message, fallback: "zero_vectors" }, "warn");
-            // Use the correct dimension for the configured model:
-            //   cloud: gemini-embedding-001 = 3072 dims
-            //   local: look up from LOCAL_EMBED_MODELS catalog; default 384 (MiniLM)
-            const localEmbedDim = LOCAL_EMBED_MODELS.find(m => m.value === localEmbedModelId)?.dims ?? 384;
-            const dim = (mode === "cloud") ? 3072 : localEmbedDim;
-            vectors = typedRecords.map(() => new Array(dim).fill(0));
-            embedderProvider = "none";
-            embedderModel = "zero-vector-fallback";
+            plog("EMBED_WARN", { reason: embedding.error, fallback: "zero_vectors" }, "warn");
+          } else {
+            plog("EMBED_DONE", { model: embedding.model, provider: embedding.provider, vectors: embedding.vectors.length, dims: embedding.vectors[0]?.length, durationMs: Date.now() - embedTs });
           }
+          const vectors = embedding.vectors;
+          embedderProvider = embedding.provider;
+          embedderModel = embedding.model;
 
           // 3. Build Weaviate batch objects
           const batchObjects = typedRecords.map((r, i) => ({
@@ -594,39 +630,15 @@ export function createProcessCollectionSocketRoutes(
             vector: vectors[i] ?? new Array(vectors[0]?.length || 384).fill(0),
           }));
 
-          // 4. Batch insert
+          // 4. Upsert — the stage batches the objects and totals what Weaviate accepted.
           send({ type: "progress", percent: 96, label: "Storing in Weaviate…" });
-          try {
-            plog("WEAVIATE_INSERT_START", { class: collection_name, objects: batchObjects.length, weaviateUrl });
-            const insertTs = Date.now();
-            const insertRes = await fetch(`${weaviateUrl}/v1/batch/objects`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ objects: batchObjects }),
-            });
-
-            if (insertRes.ok) {
-              const results = await insertRes.json();
-              if (Array.isArray(results)) {
-                storedCount = results.filter((r: { id?: unknown; result?: { status?: string } }) => r.id || r.result?.status === "SUCCESS").length;
-                if (storedCount === 0 && results.length > 0) storedCount = results.length;
-              } else {
-                const inner = (results as { results?: unknown })?.results;
-                storedCount = Array.isArray(inner) ? inner.length : allRecords.length;
-              }
-              plog("WEAVIATE_INSERT_DONE", { class: collection_name, stored: storedCount, attempted: batchObjects.length, durationMs: Date.now() - insertTs });
-            } else {
-              const errText = await insertRes.text();
-              console.error(`[WS process_collection] Weaviate batch insert error ${insertRes.status}: ${errText}`);
-              plog("WEAVIATE_INSERT_ERROR", { class: collection_name, status: insertRes.status, error: errText.slice(0, 200) }, "error");
-              // Fallback: count the records we tried to insert
-              storedCount = typedRecords.length;
-            }
-          } catch (insertErr) {
-            console.error("[WS process_collection] Batch insert failed:", (insertErr as Error).message);
-            plog("WEAVIATE_INSERT_ERROR", { class: collection_name, error: (insertErr as Error).message }, "error");
-            storedCount = 0;
-          }
+          plog("WEAVIATE_INSERT_START", { class: collection_name, objects: batchObjects.length, weaviateUrl });
+          const inserted = await upsertObjects(batchObjects, {
+            persist: (batch) => persistWeaviateBatch(weaviateUrl, collection_name, batch),
+            onProgress: (done, total) => send({ type: "progress", percent: 96 + Math.floor((done / total) * 2), label: `Storing ${done}/${total}…` }),
+          });
+          storedCount = inserted.stored;
+          plog("WEAVIATE_INSERT_DONE", { class: collection_name, stored: inserted.stored, attempted: inserted.attempted });
 
           // 5. Register collection metadata — always attempt, even if insert partially failed
           send({ type: "progress", percent: 98, label: "Registering collection…" });
