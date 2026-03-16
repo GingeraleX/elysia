@@ -5,7 +5,8 @@
 
 import weaviate from "weaviate-ts-client";
 import type { WeaviateClient, Property } from "weaviate-ts-client";
-import { probeWeaviateGrpc } from "./client-v3";
+import type { WeaviateClient as V3Client } from "weaviate-client";
+import { connectWeaviateV3, probeWeaviateGrpc } from "./client-v3";
 import { WEAVIATE_CLASSES } from "./schemas";
 import type {
   BackendConfig,
@@ -320,6 +321,25 @@ export class WeaviateService {
   }
 
   /**
+   * The v3 client, connected on first use (Phase 4f).
+   *
+   * v2 and v3 run side by side while the data layer migrates. Construction stays
+   * synchronous because the app builds this service at module scope, so the
+   * connection is opened by whoever needs it first. The promise is cached rather
+   * than the client, so two concurrent first callers cannot open two connections;
+   * a rejected attempt clears the cache so the next call retries.
+   */
+  private v3Connection: Promise<V3Client> | null = null;
+
+  private v3(): Promise<V3Client> {
+    this.v3Connection ??= connectWeaviateV3().catch((error: unknown) => {
+      this.v3Connection = null;
+      throw error;
+    });
+    return this.v3Connection;
+  }
+
+  /**
    * Wait for Weaviate to be healthy and responsive
    * Polls the health endpoint until Weaviate is ready
    */
@@ -331,11 +351,12 @@ export class WeaviateService {
         const response = await fetch(`${this.weaviateUrl}/v1/.well-known/ready`);
         if (response.ok) {
           logInfo(`✅ Weaviate is ready (attempt ${attempt}/${maxAttempts})`);
-          // The v3 client that the data layer is migrating to sends object CRUD and
-          // queries over gRPC, a different port from the HTTP one that just answered.
-          // Probe it here so a closed 50051 shows up in the boot log instead of in the
-          // first migrated query. Deliberately fire-and-forget and non-fatal for now:
-          // nothing reads data through gRPC until the migration steps land.
+          // The v3 client that the data layer is migrating to speaks gRPC. Its
+          // connectToCustom() performs an eager gRPC health check, so the channel has
+          // to be reachable before any v3 call — including REST-shaped ones — can run.
+          // Probe it here so a closed 50051 shows up in the boot log next to the HTTP
+          // readiness line, with the variables that fix it, instead of as a startup
+          // failure in whichever call happens to be first.
           void probeWeaviateGrpc().then(({ ready, error }) => {
             if (ready) {
               logInfo("✅ Weaviate gRPC reachable");
@@ -379,7 +400,17 @@ export class WeaviateService {
     const getSchemaWithRetry = async (maxRetries = 5): Promise<SchemaResponse> => {
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-          return (await this.client.schema.getter().do()) as unknown as SchemaResponse;
+          // Phase 4f: read the schema through v3, which returns typed collection
+          // configs — the v2 getter returned `any` and the caller asserted a shape.
+          // The schema API is HTTP, so this read does not need the gRPC channel yet.
+          const configs = await (await this.v3()).collections.listAll();
+          return {
+            classes: configs.map((config) => ({
+              class: config.name,
+              description: config.description,
+              properties: config.properties,
+            })),
+          };
         } catch (error: unknown) {
           const errorStr = errorMessage(error);
           const isLeaderError = errorStr.includes("leader not found");
