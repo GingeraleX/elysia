@@ -5,6 +5,7 @@
 
 import weaviate from "weaviate-ts-client";
 import type { WeaviateClient, Property } from "weaviate-ts-client";
+import { probeWeaviateGrpc } from "./client-v3";
 import { WEAVIATE_CLASSES } from "./schemas";
 import type {
   BackendConfig,
@@ -330,6 +331,18 @@ export class WeaviateService {
         const response = await fetch(`${this.weaviateUrl}/v1/.well-known/ready`);
         if (response.ok) {
           logInfo(`✅ Weaviate is ready (attempt ${attempt}/${maxAttempts})`);
+          // The v3 client that the data layer is migrating to sends object CRUD and
+          // queries over gRPC, a different port from the HTTP one that just answered.
+          // Probe it here so a closed 50051 shows up in the boot log instead of in the
+          // first migrated query. Deliberately fire-and-forget and non-fatal for now:
+          // nothing reads data through gRPC until the migration steps land.
+          void probeWeaviateGrpc().then(({ ready, error }) => {
+            if (ready) {
+              logInfo("✅ Weaviate gRPC reachable");
+            } else {
+              logInfo(`⚠️ Weaviate gRPC unreachable (${error ?? "unknown error"}) — set WEAVIATE_GRPC_HOST/WEAVIATE_GRPC_PORT if the gRPC port is not the default 50051 on the same host`);
+            }
+          });
           return;
         }
       } catch {
