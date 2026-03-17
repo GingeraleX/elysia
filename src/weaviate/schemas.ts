@@ -8,7 +8,32 @@
  * "tenant-1234-abc" or UUID strings.
  */
 
-export const WEAVIATE_CLASSES = {
+/** The property data types this app's schema uses. */
+export type WeaviateDataType = "text" | "text[]" | "date" | "int" | "number" | "boolean";
+
+/**
+ * One property, in the shape Weaviate's REST schema takes.
+ *
+ * `dataType` is a one-element tuple on purpose: Weaviate accepts an array, but it
+ * holds exactly one type, and the v3 typed API wants a single value. Encoding the
+ * invariant in the type means neither call path needs a cast or a runtime check.
+ */
+export interface ClassProperty {
+  name: string;
+  dataType: [WeaviateDataType];
+  tokenization?: "word" | "field";
+  description?: string;
+}
+
+/** A class definition declared in WEAVIATE_CLASSES. */
+export interface ClassDefinition {
+  name: string;
+  description?: string;
+  vectorIndexType?: "hnsw" | "flat" | "dynamic";
+  properties: ClassProperty[];
+}
+
+export const WEAVIATE_CLASSES: Record<string, ClassDefinition> = {
   // Multi-tenant organization
   TENANT: {
     name: "Tenant",

@@ -4,10 +4,11 @@
  */
 
 import weaviate from "weaviate-ts-client";
-import type { WeaviateClient, Property } from "weaviate-ts-client";
-import type { WeaviateClient as V3Client } from "weaviate-client";
+import type { WeaviateClient } from "weaviate-ts-client";
+import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
 import { connectWeaviateV3, probeWeaviateGrpc } from "./client-v3";
 import { WEAVIATE_CLASSES } from "./schemas";
+import type { ClassDefinition, ClassProperty } from "./schemas";
 import type {
   BackendConfig,
   FrontendConfig,
@@ -81,18 +82,24 @@ interface SchemaResponse {
 }
 
 /** A class definition declared in WEAVIATE_CLASSES. */
-interface ClassDefinition {
-  name: string;
-  description?: string;
-  vectorIndexType?: string;
-  properties: SchemaProperty[];
-}
+// Moved to ./schemas.ts, where the table that satisfies it lives; re-exported so
+// existing importers keep one entry point.
+export type { ClassDefinition };
 
-/** An exported Weaviate data object (used by the tokenization migration). */
+/**
+ * Properties of an exported object.
+ *
+ * The collection is opened as Collection<ExportableProperties> rather than the
+ * client's default `undefined` generic, so the value read out of fetchObjects is
+ * exactly the value data.insert() accepts on the way back in — no cast, and the
+ * two sides cannot drift apart.
+ */
+type ExportableProperties = Record<string, WeaviateField>;
+
+/** An exported object: v3 names the identifier `uuid`. */
 interface ExportedObject {
-  id: string;
-  properties?: Record<string, unknown>;
-  [key: string]: unknown;
+  uuid: string;
+  properties: ExportableProperties;
 }
 
 /** A data object row read back from a GraphQL Get. */
@@ -429,7 +436,7 @@ export class WeaviateService {
     };
 
     // Helper: check if any filterable text prop is missing tokenization:"field"
-    const needsTokenizationFix = (existingClass: SchemaClass, desiredProps: SchemaProperty[]): boolean => {
+    const needsTokenizationFix = (existingClass: SchemaClass, desiredProps: readonly ClassProperty[]): boolean => {
       const existingPropMap: Record<string, SchemaProperty> = {};
       for (const p of (existingClass.properties || [])) {
         existingPropMap[p.name] = p;
@@ -449,17 +456,18 @@ export class WeaviateService {
     // Helper: export all objects from a class (paginated)
     const exportObjects = async (className: string): Promise<ExportedObject[]> => {
       const objects: ExportedObject[] = [];
-      let cursor: string | undefined;
+      const collection = (await this.v3()).collections.get<ExportableProperties>(className);
+      let after: string | undefined;
       for (;;) {
         try {
-          let query = this.client.data.getter().withClassName(className).withLimit(100);
-          if (cursor) query = query.withAfter(cursor);
-          const res = await query.do();
-          const batch = (res.objects || []) as unknown as ExportedObject[];
-          if (batch.length === 0) break;
-          objects.push(...batch);
-          cursor = batch[batch.length - 1].id;
-          if (batch.length < 100) break;
+          const page = await collection.query.fetchObjects({
+            limit: 100,
+            ...(after ? { after } : {}),
+          });
+          if (page.objects.length === 0) break;
+          objects.push(...page.objects);
+          after = page.objects[page.objects.length - 1].uuid;
+          if (page.objects.length < 100) break;
         } catch {
           break;
         }
@@ -475,14 +483,12 @@ export class WeaviateService {
         const batch = objects.slice(i, i + 50);
         for (const obj of batch) {
           try {
-            await this.client.data
-              .creator()
-              .withClassName(className)
-              .withId(obj.id)              // preserve original Weaviate ID
-              .withProperties(obj.properties ?? {})
-              .do();
+            await (await this.v3()).collections.get<ExportableProperties>(className).data.insert({
+              id: obj.uuid,            // preserve original Weaviate ID
+              properties: obj.properties,
+            });
           } catch (e: unknown) {
-            console.warn(`  ⚠️  Re-import failed for ${className}/${obj.id}: ${e instanceof Error ? e.message : String(e)}`);
+            console.warn(`  ⚠️  Re-import failed for ${className}/${obj.uuid}: ${e instanceof Error ? e.message : String(e)}`);
           }
         }
       }
@@ -495,22 +501,23 @@ export class WeaviateService {
         if (cls.class) existingClassMap[cls.class] = cls;
       }
 
-      for (const [, rawConfig] of Object.entries(WEAVIATE_CLASSES)) {
-        const classConfig = rawConfig as unknown as ClassDefinition;
+      for (const [, classConfig] of Object.entries(WEAVIATE_CLASSES)) {
         const className = classConfig.name;
-        const desiredProps: SchemaProperty[] = classConfig.properties || [];
+        const desiredProps = classConfig.properties;
         const existingClass = existingClassMap[className];
 
         if (!existingClass) {
           // Fresh create
           logInfo(`→ Creating ${className}...`);
-          await this.client.schema.classCreator().withClass({
+          // createFromSchema takes the same REST class definition the v2 creator took,
+          // so vectorizer/index type and per-property tokenization keep their meaning.
+          await (await this.v3()).collections.createFromSchema({
             class: className,
             description: classConfig.description,
             vectorizer: "none",
             vectorIndexType: classConfig.vectorIndexType || "hnsw",
             properties: desiredProps,
-          }).do();
+          });
           logInfo(`✓ ${className} created`);
 
         } else if (needsTokenizationFix(existingClass, desiredProps)) {
@@ -519,16 +526,16 @@ export class WeaviateService {
           const exported = await exportObjects(className);
           logInfo(`  Exported ${exported.length} objects`);
 
-          await this.client.schema.classDeleter().withClassName(className).do();
+          await (await this.v3()).collections.delete(className);
           logInfo(`  Dropped old ${className} class`);
 
-          await this.client.schema.classCreator().withClass({
+          await (await this.v3()).collections.createFromSchema({
             class: className,
             description: classConfig.description,
             vectorizer: "none",
             vectorIndexType: classConfig.vectorIndexType || "hnsw",
             properties: desiredProps,
-          }).do();
+          });
           logInfo(`  Recreated ${className} with correct tokenization`);
 
           await reimportObjects(className, exported);
@@ -542,10 +549,13 @@ export class WeaviateService {
             logInfo(`→ Migrating ${className}: adding ${missing.map((p) => p.name).join(", ")}...`);
             for (const prop of missing) {
               try {
-                await this.client.schema.propertyCreator()
-                  .withClassName(className)
-                  .withProperty(prop as unknown as Property)
-                  .do();
+                await (await this.v3()).collections.get(className).config.addProperty({
+                  name: prop.name,
+                  // The tuple type guarantees exactly one entry, so no lookup can fail.
+                  dataType: prop.dataType[0],
+                  ...(prop.tokenization ? { tokenization: prop.tokenization } : {}),
+                  ...(prop.description ? { description: prop.description } : {}),
+                });
               } catch (e: unknown) {
                 if (!(e instanceof Error) || !e.message.includes("already exists")) {
                   console.warn(`⚠️  Could not add property ${prop.name} to ${className}: ${e instanceof Error ? e.message : String(e)}`);
