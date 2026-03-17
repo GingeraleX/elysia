@@ -9,6 +9,8 @@ import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client"
 import { connectWeaviateV3, probeWeaviateGrpc } from "./client-v3";
 import { WEAVIATE_CLASSES } from "./schemas";
 import type { ClassDefinition, ClassProperty } from "./schemas";
+import { asBoolean, asMetadata, asNumber, asRow, asString, firstRow, getRows } from "./graphql-result";
+import type { GraphQLRow } from "./graphql-result";
 import type {
   BackendConfig,
   FrontendConfig,
@@ -213,6 +215,54 @@ interface FeedbackRow {
   created_at?: string;
   _additional?: WeaviateAdditional;
   [key: string]: unknown;
+}
+
+// ─── GraphQL row mappers ─────────────────────────────────────────────────────
+// v3 types the getter's payload as `any`, so the shapes below are built field by
+// field from checked values instead of asserted. Optional fields stay optional:
+// a field the server did not return is undefined, not a fabricated default.
+
+function toTenantConfigRow(row: GraphQLRow): TenantConfigRow {
+  return {
+    uuid: asString(row, "uuid"),
+    tenant_id: asString(row, "tenant_id"),
+    user_id: asString(row, "user_id"),
+    config_name: asString(row, "config_name"),
+    is_default: asBoolean(row, "is_default"),
+    updated_at: asString(row, "updated_at"),
+    created_at: asString(row, "created_at"),
+    _additional: asMetadata(row),
+  };
+}
+
+function toFeedbackRow(row: GraphQLRow): FeedbackRow {
+  return {
+    user_id: asString(row, "user_id") ?? "",
+    conversation_id: asString(row, "conversation_id") ?? "",
+    query_id: asString(row, "query_id") ?? "",
+    tenant_id: asString(row, "tenant_id"),
+    feedback: asNumber(row, "feedback"),
+    created_at: asString(row, "created_at"),
+    _additional: asMetadata(row),
+  };
+}
+
+/** The typed fields of a stored turn. `collections` is kept as-is: it is JSON. */
+function toTurn(row: GraphQLRow): Turn {
+  return {
+    query_id: asString(row, "query_id"),
+    role: asString(row, "role"),
+    type: asString(row, "type"),
+    content: asString(row, "content"),
+    text: asString(row, "text"),
+    timestamp: asString(row, "timestamp"),
+    duration_ms: asNumber(row, "duration_ms"),
+    base_model: asString(row, "base_model"),
+    complex_model: asString(row, "complex_model"),
+    tool: asString(row, "tool"),
+    reasoning: asString(row, "reasoning"),
+    collections: row["collections"],
+  };
 }
 
 /** The Analysis-derived metadata blob returned to the Data Dashboard. */
@@ -730,7 +780,7 @@ export class WeaviateService {
         .withFields("uuid tenant_id user_id config_name is_default updated_at _additional { id }")
         .do();
 
-      return (result.data?.Get?.TenantConfig || []) as TenantConfigRow[];
+      return getRows(result.data, "TenantConfig").map(toTenantConfigRow);
     });
   }
 
@@ -750,36 +800,38 @@ export class WeaviateService {
         .withFields("uuid tenant_id user_id config_name is_default style agent_description end_goal branch_initialisation settings_json frontend_config_json updated_at created_at _additional { id }")
         .do();
 
-      const raw = result.data?.Get?.TenantConfig?.[0];
+      const raw = firstRow(result.data, "TenantConfig");
       if (!raw) return null;
 
       let settings = defaultSettings();
       try {
-        if (raw.settings_json) {
-          const parsed = JSON.parse(raw.settings_json);
+        const settingsJson = asString(raw, "settings_json");
+        const parsed = settingsJson ? asRow(JSON.parse(settingsJson)) : null;
+        if (parsed) {
           settings = { ...settings, ...parsed };
         }
       } catch { /* ignore malformed settings_json */ }
 
       let frontendCfg = defaultFrontendConfig();
       try {
-        if (raw.frontend_config_json) {
-          const parsed = JSON.parse(raw.frontend_config_json);
+        const frontendJson = asString(raw, "frontend_config_json");
+        const parsed = frontendJson ? asRow(JSON.parse(frontendJson)) : null;
+        if (parsed) {
           frontendCfg = { ...frontendCfg, ...parsed };
         }
       } catch { /* ignore malformed frontend_config_json */ }
 
       const backend: BackendConfig = {
-        id: raw.uuid,
-        name: raw.config_name || "New Config",
-        style: raw.style || "Informative, polite and friendly.",
-        agent_description: raw.agent_description || "",
-        end_goal: raw.end_goal || "",
-        branch_initialisation: raw.branch_initialisation || "one_branch",
+        id: asString(raw, "uuid") ?? "",
+        name: asString(raw, "config_name") || "New Config",
+        style: asString(raw, "style") || "Informative, polite and friendly.",
+        agent_description: asString(raw, "agent_description") || "",
+        end_goal: asString(raw, "end_goal") || "",
+        branch_initialisation: asString(raw, "branch_initialisation") || "one_branch",
         settings,
       };
 
-      return { backend, frontend: frontendCfg, weaviate_id: raw._additional?.id };
+      return { backend, frontend: frontendCfg, weaviate_id: asMetadata(raw)?.id };
     });
   }
 
@@ -937,10 +989,13 @@ export class WeaviateService {
         .withLimit(1)
         .do();
 
-      const conv = result.data?.Get?.Conversation?.[0];
-      if (!conv?.tree_data) return [];
-      const parsed = JSON.parse(conv.tree_data);
-      return Array.isArray(parsed) ? (parsed as Turn[]) : [];
+      const treeData = asString(firstRow(result.data, "Conversation"), "tree_data");
+      if (!treeData) return [];
+      const parsed: unknown = JSON.parse(treeData);
+      if (!Array.isArray(parsed)) return [];
+      // Spread the row first so a turn field this interface does not name survives
+      // the round-trip; the typed fields then overwrite their checked values.
+      return parsed.filter(asRow).map((row) => ({ ...row, ...toTurn(row) }));
     } catch {
       return [];
     }
@@ -1044,7 +1099,7 @@ export class WeaviateService {
         .withLimit(1)
         .do();
 
-      const existingId = existing?.data?.Get?.Feedback?.[0]?._additional?.id;
+      const existingId = asMetadata(firstRow(existing.data, "Feedback"))?.id;
       if (existingId) {
         await this.client.data.deleter().withClassName("Feedback").withId(existingId).do();
       }
@@ -1091,7 +1146,7 @@ export class WeaviateService {
       .withLimit(1)
       .do();
 
-    const id = result?.data?.Get?.Feedback?.[0]?._additional?.id;
+    const id = asMetadata(firstRow(result.data, "Feedback"))?.id;
     if (id) {
       await this.client.data.deleter().withClassName("Feedback").withId(id).do();
     }
@@ -1119,8 +1174,10 @@ export class WeaviateService {
       .withLimit(10000)
       .do();
 
-    const items: Array<{ feedback: number; created_at: string }> =
-      result?.data?.Get?.Feedback || [];
+    const items = getRows(result.data, "Feedback").map((row) => ({
+      feedback: asNumber(row, "feedback") ?? 0,
+      created_at: asString(row, "created_at") ?? "",
+    }));
 
     const feedback_by_value = { positive: 0, negative: 0, superpositive: 0 };
     const feedback_by_date: Record<string, { mean: number; count: number; positive: number; negative: number; superpositive: number; sum: number }> = {};
@@ -1201,7 +1258,7 @@ export class WeaviateService {
         .do()
     );
 
-    const rows = (result?.data?.Get?.Feedback || []) as FeedbackRow[];
+    const rows = getRows(result.data, "Feedback").map(toFeedbackRow);
 
     // Votes written before the Feedback class had tenant_id carry none. Resolve
     // them from the voter (cached per user), and patch the row in the
