@@ -1,4 +1,7 @@
-import type { WhereFilter } from "weaviate-ts-client";
+import { Filters } from "weaviate-client";
+import type { FilterValue, WeaviateField } from "weaviate-client";
+import { asIsoString, asNumber, asRow, asString } from "./graphql-result";
+import type { GraphQLRow } from "./graphql-result";
 import type { ConversationRow, Turn } from "./service";
 import type { WeaviateQueryPort } from "./tenant-repository";
 import { logInfo } from "../services/pipeline-logger";
@@ -13,12 +16,71 @@ function isGuestIdentity(userId: string): boolean {
   return id.length > 0 && !UUID_USER_RE.test(id) && id !== SHOWCASE_FIXTURE_USER_ID;
 }
 
+/** Rows as the v3 collection API returns them: fields are read through coercions. */
+type Row = Record<string, WeaviateField>;
+
+/**
+ * The typed fields of a stored turn. Kept local to this module: service.ts has its
+ * own copy for its remaining GraphQL read, and the two converge when that read
+ * moves here.
+ */
+function toTurnFields(row: GraphQLRow): Turn {
+  return {
+    query_id: asString(row, "query_id"),
+    role: asString(row, "role"),
+    type: asString(row, "type"),
+    content: asString(row, "content"),
+    text: asString(row, "text"),
+    timestamp: asString(row, "timestamp"),
+    duration_ms: asNumber(row, "duration_ms"),
+    base_model: asString(row, "base_model"),
+    complex_model: asString(row, "complex_model"),
+    tool: asString(row, "tool"),
+    reasoning: asString(row, "reasoning"),
+    collections: row["collections"],
+  };
+}
+
+/**
+ * The transcript round-trip.
+ *
+ * tree_data is a text property holding JSON. Each row is spread before the typed
+ * fields are written back, so a turn field this build does not know survives the
+ * round-trip instead of being narrowed away by the interface.
+ */
+function parseTurns(raw: unknown): Turn[] {
+  let parsed: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(asRow).map((row) => ({ ...row, ...toTurnFields(row) }));
+}
+
+function toConversationRow(properties: GraphQLRow): ConversationRow {
+  return {
+    uuid: asString(properties, "uuid") ?? "",
+    user_id: asString(properties, "user_id") ?? "",
+    tenant_id: asString(properties, "tenant_id"),
+    title: asString(properties, "title"),
+    tree_data: asString(properties, "tree_data"),
+    last_update_time: asIsoString(properties, "last_update_time"),
+    created_at: asIsoString(properties, "created_at"),
+  };
+}
+
 /**
  * Conversations: saved trees, per-conversation metadata, the persisted turn
  * list and the guest showcase seeding that runs on first read.
  *
  * The port is the narrow one the tenant repository already takes, so this
- * module never sees the service — only the client and a retry policy.
+ * module never sees the service — only the clients and a retry policy. Reads and
+ * writes go through the v3 collection API; every read that used to carry a
+ * tenant_id operand still carries it.
  */
 export class ConversationRepository {
   /** Guests whose showcase rows are being written right now (two tabs, one seed). */
@@ -43,29 +105,24 @@ export class ConversationRepository {
 
   private async readSavedTrees(userId: string, tenantId: string): Promise<Record<string, { title: string; last_update_time: string }>> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["user_id"], operator: "Equal", valueString: userId },
-            { path: ["tenant_id"], operator: "Equal", valueString: tenantId },
-          ],
-        })
-        .withFields("uuid title last_update_time")
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Conversation");
+      const { objects } = await collection.query.fetchObjects({
+        filters: Filters.and(
+          collection.filter.byProperty("user_id").equal(userId),
+          collection.filter.byProperty("tenant_id").equal(tenantId),
+        ),
+        returnProperties: ["uuid", "title", "last_update_time"],
+      });
 
-      const conversations = result.data?.Get?.Conversation || [];
       const trees: Record<string, { title: string; last_update_time: string }> = {};
-
-      for (const conv of conversations) {
-        trees[conv.uuid] = {
-          title: conv.title || "Untitled",
-          last_update_time: conv.last_update_time || new Date().toISOString(),
+      for (const { properties } of objects) {
+        const conversationId = asString(properties, "uuid");
+        if (!conversationId) continue;
+        trees[conversationId] = {
+          title: asString(properties, "title") || "Untitled",
+          last_update_time: asIsoString(properties, "last_update_time") || new Date().toISOString(),
         };
       }
-
       return trees;
     });
   }
@@ -128,25 +185,13 @@ export class ConversationRepository {
   /** Deep-enough copy of a transcript: fresh query ids, everything else verbatim. */
 
   private cloneTurns(raw: unknown): Turn[] {
-    let parsed: unknown = raw;
-    if (typeof raw === "string") {
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        return [];
-      }
-    }
-    if (!Array.isArray(parsed)) return [];
-
     const ids = new Map<string, string>();
-    return (parsed as unknown[]).map((turn) => {
-      if (!turn || typeof turn !== "object") return turn as Turn;
-      const record = turn as Turn;
-      const oldId = String(record.query_id ?? "");
-      if (!oldId) return { ...record };
+    return parseTurns(raw).map((turn) => {
+      const oldId = String(turn.query_id ?? "");
+      if (!oldId) return { ...turn };
       if (!ids.has(oldId)) ids.set(oldId, crypto.randomUUID());
       // The prompt and its answer share one query id; a vote is joined on it.
-      return { ...record, query_id: ids.get(oldId) };
+      return { ...turn, query_id: ids.get(oldId) };
     });
   }
 
@@ -161,10 +206,9 @@ export class ConversationRepository {
     createdAt: string;
     lastUpdateTime: string;
   }): Promise<void> {
-    await this.port.client.data
-      .creator()
-      .withClassName("Conversation")
-      .withProperties({
+    const collection = (await this.port.v3()).collections.get<Row>("Conversation");
+    await collection.data.insert({
+      properties: {
         uuid: row.conversationId,
         user_id: row.userId,
         tenant_id: row.tenantId,
@@ -172,8 +216,8 @@ export class ConversationRepository {
         tree_data: JSON.stringify(row.turns),
         last_update_time: row.lastUpdateTime,
         created_at: row.createdAt,
-      })
-      .do();
+      },
+    });
   }
 
   /**
@@ -189,24 +233,26 @@ export class ConversationRepository {
     userId?: string;
     limit?: number;
   } = {}): Promise<ConversationRow[]> {
-    const operands: WhereFilter[] = [];
+    const operands: FilterValue[] = [];
+    const collection = (await this.port.v3()).collections.get<Row>("Conversation");
     if (opts.tenantId) {
-      operands.push({ path: ["tenant_id"], operator: "Equal", valueString: opts.tenantId });
+      operands.push(collection.filter.byProperty("tenant_id").equal(opts.tenantId));
     }
     if (opts.userId) {
-      operands.push({ path: ["user_id"], operator: "Equal", valueString: opts.userId });
+      operands.push(collection.filter.byProperty("user_id").equal(opts.userId));
     }
+    const filters =
+      operands.length === 0 ? undefined : operands.length === 1 ? operands[0] : Filters.and(...operands);
 
-    let query = this.port.client.graphql.get().withClassName("Conversation");
-    if (operands.length === 1) query = query.withWhere(operands[0]);
-    else if (operands.length > 1) query = query.withWhere({ operator: "And", operands });
-
-    const result = await query
-      .withFields("uuid user_id tenant_id title last_update_time tree_data")
-      .withLimit(Math.min(opts.limit ?? 200, 5000))
-      .do();
-
-    return (result.data?.Get?.Conversation ?? []) as ConversationRow[];
+    const { objects } = await collection.query.fetchObjects({
+      ...(filters ? { filters } : {}),
+      limit: Math.min(opts.limit ?? 200, 5000),
+      // created_at is requested here on purpose: the GraphQL field list this
+      // replaces left it out, so every row came back without one and the showcase
+      // copy below could never keep a fixture's timestamps, as its comment claims.
+      returnProperties: ["uuid", "user_id", "tenant_id", "title", "last_update_time", "tree_data", "created_at"],
+    });
+    return objects.map((object) => toConversationRow(object.properties));
   }
 
   /**
@@ -222,30 +268,19 @@ export class ConversationRepository {
     conversationId: string
   ): Promise<{ title: string; rebuild: Turn[] }> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["uuid"], operator: "Equal", valueString: conversationId },
-            { path: ["user_id"], operator: "Equal", valueString: userId },
-          ],
-        })
-        .withFields("title tree_data")
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Conversation");
+      const { objects } = await collection.query.fetchObjects({
+        filters: Filters.and(
+          collection.filter.byProperty("uuid").equal(conversationId),
+          collection.filter.byProperty("user_id").equal(userId),
+        ),
+        limit: 1,
+        returnProperties: ["title", "tree_data"],
+      });
 
-      const conv = result.data?.Get?.Conversation?.[0];
-      if (!conv) return { title: "", rebuild: [] };
-
-      let rebuild: Turn[] = [];
-      try {
-        const parsed = JSON.parse(conv.tree_data || "[]");
-        rebuild = Array.isArray(parsed) ? (parsed as Turn[]) : [];
-      } catch {
-        rebuild = [];
-      }
-      return { title: conv.title || "", rebuild };
+      const row = objects[0];
+      if (!row) return { title: "", rebuild: [] };
+      return { title: asString(row.properties, "title") || "", rebuild: parseTurns(row.properties.tree_data) };
     });
   }
 
@@ -256,27 +291,19 @@ export class ConversationRepository {
 
   async loadTree(userId: string, conversationId: string): Promise<Turn[]> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["uuid"], operator: "Equal", valueString: conversationId },
-            { path: ["user_id"], operator: "Equal", valueString: userId },
-          ],
-        })
-        .withFields("uuid user_id title tree_data _additional { id }")
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Conversation");
+      const { objects } = await collection.query.fetchObjects({
+        filters: Filters.and(
+          collection.filter.byProperty("uuid").equal(conversationId),
+          collection.filter.byProperty("user_id").equal(userId),
+        ),
+        limit: 1,
+        returnProperties: ["tree_data"],
+      });
 
-      const conv = result.data?.Get?.Conversation?.[0];
-      if (!conv) return [];
-
-      try {
-        return JSON.parse(conv.tree_data || "[]") as Turn[];
-      } catch {
-        return [];
-      }
+      const row = objects[0];
+      if (!row) return [];
+      return parseTurns(row.properties.tree_data);
     });
   }
 
@@ -297,57 +324,44 @@ export class ConversationRepository {
     treeData: unknown[]
   ): Promise<void> {
     return this.port.retry(async () => {
-      // Check if conversation already exists
-      const existing = await this.port.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          path: ["uuid"],
-          operator: "Equal",
-          valueString: conversationId,
-        })
-        .withFields("tree_data _additional { id }")
-        .do();
-
-      const existingConv = existing.data?.Get?.Conversation?.[0];
+      const collection = (await this.port.v3()).collections.get<Row>("Conversation");
+      // Check if conversation already exists. The object id (needed to replace the
+      // row) is `uuid` on the v3 object, not a `_additional` field.
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("uuid").equal(conversationId),
+        limit: 1,
+        returnProperties: ["tree_data", "created_at"],
+      });
+      const existing = objects[0];
 
       // A title-only save (the inline rename sends an empty rebuild array) must
       // not wipe the transcript: the evaluation view joins every vote back to
       // these turns to show the prompt and the answer that was rated.
       let nextTreeData = Array.isArray(treeData) ? treeData : [];
-      if (nextTreeData.length === 0 && existingConv?.tree_data) {
-        try {
-          const previous = JSON.parse(existingConv.tree_data);
-          if (Array.isArray(previous)) nextTreeData = previous;
-        } catch {
-          // Unreadable transcript — fall back to the empty array below
-        }
+      if (nextTreeData.length === 0 && existing) {
+        const previous = parseTurns(existing.properties.tree_data);
+        if (previous.length > 0) nextTreeData = previous;
       }
 
-      if (existingConv?._additional?.id) {
+      if (existing) {
         // Update: delete and recreate
-        await this.port.client.data
-          .deleter()
-          .withClassName("Conversation")
-          .withId(existingConv._additional.id)
-          .do()
-          .catch(() => {});
+        await collection.data.deleteById(existing.uuid).catch(() => false);
       }
 
-      // Create
-      await this.port.client.data
-        .creator()
-        .withClassName("Conversation")
-        .withProperties({
-          uuid: conversationId,
-          user_id: userId,
-          tenant_id: tenantId,
-          title: title,
-          tree_data: JSON.stringify(nextTreeData),
-          last_update_time: new Date().toISOString(),
-          created_at: existingConv ? undefined : new Date().toISOString(),
-        })
-        .do();
+      // Create. The row is replaced rather than updated, so created_at has to be
+      // carried over by hand — the old code left it unset on every rewrite, which
+      // silently aged every conversation to its last edit.
+      const now = new Date().toISOString();
+      const properties: Row = {
+        uuid: conversationId,
+        user_id: userId,
+        tenant_id: tenantId,
+        title,
+        tree_data: JSON.stringify(nextTreeData),
+        last_update_time: now,
+        created_at: (existing ? asIsoString(existing.properties, "created_at") : undefined) ?? now,
+      };
+      await collection.data.insert({ properties });
     });
   }
 
@@ -357,26 +371,18 @@ export class ConversationRepository {
 
   async deleteTree(userId: string, conversationId: string): Promise<void> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["uuid"], operator: "Equal", valueString: conversationId },
-            { path: ["user_id"], operator: "Equal", valueString: userId },
-          ],
-        })
-        .withFields("_additional { id }")
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Conversation");
+      const { objects } = await collection.query.fetchObjects({
+        filters: Filters.and(
+          collection.filter.byProperty("uuid").equal(conversationId),
+          collection.filter.byProperty("user_id").equal(userId),
+        ),
+        limit: 1,
+      });
 
-      const conv = result.data?.Get?.Conversation?.[0];
-      if (conv?._additional?.id) {
-        await this.port.client.data
-          .deleter()
-          .withClassName("Conversation")
-          .withId(conv._additional.id)
-          .do();
+      const row = objects[0];
+      if (row) {
+        await collection.data.deleteById(row.uuid);
       }
     });
   }
