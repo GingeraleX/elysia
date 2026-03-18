@@ -352,14 +352,17 @@ export class WeaviateService {
 
     this.tenants = new TenantRepository({
       client: this.client,
+      v3: () => this.v3(),
       retry: (fn) => this.retryOperation(fn),
     });
     this.conversations = new ConversationRepository({
       client: this.client,
+      v3: () => this.v3(),
       retry: (fn) => this.retryOperation(fn),
     });
     this.collections = new CollectionRepository({
       client: this.client,
+      v3: () => this.v3(),
       retry: (fn) => this.retryOperation(fn),
     });
   }

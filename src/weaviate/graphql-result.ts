@@ -57,6 +57,21 @@ export function asNumber(row: GraphQLRow | null, field: string): number | undefi
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+/**
+ * A date property as an ISO string.
+ *
+ * The two transports disagree here: GraphQL renders a `date` property as an ISO
+ * string, while the v3 collection API deserialises it into a `Date`. Callers want
+ * the string either way, and string-only coercion silently dropped every date
+ * field read through the collection API.
+ */
+export function asIsoString(row: GraphQLRow | null, field: string): string | undefined {
+  const value = row?.[field];
+  if (typeof value === "string") return value;
+  if (value instanceof Date) return value.toISOString();
+  return undefined;
+}
+
 export function asBoolean(row: GraphQLRow | null, field: string): boolean | undefined {
   const value = row?.[field];
   return typeof value === "boolean" ? value : undefined;

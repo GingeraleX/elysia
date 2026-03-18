@@ -1,30 +1,74 @@
 import type { WeaviateClient } from "weaviate-ts-client";
-import type { CollectionRow, TenantRow, UserTenantRoleRow } from "./service";
+import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
+import { asIsoString, asString } from "./graphql-result";
+import type { TenantRow, UserTenantRoleRow } from "./service";
 
 /**
- * The narrow surface a repository needs from the service: the client and one
+ * The narrow surface a repository needs from the service: the clients and one
  * retry policy. Keeping it this small is what lets a test hand in a fake.
+ *
+ * `client` is the v2 client. It stays until the conversation and collection
+ * repositories move too — this file no longer reads it, but they still do.
  */
 export interface WeaviateQueryPort {
   client: WeaviateClient;
+  v3(): Promise<V3Client>;
   retry<T>(fn: () => Promise<T>): Promise<T>;
 }
 
-/** Tenants, roles and membership: who exists, and which tenant they belong to. */
+/**
+ * Rows come back as an open record rather than as a per-class interface: the
+ * client's `Properties` constraint needs a string index signature, which erases
+ * the very field types an interface would add. Fields are read through the same
+ * coercions the GraphQL path uses, so a renamed or retyped property surfaces as
+ * `undefined` instead of as a silently wrong value.
+ */
+type Row = Record<string, WeaviateField>;
+
+function toTenantRow(row: Row): TenantRow {
+  return {
+    uuid: asString(row, "uuid"),
+    name: asString(row, "name"),
+    owner_user_id: asString(row, "owner_user_id"),
+    created_at: asIsoString(row, "created_at"),
+  };
+}
+
+function toUserTenantRoleRow(row: Row): UserTenantRoleRow {
+  return {
+    uuid: asString(row, "uuid"),
+    user_id: asString(row, "user_id"),
+    // tenant_id is what fences every scoped read downstream, so it is the one
+    // field normalised to a string: an absent tenant becomes "" (matches
+    // nothing) rather than leaking the previous tenant's scope.
+    tenant_id: asString(row, "tenant_id") ?? "",
+    role_id: asString(row, "role_id"),
+    assigned_at: asIsoString(row, "assigned_at"),
+  };
+}
+
+/**
+ * Tenants, roles and membership: who exists, and which tenant they belong to.
+ *
+ * Reads and writes go through the v3 collection API, so this class no longer
+ * builds GraphQL strings or `withProperties` chains. The tenant fence is
+ * unchanged: every lookup is still an exact match on the identity it is given
+ * (`Tenant.uuid`, `UserTenantRole.user_id`), and getUserTenants remains the
+ * single source of the `tenant_id` that scopes everything else.
+ */
 export class TenantRepository {
   constructor(private readonly port: WeaviateQueryPort) {}
 
   async createTenant(id: string, name: string, ownerUserId: string): Promise<void> {
-    await this.port.client.data
-      .creator()
-      .withClassName("Tenant")
-      .withProperties({
+    const collection = (await this.port.v3()).collections.get<Row>("Tenant");
+    await collection.data.insert({
+      properties: {
         uuid: id,
         name,
         owner_user_id: ownerUserId,
         created_at: new Date().toISOString(),
-      })
-      .do();
+      },
+    });
   }
 
   /**
@@ -37,17 +81,16 @@ export class TenantRepository {
     name: string,
     permissions: string[]
   ): Promise<void> {
-    await this.port.client.data
-      .creator()
-      .withClassName("Role")
-      .withProperties({
+    const collection = (await this.port.v3()).collections.get<Row>("Role");
+    await collection.data.insert({
+      properties: {
         uuid: id,
         tenant_id: tenantId,
         name,
-        permissions: permissions,  // Pass array directly, not stringified
+        permissions,
         created_at: new Date().toISOString(),
-      })
-      .do();
+      },
+    });
   }
 
   /**
@@ -59,18 +102,16 @@ export class TenantRepository {
     tenantId: string,
     roleId: string
   ): Promise<void> {
-    const uuid = `${userId}-${tenantId}`;
-    await this.port.client.data
-      .creator()
-      .withClassName("UserTenantRole")
-      .withProperties({
-        uuid,
+    const collection = (await this.port.v3()).collections.get<Row>("UserTenantRole");
+    await collection.data.insert({
+      properties: {
+        uuid: `${userId}-${tenantId}`,
         user_id: userId,
         tenant_id: tenantId,
         role_id: roleId,
         assigned_at: new Date().toISOString(),
-      })
-      .do();
+      },
+    });
   }
 
   /**
@@ -80,18 +121,13 @@ export class TenantRepository {
 
   async getTenant(tenantId: string): Promise<TenantRow | undefined> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Tenant")
-        .withWhere({
-          path: ["uuid"],
-          operator: "Equal",
-          valueString: tenantId,
-        })
-        .withFields("uuid name owner_user_id created_at")
-        .do();
-
-      return result.data?.Get?.Tenant?.[0] as TenantRow | undefined;
+      const collection = (await this.port.v3()).collections.get<Row>("Tenant");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("uuid").equal(tenantId),
+        limit: 1,
+      });
+      const first = objects[0];
+      return first ? toTenantRow(first.properties) : undefined;
     });
   }
 
@@ -101,18 +137,13 @@ export class TenantRepository {
 
   async getUserTenants(userId: string): Promise<UserTenantRoleRow[]> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("UserTenantRole")
-        .withWhere({
-          path: ["user_id"],
-          operator: "Equal",
-          valueString: userId,
-        })
-        .withFields("uuid user_id tenant_id role_id assigned_at")
-        .do();
-
-      return (result.data?.Get?.UserTenantRole || []) as UserTenantRoleRow[];
+      const collection = (await this.port.v3()).collections.get<Row>("UserTenantRole");
+      // No explicit limit, same as the GraphQL query this replaces: the server's
+      // default page size applies.
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("user_id").equal(userId),
+      });
+      return objects.map((object) => toUserTenantRoleRow(object.properties));
     });
   }
 
@@ -129,16 +160,15 @@ export class TenantRepository {
     if (configured) return configured;
 
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withFields("tenant_id")
-        .withLimit(10_000)
-        .do();
+      const collections = (await this.port.v3()).collections.get<Row>("Collection");
+      const { objects } = await collections.query.fetchObjects({
+        limit: 10_000,
+        returnProperties: ["tenant_id"],
+      });
 
       const counts = new Map<string, number>();
-      for (const row of (result.data?.Get?.Collection || []) as CollectionRow[]) {
-        const tenantId = row.tenant_id;
+      for (const object of objects) {
+        const tenantId = asString(object.properties, "tenant_id");
         if (!tenantId) continue;
         counts.set(tenantId, (counts.get(tenantId) ?? 0) + 1);
       }
@@ -153,13 +183,12 @@ export class TenantRepository {
       }
       if (best) return best;
 
-      const tenants = await this.port.client.graphql
-        .get()
-        .withClassName("Tenant")
-        .withFields("uuid")
-        .withLimit(1)
-        .do();
-      return (tenants.data?.Get?.Tenant?.[0]?.uuid as string) ?? null;
+      const tenants = (await this.port.v3()).collections.get<Row>("Tenant");
+      const { objects: firstTenant } = await tenants.query.fetchObjects({
+        limit: 1,
+        returnProperties: ["uuid"],
+      });
+      return asString(firstTenant[0]?.properties, "uuid") ?? null;
     });
   }
 

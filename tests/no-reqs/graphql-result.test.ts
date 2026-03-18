@@ -10,6 +10,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   asBoolean,
+  asIsoString,
   asMetadata,
   asNumber,
   asRow,
@@ -76,6 +77,16 @@ describe("field coercions", () => {
     expect(asString({}, "uuid")).toBeUndefined();
     expect(asString(null, "uuid")).toBeUndefined();
     expect(asNumber(null, "feedback")).toBeUndefined();
+  });
+
+  it("renders a date property as ISO, whichever transport produced it", () => {
+    // GraphQL returns date properties as strings; the v3 collection API
+    // deserialises them into Date. String-only coercion dropped the latter.
+    const when = new Date("2026-11-04T07:59:02.215Z");
+    expect(asIsoString({ created_at: when }, "created_at")).toBe("2026-11-04T07:59:02.215Z");
+    expect(asIsoString({ created_at: "2026-11-04T07:59:02.215Z" }, "created_at")).toBe("2026-11-04T07:59:02.215Z");
+    expect(asIsoString({ created_at: 12 }, "created_at")).toBeUndefined();
+    expect(asIsoString(null, "created_at")).toBeUndefined();
   });
 });
 
