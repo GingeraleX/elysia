@@ -100,6 +100,79 @@ function toComparable(value: unknown): number | Date | null {
   return Number.isNaN(asDate.getTime()) ? null : asDate;
 }
 
+function parseJson(text: string | undefined): unknown {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** field_display_types is a flat { fieldName: displayType } map. */
+function parseDisplayTypes(text: string | undefined): Record<string, string> {
+  const parsed = parseJson(text);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const types: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value === "string") types[key] = value;
+  }
+  return types;
+}
+
+/**
+ * field_metadata is stored in two different shapes.
+ *
+ * The analyser writes an ARRAY of FieldStat objects. updateCollectionMetadata
+ * writes back the display DICTIONARY it was handed. The read path assumed the
+ * array unconditionally, so the first metadata update made every later read throw
+ * "{} is not iterable" — the collection's metadata became unreadable until the
+ * row was re-analysed. Both shapes are accepted here, and a dictionary is passed
+ * through unchanged so an edit cannot flatten stats it never saw.
+ */
+function metadataFieldsFrom(parsed: unknown): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+
+  if (Array.isArray(parsed)) {
+    for (const rawField of parsed) {
+      const isObject = typeof rawField === "object" && rawField !== null;
+      const record = (isObject ? rawField : {}) as Record<string, unknown>;
+      const name = typeof rawField === "string" ? rawField : (record.name ?? rawField);
+      const stat: Record<string, unknown> = isObject ? record : { name };
+      const inferredType = stat.inferred_type ?? stat.type ?? "text";
+
+      // Build groups from top_values (frequency distribution)
+      const groups: Record<string, { value: string; count: number }> = {};
+      if (Array.isArray(stat.top_values)) {
+        for (let i = 0; i < stat.top_values.length; i++) {
+          const tv = stat.top_values[i];
+          groups[String(i)] = { value: String(tv.value ?? tv), count: tv.count ?? 0 };
+        }
+      }
+
+      fields[String(name)] = {
+        type: inferredType,
+        name,
+        description: stat.description ?? "",
+        groups,
+        mean: stat.mean ?? 0,
+        range: [stat.min ?? 0, stat.max ?? 0],
+        date_range: [],
+        date_mean: "",
+        unique_count: stat.unique_count ?? 0,
+        null_count: stat.null_count ?? 0,
+        sample_text_lengths: stat.sample_text_lengths ?? null,
+      };
+    }
+    return fields;
+  }
+
+  if (parsed && typeof parsed === "object") {
+    for (const [name, stat] of Object.entries(parsed)) fields[name] = stat;
+  }
+  return fields;
+}
+
 /**
  * Collections: registry rows mapping a tenant's collection to a Weaviate class,
  * its metadata, the paged and semantic reads over it, and the writes that
@@ -475,44 +548,11 @@ export class CollectionRepository {
       const row = objects[0]?.properties;
       if (!row) return null;
 
-      let rawFields: unknown[] = [];
-      let fieldDisplayTypes: Record<string, string> = {};
-      try { rawFields = JSON.parse(asString(row, "field_metadata") || "[]") as unknown[]; } catch { /* ignore malformed field_metadata */ }
-      try { fieldDisplayTypes = JSON.parse(asString(row, "field_display_types") || "{}") as Record<string, string>; } catch { /* ignore malformed field_display_types */ }
+      const fieldDisplayTypes = parseDisplayTypes(asString(row, "field_display_types"));
 
-      // Transform FieldStat[] array into { [fieldName]: MetadataField } dictionary
-      // that the frontend MetadataCollection type expects
-      const fields: Record<string, unknown> = {};
-      for (const rawField of rawFields) {
-        const isObject = typeof rawField === "object" && rawField !== null;
-        const record = (isObject ? rawField : {}) as Record<string, unknown>;
-        const name = typeof rawField === "string" ? rawField : (record.name ?? rawField);
-        const stat: Record<string, unknown> = isObject ? record : { name };
-        const inferredType = stat.inferred_type ?? stat.type ?? "text";
-
-        // Build groups from top_values (frequency distribution)
-        const groups: Record<string, { value: string; count: number }> = {};
-        if (Array.isArray(stat.top_values)) {
-          for (let i = 0; i < stat.top_values.length; i++) {
-            const tv = stat.top_values[i];
-            groups[String(i)] = { value: String(tv.value ?? tv), count: tv.count ?? 0 };
-          }
-        }
-
-        fields[String(name)] = {
-          type: inferredType,
-          name,
-          description: stat.description ?? "",
-          groups,
-          mean: stat.mean ?? 0,
-          range: [stat.min ?? 0, stat.max ?? 0],
-          date_range: [],
-          date_mean: "",
-          unique_count: stat.unique_count ?? 0,
-          null_count: stat.null_count ?? 0,
-          sample_text_lengths: stat.sample_text_lengths ?? null,
-        };
-      }
+      // { [fieldName]: MetadataField } dictionary that the frontend MetadataCollection
+      // type expects, from whichever shape is stored.
+      const fields = metadataFieldsFrom(parseJson(asString(row, "field_metadata")));
 
       // Build mappings in the format MetadataMappingsEditor expects:
       //   { displayType: { dataFieldName: dataFieldName } }
