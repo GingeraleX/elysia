@@ -1,73 +1,54 @@
 /**
  * Unit tests for ThemeService
  * No external services required — all Weaviate calls are mocked.
+ *
+ * The service reads through the v3 collection API, so the double implements that
+ * surface: `v3Client()` -> `collections.get()` -> `query.fetchObjects()` with a
+ * `filter.byProperty(...).equal(...)` builder. Rows come back as `{ uuid,
+ * properties }`, which is what the mapper reads.
  */
 
-import { describe, it, expect, mock, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import type { ThemeService as ThemeServiceClass } from "../../src/services/theme-service";
 import type { WeaviateService } from "../../src/weaviate/service";
 
-// ── Mock Weaviate client ────────────────────────────────────────────────────
-// The generic keeps every mockImplementationOnce() able to return a populated
-// TenantTheme row, not just the empty first response.
-const mockDo = mock<() => Promise<{ data: { Get: { TenantTheme: unknown[] } } }>>(
-  () =>
-    Promise.resolve({
-      data: {
-        Get: {
-          TenantTheme: [],
-        },
-      },
-    })
-);
+// ── Mock collection API ─────────────────────────────────────────────────────
 
-const mockCreator = {
-  withClassName: mock(() => mockCreator),
-  withId: mock(() => mockCreator),
-  withProperties: mock(() => mockCreator),
-  do: mockDo,
-};
+interface FakeObject {
+  uuid: string;
+  properties: Record<string, unknown>;
+}
 
-const mockMerger = {
-  withClassName: mock(() => mockMerger),
-  withId: mock(() => mockMerger),
-  withProperties: mock(() => mockMerger),
-  do: mock(() => Promise.resolve({})),
-};
+/** Filters handed to fetchObjects, in call order (one entry per filtered call). */
+const recordedFilters: unknown[] = [];
+let rows: FakeObject[] = [];
 
-const mockDeleter = {
-  withClassName: mock(() => mockDeleter),
-  withId: mock(() => mockDeleter),
-  do: mock(() => Promise.resolve({})),
-};
-
-const mockGetQuery = {
-  withClassName: mock(() => mockGetQuery),
-  withFields: mock(() => mockGetQuery),
-  // Takes a filter argument so the recorded calls carry it for assertions
-  withWhere: mock((_filter?: unknown) => mockGetQuery),
-  withLimit: mock(() => mockGetQuery),
-  do: mockDo,
-};
-
-const mockClient = {
-  graphql: {
-    get: mock(() => mockGetQuery),
+const collection = {
+  filter: {
+    byProperty: (name: string) => ({
+      equal: (value: unknown) => ({ operator: "Equal", target: { property: name }, value }),
+    }),
+  },
+  query: {
+    fetchObjects: async (opts?: { filters?: unknown }) => {
+      const filters = opts?.filters as { target?: { property?: string }; value?: unknown } | undefined;
+      if (filters) recordedFilters.push(filters);
+      // Evaluate the simple equality predicate so a domain retry really retries;
+      // a compound (And/Or) filter falls through to the whole fixture set.
+      const property = filters?.target?.property;
+      const objects = property ? rows.filter((row) => row.properties[property] === filters?.value) : rows;
+      return { objects };
+    },
   },
   data: {
-    creator: mock(() => mockCreator),
-    merger: mock(() => mockMerger),
-    deleter: mock(() => mockDeleter),
+    insert: async () => "generated-id",
+    update: async () => undefined,
+    deleteById: async () => true,
   },
 };
 
-/**
- * The service's only dependency: the client. The double used to expose a `client`
- * property because the service reached into it with a cast; the named accessor is
- * what it calls now, so the double implements the accessor.
- */
 const mockWeaviateService = {
-  graphqlClient: () => mockClient,
+  v3Client: async () => ({ collections: { get: () => collection } }),
 };
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -76,11 +57,24 @@ describe("ThemeService", () => {
   let ThemeService: typeof ThemeServiceClass;
 
   beforeEach(async () => {
-    // Reset mocks
-    mockDo.mockImplementation(() => Promise.resolve({
-      data: { Get: { TenantTheme: [] } },
-    }));
+    rows = [];
+    recordedFilters.length = 0;
     ({ ThemeService } = await import("../../src/services/theme-service"));
+  });
+
+  const themeRow = (overrides: Partial<Record<string, unknown>> = {}): FakeObject => ({
+    uuid: "theme-1",
+    properties: {
+      uuid: "theme-1",
+      tenant_id: "tenant-123",
+      name: "Default",
+      is_default: true,
+      theme_json: "{}",
+      primary_domain: "example.com",
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-02T00:00:00.000Z",
+      ...overrides,
+    },
   });
 
   describe("listThemes", () => {
@@ -91,23 +85,39 @@ describe("ThemeService", () => {
       expect(result.length).toBe(0);
     });
 
+    it("maps a stored row to a typed record", async () => {
+      rows = [themeRow()];
+      const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
+      const [theme] = await service.listThemes("tenant-123");
+      expect(theme.uuid).toBe("theme-1");
+      expect(theme.name).toBe("Default");
+      expect(theme.is_default).toBe(true);
+      expect(theme.created_at).toBe("2026-01-01T00:00:00.000Z");
+    });
+
     it("🔒 CRITICAL: should not return themes from another tenant", async () => {
       const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       // Both calls should apply tenancy filter — listThemes for "tenant-A"
       // must not see data belonging to "tenant-B"
       const resultA = await service.listThemes("tenant-A");
       const resultB = await service.listThemes("tenant-B");
-      // Both return empty (mocked); key assertion: the WHERE filter includes the tenant
       expect(resultA).toEqual([]);
       expect(resultB).toEqual([]);
 
-      const lastCall = mockGetQuery.withWhere.mock.calls;
-      expect(lastCall.length).toBeGreaterThanOrEqual(2);
-      // Verify tenant filter was applied in both calls
-      const [filterA] = lastCall[lastCall.length - 2];
-      const [filterB] = lastCall[lastCall.length - 1];
-      expect((filterA as { valueText?: string }).valueText).toBe("tenant-A");
-      expect((filterB as { valueText?: string }).valueText).toBe("tenant-B");
+      expect(recordedFilters.length).toBeGreaterThanOrEqual(2);
+      const filterA = recordedFilters[recordedFilters.length - 2] as {
+        target?: { property?: string };
+        value?: unknown;
+      };
+      const filterB = recordedFilters[recordedFilters.length - 1] as {
+        target?: { property?: string };
+        value?: unknown;
+      };
+      // The predicate is on tenant_id and carries the caller's tenant, not a constant
+      expect(filterA.target?.property).toBe("tenant_id");
+      expect(filterA.value).toBe("tenant-A");
+      expect(filterB.target?.property).toBe("tenant_id");
+      expect(filterB.value).toBe("tenant-B");
     });
   });
 
@@ -119,18 +129,7 @@ describe("ThemeService", () => {
     });
 
     it("should return the default theme when one exists", async () => {
-      const fakeTheme = {
-        uuid: "theme-1",
-        tenant_id: "tenant-123",
-        name: "Default",
-        is_default: true,
-        theme_json: "{}",
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-      mockDo.mockImplementationOnce(() => Promise.resolve({
-        data: { Get: { TenantTheme: [fakeTheme] } },
-      }));
+      rows = [themeRow()];
       const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       const result = await service.getActiveTheme("tenant-123");
       expect(result).not.toBeNull();
@@ -149,6 +148,18 @@ describe("ThemeService", () => {
       expect(result.name).toBe("My Theme");
       expect(result.tenant_id).toBe("tenant-123");
       expect(result.uuid).toBeDefined();
+    });
+  });
+
+  describe("getThemeByDomain", () => {
+    it("strips a subdomain and retries the parent domain", async () => {
+      rows = [themeRow({ primary_domain: "myclient.com" })];
+      const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
+      const result = await service.getThemeByDomain("app.myclient.com");
+      expect(result?.uuid).toBe("theme-1");
+      const tried = recordedFilters.map((f) => (f as { value?: unknown }).value);
+      expect(tried).toContain("app.myclient.com");
+      expect(tried).toContain("myclient.com");
     });
   });
 
@@ -174,12 +185,7 @@ describe("ThemeService", () => {
         typography: { baseFontSizePx: 14, headingScaleRatio: 1.25 },
         layout: { borderRadiusBase: 6, spacingDensity: "default" },
       });
-      mockDo.mockImplementationOnce(() => Promise.resolve({
-        data: { Get: { TenantTheme: [{
-          uuid: "t1", tenant_id: "tenant-123", name: "D", is_default: true,
-          theme_json: themeJson, created_at: "", updated_at: "",
-        }] } },
-      }));
+      rows = [themeRow({ theme_json: themeJson })];
       const service = new ThemeService(mockWeaviateService as unknown as WeaviateService);
       const vars = await service.resolveThemeToCssVars("tenant-123");
       expect(vars["--color-brand"]).toBe("#7eff86");
@@ -188,4 +194,3 @@ describe("ThemeService", () => {
     });
   });
 });
-

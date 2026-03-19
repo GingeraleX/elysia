@@ -15,6 +15,9 @@ import type {
   ConfigPort,
   TenantPort,
 } from "../routes/route-deps";
+import { Filters } from "weaviate-client";
+import type { WeaviateField } from "weaviate-client";
+import { asString } from "../weaviate/graphql-result";
 import { detectLocale, getMessages } from "../locales";
 import { accounts } from "../repositories/account-repository";
 import { analyseCollection } from "../services/collection-analysis-service";
@@ -658,38 +661,35 @@ export function createProcessCollectionSocketRoutes(
             // When the user adds files to an existing collection, we update it instead
             // of creating a second Collection object in Weaviate.
             let collectionId: string;
-            const existingColRes = await weaviateService.graphqlClient().graphql
-              .get()
-              .withClassName("Collection")
-              .withWhere({
-                operator: "And",
-                operands: [
-                  { path: ["weaviate_collection_name"], operator: "Equal", valueString: collection_name },
-                  { path: ["tenant_id"], operator: "Equal", valueString: resolvedTenantId },
-                ],
-              })
-              // NOTE: source_files is NOT a top-level Weaviate property — it lives inside metadata_json.
-              // Querying it as a field causes "Cannot query field source_files on type Collection".
-              .withFields("_additional { id } uuid record_count metadata_json")
-              .withLimit(1)
-              .do();
-            const existingCol = existingColRes?.data?.Get?.Collection?.[0];
+            const registryCollection = (await weaviateService.v3Client()).collections.get<Record<string, WeaviateField>>("Collection");
+            const existingColRes = await registryCollection.query.fetchObjects({
+              filters: Filters.and(
+                registryCollection.filter.byProperty("weaviate_collection_name").equal(collection_name),
+                registryCollection.filter.byProperty("tenant_id").equal(resolvedTenantId),
+              ),
+              limit: 1,
+            });
+            // NOTE: source_files is NOT a top-level Weaviate property — it lives inside metadata_json.
+            const existingCol = existingColRes.objects[0];
 
-            if (existingCol?._additional?.id) {
+            if (existingCol) {
               // Already exists — merge record count and source_files, don't create duplicate
-              collectionId = existingCol.uuid ?? existingCol._additional.id;
+              const existingProperties = existingCol.properties;
+              collectionId = asString(existingProperties, "uuid") ?? existingCol.uuid;
               // Parse metadata_json first — source_files lives inside it, not as a top-level field
               let prevMeta: Record<string, unknown> = {};
-              try { prevMeta = JSON.parse(existingCol.metadata_json ?? "{}"); } catch { /* */ }
+              try { prevMeta = JSON.parse(asString(existingProperties, "metadata_json") ?? "{}"); } catch { /* */ }
               const prevSourceFiles: string[] = Array.isArray(prevMeta.source_files) ? prevMeta.source_files as string[] : [];
               const mergedSourceFiles = [...new Set([...prevSourceFiles, ...sourceFiles])];
               const mergedMeta = { ...prevMeta, source_files: mergedSourceFiles, record_count: (prevMeta.record_count as number ?? 0) + storedCount, updated_at: new Date().toISOString() };
-              await weaviateService.graphqlClient().data
-                .merger()
-                .withClassName("Collection")
-                .withId(existingCol._additional.id)
-                .withProperties({ record_count: (prevMeta.record_count as number ?? 0) + storedCount, metadata_json: JSON.stringify(mergedMeta), updated_at: new Date().toISOString() })
-                .do();
+              await registryCollection.data.update({
+                id: existingCol.uuid,
+                properties: {
+                  record_count: (prevMeta.record_count as number ?? 0) + storedCount,
+                  metadata_json: JSON.stringify(mergedMeta),
+                  updated_at: new Date().toISOString(),
+                },
+              });
               logInfo(`[WS process_collection] Existing collection updated (no duplicate created): ${collection_name} (id: ${collectionId})`);
             } else {
               // New collection — create the registry entry

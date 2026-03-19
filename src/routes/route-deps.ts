@@ -18,8 +18,9 @@
  * (`weaviate/{tenant,collection,conversation}-repository.ts`), so the boundary
  * at the route layer names the same aggregates as the boundary at the storage
  * layer. `ClientPort` is the exception and is deliberately marked: it is the
- * raw Weaviate client, exposed only for the two places that still build GraphQL
- * by hand, and it is what the `weaviate-client` v3 migration deletes.
+ * client seam, exposed only for the places that manage their own classes, and it
+ * is what the `weaviate-client` v3 cutover narrows (graphqlClient disappears with
+ * the v2 dependency; v3Client stays).
  */
 import type { WeaviateService } from "../weaviate/service";
 
@@ -77,6 +78,8 @@ export type CollectionPort = Pick<
   | "deleteWeaviateClass"
   | "updateCollectionMetadataJson"
   | "createDocument"
+  // The import route manages its own class schema and readiness probe.
+  | "v3Client"
 >;
 
 /** Feedback rows attached to an answer. */
@@ -98,5 +101,5 @@ export type FeedbackPort = Pick<
  */
 export type ClientPort = Pick<
   WeaviateService,
-  "graphqlClient" | "waitForWeaviate" | "initializeSchema"
+  "graphqlClient" | "v3Client" | "waitForWeaviate" | "initializeSchema"
 >;

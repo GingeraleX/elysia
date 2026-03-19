@@ -5,11 +5,12 @@
 
 import weaviate from "weaviate-ts-client";
 import type { WeaviateClient } from "weaviate-ts-client";
+import { Filters } from "weaviate-client";
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
 import { connectWeaviateV3, probeWeaviateGrpc } from "./client-v3";
 import { WEAVIATE_CLASSES } from "./schemas";
 import type { ClassDefinition, ClassProperty } from "./schemas";
-import { asBoolean, asMetadata, asNumber, asRow, asString, firstRow, getRows } from "./graphql-result";
+import { asBoolean, asIsoString, asNumber, asRow, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
 import type {
   BackendConfig,
@@ -97,6 +98,9 @@ export type { ClassDefinition };
  * two sides cannot drift apart.
  */
 type ExportableProperties = Record<string, WeaviateField>;
+
+/** Rows as the v3 collection API returns them: fields are read through coercions. */
+type Row = Record<string, WeaviateField>;
 
 /** An exported object: v3 names the identifier `uuid`. */
 interface ExportedObject {
@@ -217,33 +221,34 @@ interface FeedbackRow {
   [key: string]: unknown;
 }
 
-// ─── GraphQL row mappers ─────────────────────────────────────────────────────
-// v3 types the getter's payload as `any`, so the shapes below are built field by
-// field from checked values instead of asserted. Optional fields stay optional:
-// a field the server did not return is undefined, not a fabricated default.
+// ─── Row mappers ─────────────────────────────────────────────────────────────
+// Rows are built field by field from checked values instead of asserted. Optional
+// fields stay optional: a field the server did not return is undefined, not a
+// fabricated default. `objectId` is the v3 object's own uuid, which the old
+// GraphQL reads surfaced as _additional { id } and which deletes/patches need.
 
-function toTenantConfigRow(row: GraphQLRow): TenantConfigRow {
+function toTenantConfigRow(row: GraphQLRow, objectId?: string): TenantConfigRow {
   return {
     uuid: asString(row, "uuid"),
     tenant_id: asString(row, "tenant_id"),
     user_id: asString(row, "user_id"),
     config_name: asString(row, "config_name"),
     is_default: asBoolean(row, "is_default"),
-    updated_at: asString(row, "updated_at"),
-    created_at: asString(row, "created_at"),
-    _additional: asMetadata(row),
+    updated_at: asIsoString(row, "updated_at"),
+    created_at: asIsoString(row, "created_at"),
+    _additional: objectId ? { id: objectId } : undefined,
   };
 }
 
-function toFeedbackRow(row: GraphQLRow): FeedbackRow {
+function toFeedbackRow(row: GraphQLRow, objectId?: string): FeedbackRow {
   return {
     user_id: asString(row, "user_id") ?? "",
     conversation_id: asString(row, "conversation_id") ?? "",
     query_id: asString(row, "query_id") ?? "",
     tenant_id: asString(row, "tenant_id"),
     feedback: asNumber(row, "feedback"),
-    created_at: asString(row, "created_at"),
-    _additional: asMetadata(row),
+    created_at: asIsoString(row, "created_at"),
+    _additional: objectId ? { id: objectId } : undefined,
   };
 }
 
@@ -378,6 +383,18 @@ export class WeaviateService {
    */
   graphqlClient(): WeaviateClient {
     return this.client;
+  }
+
+  /**
+   * The v3 client, for callers that manage their own objects.
+   *
+   * Same seam as graphqlClient(), for the services that write to their own
+   * classes (presets, themes, the ingestion socket) instead of going through a
+   * repository. Unlike the v2 accessor this one is async, because the connection
+   * is opened on first use.
+   */
+  async v3Client(): Promise<V3Client> {
+    return this.v3();
   }
 
   /**
@@ -680,10 +697,8 @@ export class WeaviateService {
     field_count: number;
     field_display_types?: Record<string, string>;
   }): Promise<void> {
-    await this.client.data
-      .creator()
-      .withClassName("Analysis")
-      .withProperties({
+    await (await this.v3()).collections.get<Row>("Analysis").data.insert({
+      properties: {
         uuid: analysis.id,
         collection_id: analysis.collection_id,
         tenant_id: analysis.tenant_id,
@@ -693,8 +708,8 @@ export class WeaviateService {
         sample_records: JSON.stringify(analysis.sample_records),
         field_count: analysis.field_count,
         analyzed_at: new Date().toISOString(),
-      })
-      .do();
+      },
+    });
   }
 
   /**
@@ -712,10 +727,8 @@ export class WeaviateService {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7); // 7 day expiry
 
-    await this.client.data
-      .creator()
-      .withClassName("UploadSession")
-      .withProperties({
+    await (await this.v3()).collections.get<Row>("UploadSession").data.insert({
+      properties: {
         uuid: session.id,
         tenant_id: session.tenant_id,
         user_id: session.user_id,
@@ -726,8 +739,8 @@ export class WeaviateService {
         status: "pending",
         created_at: new Date().toISOString(),
         expires_at: expiresAt.toISOString(),
-      })
-      .do();
+      },
+    });
   }
 
   /**
@@ -751,14 +764,19 @@ export class WeaviateService {
   async clearDefaultConfigs(tenantId: string, exceptConfigId: string): Promise<void> {
     return this.retryOperation(async () => {
       const configs = await this.getTenantConfigs(tenantId);
+      if (configs.length === 0) return;
+      const collection = (await this.v3()).collections.get<Row>("TenantConfig");
       for (const cfg of configs) {
         if (cfg.uuid !== exceptConfigId && cfg.is_default && cfg._additional?.id) {
-          await this.client.data
-            .updater()
-            .withClassName("TenantConfig")
-            .withId(cfg._additional.id)
-            .withProperties({ is_default: false })
-            .do()
+          // data.replace is the PUT the old updater() issued: it replaces ALL
+          // properties with the ones given here. Kept as-is by this migration so
+          // the behaviour is identical; see the follow-up commit that stops it
+          // wiping the config it clears.
+          await collection.data
+            .replace({
+              id: cfg._additional.id,
+              properties: { is_default: false },
+            })
             .catch((e: Error) =>
               console.warn(`[clearDefaultConfigs] Failed to clear default on ${cfg.uuid}:`, e.message)
             );
@@ -772,18 +790,12 @@ export class WeaviateService {
    */
   async getTenantConfigs(tenantId: string): Promise<TenantConfigRow[]> {
     return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("TenantConfig")
-        .withWhere({
-          path: ["tenant_id"],
-          operator: "Equal",
-          valueString: tenantId,
-        })
-        .withFields("uuid tenant_id user_id config_name is_default updated_at _additional { id }")
-        .do();
+      const collection = (await this.v3()).collections.get<Row>("TenantConfig");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("tenant_id").equal(tenantId),
+      });
 
-      return getRows(result.data, "TenantConfig").map(toTenantConfigRow);
+      return objects.map((object) => toTenantConfigRow(object.properties, object.uuid));
     });
   }
 
@@ -792,19 +804,15 @@ export class WeaviateService {
    */
   async getTenantConfig(configId: string): Promise<{ backend: BackendConfig; frontend: FrontendConfig; weaviate_id?: string } | null> {
     return this.retryOperation(async () => {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("TenantConfig")
-        .withWhere({
-          path: ["uuid"],
-          operator: "Equal",
-          valueString: configId,
-        })
-        .withFields("uuid tenant_id user_id config_name is_default style agent_description end_goal branch_initialisation settings_json frontend_config_json updated_at created_at _additional { id }")
-        .do();
+      const collection = (await this.v3()).collections.get<Row>("TenantConfig");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("uuid").equal(configId),
+        limit: 1,
+      });
 
-      const raw = firstRow(result.data, "TenantConfig");
-      if (!raw) return null;
+      const object = objects[0];
+      if (!object) return null;
+      const raw: GraphQLRow = object.properties;
 
       let settings = defaultSettings();
       try {
@@ -834,7 +842,7 @@ export class WeaviateService {
         settings,
       };
 
-      return { backend, frontend: frontendCfg, weaviate_id: asMetadata(raw)?.id };
+      return { backend, frontend: frontendCfg, weaviate_id: object.uuid };
     });
   }
 
@@ -878,36 +886,35 @@ export class WeaviateService {
       };
 
       if (existing?.weaviate_id) {
-        // Delete and recreate (Weaviate v3 TS client update approach)
-        await this.client.data
-          .deleter()
-          .withClassName("TenantConfig")
-          .withId(existing.weaviate_id)
-          .do()
-          .catch(() => {});
+        // Delete and recreate, exactly as the v2 flow did: the row is replaced
+        // rather than merged, so created_at has to be carried over by hand below.
+        const collection = (await this.v3()).collections.get<Row>("TenantConfig");
+        await collection.data.deleteById(existing.weaviate_id).catch(() => false);
       }
 
-      const result = await this.client.data
-        .creator()
-        .withClassName("TenantConfig")
-        .withProperties({
-          uuid: config.id,
-          tenant_id: config.tenant_id,
-          user_id: config.user_id || "",
-          config_name: mergedBackend.name,
-          is_default: config.is_default ?? false,
-          style: mergedBackend.style,
-          agent_description: mergedBackend.agent_description,
-          end_goal: mergedBackend.end_goal,
-          branch_initialisation: mergedBackend.branch_initialisation,
-          settings_json: JSON.stringify(mergedBackend.settings),
-          frontend_config_json: JSON.stringify(mergedFrontend),
-          created_at: existing ? undefined : new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .do();
+      const configProperties: Row = {
+        uuid: config.id,
+        tenant_id: config.tenant_id,
+        user_id: config.user_id || "",
+        config_name: mergedBackend.name,
+        is_default: config.is_default ?? false,
+        style: mergedBackend.style,
+        agent_description: mergedBackend.agent_description,
+        end_goal: mergedBackend.end_goal,
+        branch_initialisation: mergedBackend.branch_initialisation,
+        settings_json: JSON.stringify(mergedBackend.settings),
+        frontend_config_json: JSON.stringify(mergedFrontend),
+        updated_at: new Date().toISOString(),
+      };
+      // created_at is only written on the first save; an absent property keeps the
+      // replace from re-dating an existing config.
+      if (!existing) configProperties.created_at = new Date().toISOString();
 
-      return result;
+      const result = await (await this.v3()).collections.get<Row>("TenantConfig").data.insert({
+        properties: configProperties,
+      });
+
+      return { id: result };
     });
   }
 
@@ -920,11 +927,7 @@ export class WeaviateService {
       if (!existing?.weaviate_id) {
         throw new Error(`Config not found: ${configId}`);
       }
-      await this.client.data
-        .deleter()
-        .withClassName("TenantConfig")
-        .withId(existing.weaviate_id)
-        .do();
+      await (await this.v3()).collections.get<Row>("TenantConfig").data.deleteById(existing.weaviate_id);
     });
   }
 
@@ -984,15 +987,14 @@ export class WeaviateService {
    */
   private async loadTreeById(conversationId: string): Promise<Turn[]> {
     try {
-      const result = await this.client.graphql
-        .get()
-        .withClassName("Conversation")
-        .withWhere({ path: ["uuid"], operator: "Equal", valueString: conversationId })
-        .withFields("tree_data")
-        .withLimit(1)
-        .do();
+      const collection = (await this.v3()).collections.get<Row>("Conversation");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("uuid").equal(conversationId),
+        limit: 1,
+        returnProperties: ["tree_data"],
+      });
 
-      const treeData = asString(firstRow(result.data, "Conversation"), "tree_data");
+      const treeData = asString(objects[0]?.properties, "tree_data");
       if (!treeData) return [];
       const parsed: unknown = JSON.parse(treeData);
       if (!Array.isArray(parsed)) return [];
@@ -1088,32 +1090,25 @@ export class WeaviateService {
 
     // Check if feedback already exists for this query — delete it first to avoid duplicates
     try {
-      const existing = await this.client.graphql
-        .get()
-        .withClassName("Feedback")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["user_id"], operator: "Equal", valueText: user_id },
-            { path: ["query_id"], operator: "Equal", valueText: query_id },
-          ],
-        })
-        .withFields("_additional { id }")
-        .withLimit(1)
-        .do();
+      const collection = (await this.v3()).collections.get<Row>("Feedback");
+      const { objects } = await collection.query.fetchObjects({
+        filters: Filters.and(
+          collection.filter.byProperty("user_id").equal(user_id),
+          collection.filter.byProperty("query_id").equal(query_id),
+        ),
+        limit: 1,
+      });
 
-      const existingId = asMetadata(firstRow(existing.data, "Feedback"))?.id;
+      const existingId = objects[0]?.uuid;
       if (existingId) {
-        await this.client.data.deleter().withClassName("Feedback").withId(existingId).do();
+        await collection.data.deleteById(existingId);
       }
     } catch {
       // ignore — just proceed to create
     }
 
-    await this.client.data
-      .creator()
-      .withClassName("Feedback")
-      .withProperties({
+    await (await this.v3()).collections.get<Row>("Feedback").data.insert({
+      properties: {
         uuid: `${user_id}-${conversation_id}-${query_id}`,
         user_id,
         tenant_id: tenantId ?? "",
@@ -1121,8 +1116,8 @@ export class WeaviateService {
         query_id,
         feedback,
         created_at: new Date().toISOString(),
-      })
-      .do();
+      },
+    });
   }
 
   /**
@@ -1135,23 +1130,18 @@ export class WeaviateService {
   }): Promise<void> {
     const { user_id, query_id } = params;
 
-    const result = await this.client.graphql
-      .get()
-      .withClassName("Feedback")
-      .withWhere({
-        operator: "And",
-        operands: [
-          { path: ["user_id"], operator: "Equal", valueText: user_id },
-          { path: ["query_id"], operator: "Equal", valueText: query_id },
-        ],
-      })
-      .withFields("_additional { id }")
-      .withLimit(1)
-      .do();
+    const collection = (await this.v3()).collections.get<Row>("Feedback");
+    const { objects } = await collection.query.fetchObjects({
+      filters: Filters.and(
+        collection.filter.byProperty("user_id").equal(user_id),
+        collection.filter.byProperty("query_id").equal(query_id),
+      ),
+      limit: 1,
+    });
 
-    const id = asMetadata(firstRow(result.data, "Feedback"))?.id;
+    const id = objects[0]?.uuid;
     if (id) {
-      await this.client.data.deleter().withClassName("Feedback").withId(id).do();
+      await collection.data.deleteById(id);
     }
   }
 
@@ -1165,21 +1155,16 @@ export class WeaviateService {
     feedback_by_date: Record<string, { mean: number; count: number; positive: number; negative: number; superpositive: number }>;
   }> {
     // Fetch all feedback records for this user
-    const result = await this.client.graphql
-      .get()
-      .withClassName("Feedback")
-      .withWhere({
-        path: ["user_id"],
-        operator: "Equal",
-        valueText: userId,
-      })
-      .withFields("feedback created_at _additional { id }")
-      .withLimit(10000)
-      .do();
+    const collection = (await this.v3()).collections.get<Row>("Feedback");
+    const { objects } = await collection.query.fetchObjects({
+      filters: collection.filter.byProperty("user_id").equal(userId),
+      limit: 10_000,
+      returnProperties: ["feedback", "created_at"],
+    });
 
-    const items = getRows(result.data, "Feedback").map((row) => ({
-      feedback: asNumber(row, "feedback") ?? 0,
-      created_at: asString(row, "created_at") ?? "",
+    const items = objects.map((object) => ({
+      feedback: asNumber(object.properties, "feedback") ?? 0,
+      created_at: asIsoString(object.properties, "created_at") ?? "",
     }));
 
     const feedback_by_value = { positive: 0, negative: 0, superpositive: 0 };
@@ -1252,16 +1237,16 @@ export class WeaviateService {
     const tenantScoped = opts.tenant_id !== null && opts.tenant_id !== undefined;
     const tenantFilter = opts.tenant_id ?? "";
 
-    const result = await this.retryOperation(async () =>
-      this.client.graphql
-        .get()
-        .withClassName("Feedback")
-        .withFields("user_id tenant_id conversation_id query_id feedback created_at _additional { id }")
-        .withLimit(10_000)
-        .do()
-    );
+    const readAll = await this.retryOperation(async () => {
+      const collection = (await this.v3()).collections.get<Row>("Feedback");
+      const { objects } = await collection.query.fetchObjects({
+        limit: 10_000,
+        returnProperties: ["user_id", "tenant_id", "conversation_id", "query_id", "feedback", "created_at"],
+      });
+      return objects;
+    });
 
-    const rows = getRows(result.data, "Feedback").map(toFeedbackRow);
+    const rows = readAll.map((object) => toFeedbackRow(object.properties, object.uuid));
 
     // Votes written before the Feedback class had tenant_id carry none. Resolve
     // them from the voter (cached per user), and patch the row in the
@@ -1278,12 +1263,12 @@ export class WeaviateService {
         }
         tenantByVoter.set(row.user_id, resolved);
         if (resolved && row._additional?.id) {
-          this.client.data
-            .merger()
-            .withClassName("Feedback")
-            .withId(row._additional.id)
-            .withProperties({ tenant_id: resolved })
-            .do()
+          const collection = (await this.v3()).collections.get<Row>("Feedback");
+          void collection.data
+            .update({
+              id: row._additional.id,
+              properties: { tenant_id: resolved },
+            })
             .catch(() => {}); // fire-and-forget repair
         }
       }

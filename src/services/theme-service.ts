@@ -3,7 +3,11 @@
  * All queries include mandatory tenancy filter — no cross-tenant reads.
  */
 
+import { Filters } from "weaviate-client";
+import type { WeaviateField } from "weaviate-client";
 import type { WeaviateService } from "../weaviate/service";
+import { asBoolean, asIsoString, asString } from "../weaviate/graphql-result";
+import type { GraphQLRow } from "../weaviate/graphql-result";
 
 // Minimal TenantTheme shape mirrored from frontend/app/types/theme.ts
 // (kept in sync manually — no shared package yet)
@@ -21,6 +25,32 @@ export interface TenantThemeRecord {
 }
 
 const CLASS = "TenantTheme";
+
+/** Rows as the v3 collection API returns them: fields are read through coercions. */
+type Row = Record<string, WeaviateField>;
+
+/**
+ * A stored theme row.
+ *
+ * Built field by field instead of asserted: the old read cast the GraphQL payload
+ * straight to TenantThemeRecord, which made a renamed property an undefined that
+ * every consumer trusted. A row without its uuid is not a theme we can serve, so
+ * it is skipped rather than surfaced with an empty id.
+ */
+function toThemeRow(row: GraphQLRow): TenantThemeRecord | null {
+  const uuid = asString(row, "uuid");
+  if (!uuid) return null;
+  return {
+    uuid,
+    tenant_id: asString(row, "tenant_id") ?? "",
+    name: asString(row, "name") ?? "",
+    is_default: asBoolean(row, "is_default") === true,
+    theme_json: asString(row, "theme_json") ?? "",
+    primary_domain: asString(row, "primary_domain"),
+    created_at: asIsoString(row, "created_at") ?? "",
+    updated_at: asIsoString(row, "updated_at") ?? "",
+  };
+}
 
 /**
  * Normalise a raw hostname into the canonical form stored in primaryDomain.
@@ -50,23 +80,13 @@ export function normaliseDomain(raw: string): string {
 
 export class ThemeService {
   constructor(
-    private readonly weaviate: Pick<WeaviateService, "graphqlClient">
+    private readonly weaviate: Pick<WeaviateService, "v3Client">
   ) {}
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  private get client() {
-    // Access the client through the service's named seam, not by indexing past
-    // its private field: the cast that used to be here survived a rename.
-    return this.weaviate.graphqlClient();
-  }
-
-  private tenancyFilter(tenantId: string) {
-    return {
-      path: ["tenant_id"],
-      operator: "Equal" as const,
-      valueText: tenantId,
-    };
+  private async collection() {
+    return (await this.weaviate.v3Client()).collections.get<Row>(CLASS);
   }
 
   /** Extract primaryDomain from a raw theme_json string, or return null. */
@@ -87,15 +107,14 @@ export class ThemeService {
    */
   async listThemes(tenantId: string): Promise<TenantThemeRecord[]> {
     try {
-      const res = await this.client.graphql
-        .get()
-        .withClassName(CLASS)
-        .withFields("uuid tenant_id name is_default theme_json primary_domain created_at updated_at")
-        .withWhere(this.tenancyFilter(tenantId))
-        .do();
+      const collection = await this.collection();
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("tenant_id").equal(tenantId),
+      });
 
-      const items = res?.data?.Get?.[CLASS] ?? [];
-      return items as TenantThemeRecord[];
+      return objects
+        .map((object) => toThemeRow(object.properties))
+        .filter((row): row is TenantThemeRecord => row !== null);
     } catch {
       return [];
     }
@@ -107,22 +126,17 @@ export class ThemeService {
    */
   async getActiveTheme(tenantId: string): Promise<TenantThemeRecord | null> {
     try {
-      const res = await this.client.graphql
-        .get()
-        .withClassName(CLASS)
-        .withFields("uuid tenant_id name is_default theme_json primary_domain created_at updated_at")
-        .withWhere({
-          operator: "And",
-          operands: [
-            this.tenancyFilter(tenantId),
-            { path: ["is_default"], operator: "Equal", valueBoolean: true },
-          ],
-        })
-        .withLimit(1)
-        .do();
+      const collection = await this.collection();
+      const { objects } = await collection.query.fetchObjects({
+        filters: Filters.and(
+          collection.filter.byProperty("tenant_id").equal(tenantId),
+          collection.filter.byProperty("is_default").equal(true),
+        ),
+        limit: 1,
+      });
 
-      const items = res?.data?.Get?.[CLASS] ?? [];
-      return items[0] ?? null;
+      const object = objects[0];
+      return object ? toThemeRow(object.properties) : null;
     } catch {
       return null;
     }
@@ -144,20 +158,14 @@ export class ThemeService {
 
     const tryDomain = async (d: string): Promise<TenantThemeRecord | null> => {
       try {
-        const res = await this.client.graphql
-          .get()
-          .withClassName(CLASS)
-          .withFields("uuid tenant_id name is_default theme_json primary_domain created_at updated_at")
-          .withWhere({
-            path: ["primary_domain"],
-            operator: "Equal" as const,
-            valueText: d,
-          })
-          .withLimit(1)
-          .do();
+        const collection = await this.collection();
+        const { objects } = await collection.query.fetchObjects({
+          filters: collection.filter.byProperty("primary_domain").equal(d),
+          limit: 1,
+        });
 
-        const items = res?.data?.Get?.[CLASS] ?? [];
-        return items[0] ?? null;
+        const object = objects[0];
+        return object ? toThemeRow(object.properties) : null;
       } catch {
         return null;
       }
@@ -197,20 +205,17 @@ export class ThemeService {
       await this.clearDefaultThemes(tenantId, uuid);
     }
 
-    await this.client.data.creator()
-      .withClassName(CLASS)
-      .withId(uuid)
-      .withProperties({
-        uuid,
-        tenant_id: tenantId,
-        name: payload.name,
-        is_default: payload.is_default,
-        theme_json: payload.theme_json,
-        primary_domain: primary_domain ?? "",
-        created_at: now,
-        updated_at: now,
-      })
-      .do();
+    const themeProperties: Row = {
+      uuid,
+      tenant_id: tenantId,
+      name: payload.name,
+      is_default: payload.is_default,
+      theme_json: payload.theme_json,
+      primary_domain: primary_domain ?? "",
+      created_at: now,
+      updated_at: now,
+    };
+    await (await this.collection()).data.insert({ id: uuid, properties: themeProperties });
 
     return {
       uuid,
@@ -239,26 +244,20 @@ export class ThemeService {
     }
 
     // Keep primary_domain in sync whenever theme_json changes
-    const extraProps: Record<string, unknown> = {};
+    const extraProps: Row = {};
     if (patch.theme_json !== undefined) {
       extraProps.primary_domain = this.extractPrimaryDomain(patch.theme_json) ?? "";
     }
 
-    await this.client.data.merger()
-      .withClassName(CLASS)
-      .withId(themeId)
-      .withProperties({ ...patch, ...extraProps, updated_at: now })
-      .do();
+    const properties: Row = { ...patch, ...extraProps, updated_at: now };
+    await (await this.collection()).data.update({ id: themeId, properties });
   }
 
   /**
    * Delete a theme preset.
    */
   async deleteTheme(themeId: string, _tenantId: string): Promise<void> {
-    await this.client.data.deleter()
-      .withClassName(CLASS)
-      .withId(themeId)
-      .do();
+    await (await this.collection()).data.deleteById(themeId);
   }
 
   /**
@@ -266,11 +265,10 @@ export class ThemeService {
    */
   async setDefaultTheme(themeId: string, tenantId: string): Promise<void> {
     await this.clearDefaultThemes(tenantId, themeId);
-    await this.client.data.merger()
-      .withClassName(CLASS)
-      .withId(themeId)
-      .withProperties({ is_default: true, updated_at: new Date().toISOString() })
-      .do();
+    await (await this.collection()).data.update({
+      id: themeId,
+      properties: { is_default: true, updated_at: new Date().toISOString() },
+    });
   }
 
   /**
@@ -278,13 +276,13 @@ export class ThemeService {
    */
   private async clearDefaultThemes(tenantId: string, excludeId: string): Promise<void> {
     const themes = await this.listThemes(tenantId);
+    const collection = await this.collection();
     for (const t of themes) {
       if (t.uuid !== excludeId && t.is_default) {
-        await this.client.data.merger()
-          .withClassName(CLASS)
-          .withId(t.uuid)
-          .withProperties({ is_default: false })
-          .do();
+        await collection.data.update({
+          id: t.uuid,
+          properties: { is_default: false },
+        });
       }
     }
   }

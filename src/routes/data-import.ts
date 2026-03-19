@@ -18,7 +18,6 @@ import { EmbeddingRouter } from "../embeddings/embedding-router";
 import { AuditLogger } from "../audit/audit-logger";
 import type { CollectionPort } from "./route-deps";
 import { toWeaviateClassName } from "../services/collection-name-utils";
-import weaviate from "weaviate-ts-client";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 import { accounts } from "../repositories/account-repository";
@@ -68,6 +67,11 @@ interface EmbedderConfig {
   model?: string;
   field_display_types?: Record<string, string>;
   [key: string]: unknown;
+}
+
+/** The slice of GET /v1/schema this route reads: class name and index type. */
+interface SchemaResponse {
+  classes?: { class?: string; vectorIndexType?: string }[];
 }
 
 export default function createDataImportRoutes(
@@ -216,15 +220,15 @@ export default function createDataImportRoutes(
               : "http://localhost:8080");
         logInfo(`   Weaviate URL: ${weaviateUrl}`);
         
-        const client = weaviate.client({
-          scheme: weaviateUrl.startsWith("https") ? "https" : "http",
-          host: weaviateUrl.replace(/^https?:\/\//, ""),
-        });
+        const client = await weaviateService.v3Client();
 
-        // Test Weaviate connection first
+        // Test Weaviate connection first. v3's client has no misc namespace (that
+        // was v2's shape), and this route already speaks REST for batch insert and
+        // the schema read below, so the readiness probe is the REST one.
         logInfo(`   Testing Weaviate connection...`);
         try {
-          await client.misc.metaGetter().do();
+          const metaResponse = await fetch(`${weaviateUrl}/v1/meta`);
+          if (!metaResponse.ok) throw new Error(`HTTP ${metaResponse.status}`);
           logInfo(`   ✅ Weaviate is responsive`);
         } catch (error) {
           const errorMsg = error instanceof Error ? error.message : String(error);
@@ -251,8 +255,13 @@ export default function createDataImportRoutes(
           try {
             logInfo(`   [Weaviate] Checking existing collections... (attempt ${retries + 1}/${maxRetries})`);
             
-            const collections = await client.schema.getter().do();
-            const existingCollection = collections.classes?.find(
+            // The class schema's vectorIndexType is the reason this guard exists, and
+            // the v3 collection config does not expose it (a CollectionConfig has
+            // vectorizers and an inverted index, not the index type). The REST schema
+            // does, and this route already speaks REST for its batch insert.
+            const schemaResponse = await fetch(`${weaviateUrl}/v1/schema`);
+            const schema: SchemaResponse = await schemaResponse.json();
+            const existingCollection = schema.classes?.find(
               (c) => c.class === collectionName
             );
 
@@ -261,7 +270,7 @@ export default function createDataImportRoutes(
               if (!existingCollection.vectorIndexType) {
                 logInfo(`   ⚠️  Collection exists but lacks vectorIndexType (old schema)`);
                 logInfo(`   Deleting old collection for recreation...`);
-                await client.schema.classDeleter().withClassName(collectionName).do();
+                await client.collections.delete(collectionName);
                 logInfo(`   ✅ Old collection deleted`);
                 continue;
               } else {
@@ -271,8 +280,7 @@ export default function createDataImportRoutes(
               }
             } else {
               logInfo(`   Creating new collection...`);
-              await client.schema.classCreator()
-                .withClass({
+              await client.collections.createFromSchema({
                   class: collectionName,
                   description: `Collection for ${collectionName}`,
                   vectorizer: "none", // We're providing vectors
@@ -303,8 +311,7 @@ export default function createDataImportRoutes(
                       dataType: ["text"],
                     },
                   ],
-                })
-                .do();
+                });
               logInfo(`   ✅ Collection created`);
               collectionExists = true;
               break;

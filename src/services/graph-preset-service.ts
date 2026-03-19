@@ -13,12 +13,18 @@
  *      remove another's preset with a lucky id.
  */
 
-import type { WeaviateClient } from "weaviate-ts-client";
+import { Filters } from "weaviate-client";
+import type { WeaviateField } from "weaviate-client";
 import type { WeaviateService } from "../weaviate/service";
+import { asBoolean, asIsoString, asNumber, asString } from "../weaviate/graphql-result";
+import type { GraphQLRow } from "../weaviate/graphql-result";
 import { logInfo } from "./pipeline-logger";
 import { PRESET_SCHEMA_VERSION, type PresetGraph } from "./preset-validation";
 
 const CLASS = "GraphPreset";
+
+/** Rows as the v3 collection API returns them: fields are read through coercions. */
+type Row = Record<string, WeaviateField>;
 
 /** A stored preset, with its JSON already parsed. */
 export interface GraphPresetRow {
@@ -33,27 +39,11 @@ export interface GraphPresetRow {
   updated_at: string;
 }
 
-/** The raw GraphQL row: the graph shape is a JSON string on the wire. */
-interface RawPresetRow {
-  uuid?: string;
-  tenant_id?: string;
-  name?: string;
-  is_default?: boolean;
-  nodes_json?: string;
-  edges_json?: string;
-  author_id?: string;
-  schema_version?: number;
-  created_at?: string;
-  updated_at?: string;
-}
-
-const FIELDS =
-  "uuid tenant_id name is_default nodes_json edges_json author_id schema_version created_at updated_at";
-
-function parseGraph(row: RawPresetRow): PresetGraph | null {
+/** The graph shape travels as JSON text properties; fields are decoded below. */
+function parseGraph(row: GraphQLRow): PresetGraph | null {
   try {
-    const nodes = JSON.parse(row.nodes_json ?? "");
-    const edges = JSON.parse(row.edges_json ?? "");
+    const nodes = JSON.parse(asString(row, "nodes_json") ?? "");
+    const edges = JSON.parse(asString(row, "edges_json") ?? "");
     if (typeof nodes !== "object" || nodes === null || !Array.isArray(edges)) return null;
     return { nodes, edges } as PresetGraph;
   } catch {
@@ -61,62 +51,54 @@ function parseGraph(row: RawPresetRow): PresetGraph | null {
   }
 }
 
-function toRow(raw: RawPresetRow): GraphPresetRow | null {
-  const graph = parseGraph(raw);
+function toRow(row: GraphQLRow): GraphPresetRow | null {
+  const graph = parseGraph(row);
   // A row whose JSON no longer parses is not a preset we can serve. Skipping it
   // is better than failing the whole listing for every tenant member.
-  if (!graph || !raw.uuid) return null;
+  const id = asString(row, "uuid");
+  if (!graph || !id) return null;
   return {
-    id: raw.uuid,
-    tenant_id: raw.tenant_id ?? "",
-    name: raw.name ?? "",
-    is_default: raw.is_default === true,
+    id,
+    tenant_id: asString(row, "tenant_id") ?? "",
+    name: asString(row, "name") ?? "",
+    is_default: asBoolean(row, "is_default") === true,
     graph,
-    author_id: raw.author_id ?? "",
-    schema_version: typeof raw.schema_version === "number" ? raw.schema_version : PRESET_SCHEMA_VERSION,
-    created_at: raw.created_at ?? "",
-    updated_at: raw.updated_at ?? "",
+    author_id: asString(row, "author_id") ?? "",
+    schema_version: asNumber(row, "schema_version") ?? PRESET_SCHEMA_VERSION,
+    created_at: asIsoString(row, "created_at") ?? "",
+    updated_at: asIsoString(row, "updated_at") ?? "",
   };
 }
 
 /**
- * The one capability authored presets need: the raw client.
+ * The one capability authored presets need: the v3 client.
  *
  * This used to be the whole service, reached through an `as unknown as { client }`
  * cast — indexing past a private field, so a rename of that field would not have
  * failed the build. The named accessor is the same value without the lie.
  */
-export type PresetDataPort = Pick<WeaviateService, "graphqlClient">;
+export type PresetDataPort = Pick<WeaviateService, "v3Client">;
 
 export class GraphPresetService {
   constructor(private readonly weaviate: PresetDataPort) {}
 
-  private get client(): WeaviateClient {
-    return this.weaviate.graphqlClient();
-  }
-
-  private tenancyFilter(tenantId: string) {
-    return {
-      path: ["tenant_id"],
-      operator: "Equal" as const,
-      valueText: tenantId,
-    };
+  private async collection() {
+    return (await this.weaviate.v3Client()).collections.get<Row>(CLASS);
   }
 
   /** Every authored preset for a tenant. The canonical one is synthesised. */
   async listPresets(tenantId: string): Promise<GraphPresetRow[]> {
     if (!tenantId) return [];
     try {
-      const res = await this.client.graphql
-        .get()
-        .withClassName(CLASS)
-        .withFields(FIELDS)
-        .withWhere(this.tenancyFilter(tenantId))
-        .withLimit(200)
-        .do();
+      const collection = await this.collection();
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("tenant_id").equal(tenantId),
+        limit: 200,
+      });
 
-      const raw = (res?.data?.Get?.[CLASS] ?? []) as RawPresetRow[];
-      return raw.map(toRow).filter((r): r is GraphPresetRow => r !== null);
+      return objects
+        .map((object) => toRow(object.properties))
+        .filter((r): r is GraphPresetRow => r !== null);
     } catch {
       return [];
     }
@@ -126,22 +108,17 @@ export class GraphPresetService {
   async getPreset(tenantId: string, presetId: string): Promise<GraphPresetRow | null> {
     if (!tenantId || !presetId) return null;
     try {
-      const res = await this.client.graphql
-        .get()
-        .withClassName(CLASS)
-        .withFields(FIELDS)
-        .withWhere({
-          operator: "And",
-          operands: [
-            this.tenancyFilter(tenantId),
-            { path: ["uuid"], operator: "Equal", valueText: presetId },
-          ],
-        })
-        .withLimit(1)
-        .do();
+      const collection = await this.collection();
+      const { objects } = await collection.query.fetchObjects({
+        filters: Filters.and(
+          collection.filter.byProperty("tenant_id").equal(tenantId),
+          collection.filter.byProperty("uuid").equal(presetId),
+        ),
+        limit: 1,
+      });
 
-      const raw = (res?.data?.Get?.[CLASS]?.[0] ?? null) as RawPresetRow | null;
-      return raw ? toRow(raw) : null;
+      const object = objects[0];
+      return object ? toRow(object.properties) : null;
     } catch {
       return null;
     }
@@ -160,23 +137,21 @@ export class GraphPresetService {
 
     if (isDefault) await this.clearDefaultPresets(input.tenantId, id);
 
-    await this.client.data
-      .creator()
-      .withClassName(CLASS)
-      .withId(id)
-      .withProperties({
-        uuid: id,
-        tenant_id: input.tenantId,
-        name: input.name,
-        is_default: isDefault,
-        nodes_json: JSON.stringify(input.graph.nodes),
-        edges_json: JSON.stringify(input.graph.edges),
-        author_id: input.authorId,
-        schema_version: PRESET_SCHEMA_VERSION,
-        created_at: now,
-        updated_at: now,
-      })
-      .do();
+    const presetProperties: Row = {
+      uuid: id,
+      tenant_id: input.tenantId,
+      name: input.name,
+      is_default: isDefault,
+      nodes_json: JSON.stringify(input.graph.nodes),
+      edges_json: JSON.stringify(input.graph.edges),
+      author_id: input.authorId,
+      schema_version: PRESET_SCHEMA_VERSION,
+      created_at: now,
+      updated_at: now,
+    };
+    // The preset's own uuid is also its object id: every read, patch and delete in
+    // this module addresses the row by it.
+    await (await this.collection()).data.insert({ id, properties: presetProperties });
 
     logInfo(`[presets] created ${id} for tenant ${input.tenantId}`);
     return {
@@ -209,7 +184,7 @@ export class GraphPresetService {
 
     if (patch.isDefault === true) await this.clearDefaultPresets(tenantId, presetId);
 
-    const properties: Record<string, unknown> = {
+    const properties: Row = {
       author_id: authorId,
       updated_at: new Date().toISOString(),
     };
@@ -221,7 +196,9 @@ export class GraphPresetService {
     }
     if (patch.isDefault !== undefined) properties.is_default = patch.isDefault;
 
-    await this.client.data.merger().withClassName(CLASS).withId(presetId).withProperties(properties).do();
+    // data.update is a PATCH: it writes only these properties, leaving the graph
+    // and tenant_id of a name-only rename untouched.
+    await (await this.collection()).data.update({ id: presetId, properties });
 
     return this.getPreset(tenantId, presetId);
   }
@@ -231,7 +208,7 @@ export class GraphPresetService {
     const existing = await this.getPreset(tenantId, presetId);
     if (!existing) return false;
 
-    await this.client.data.deleter().withClassName(CLASS).withId(presetId).do();
+    await (await this.collection()).data.deleteById(presetId);
     logInfo(`[presets] deleted ${presetId} for tenant ${tenantId}`);
 
     // Deleting the default leaves the tenant without one; the canonical preset
@@ -245,25 +222,22 @@ export class GraphPresetService {
     const existing = await this.getPreset(tenantId, presetId);
     if (!existing) return null;
     await this.clearDefaultPresets(tenantId, presetId);
-    await this.client.data
-      .merger()
-      .withClassName(CLASS)
-      .withId(presetId)
-      .withProperties({ is_default: true, updated_at: new Date().toISOString() })
-      .do();
+    await (await this.collection()).data.update({
+      id: presetId,
+      properties: { is_default: true, updated_at: new Date().toISOString() },
+    });
     return this.getPreset(tenantId, presetId);
   }
 
   private async clearDefaultPresets(tenantId: string, excludeId: string): Promise<void> {
     const presets = await this.listPresets(tenantId);
+    const collection = await this.collection();
     for (const preset of presets) {
       if (preset.id !== excludeId && preset.is_default) {
-        await this.client.data
-          .merger()
-          .withClassName(CLASS)
-          .withId(preset.id)
-          .withProperties({ is_default: false })
-          .do();
+        await collection.data.update({
+          id: preset.id,
+          properties: { is_default: false },
+        });
       }
     }
   }
