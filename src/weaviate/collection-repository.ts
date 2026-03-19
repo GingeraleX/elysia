@@ -1,17 +1,104 @@
-import type { WhereFilter } from "weaviate-ts-client";
+import { Filters, Sorting } from "weaviate-client";
+import type { Filter, FilterValue, WeaviateField } from "weaviate-client";
+import { asIsoString, asNumber, asString } from "./graphql-result";
+import type { GraphQLRow } from "./graphql-result";
 import { logInfo } from "../services/pipeline-logger";
-import type {
-  AnalysisRow,
-  CollectionMetadata,
-  CollectionRow,
-  DocumentConfig,
-  FilterConfig,
-  SchemaClass,
-  SchemaProperty,
-  WeaviateDataObject,
-  WhereClause,
-} from "./service";
+import type { CollectionMetadata, CollectionRow, DocumentConfig, FilterConfig } from "./service";
 import type { WeaviateQueryPort } from "./tenant-repository";
+
+/** Rows as the v3 collection API returns them: fields are read through coercions. */
+type Row = Record<string, WeaviateField>;
+
+/**
+ * Narrow an arbitrary payload value to something Weaviate can store.
+ *
+ * Documents arrive as `Record<string, unknown>`; WeaviateField is a closed union,
+ * so a value outside it (a function, a symbol, an infinite number) becomes null
+ * rather than travelling halfway and failing the whole insert.
+ */
+const isStringField = (value: WeaviateField): value is string => typeof value === "string";
+const isNumberField = (value: WeaviateField): value is number => typeof value === "number";
+const isBooleanField = (value: WeaviateField): value is boolean => typeof value === "boolean";
+const isDateField = (value: WeaviateField): value is Date => value instanceof Date;
+const isNestedField = (value: WeaviateField): value is Record<string, WeaviateField> =>
+  typeof value === "object" && value !== null && !(value instanceof Date) && !Array.isArray(value);
+
+/**
+ * An array is only storable when every item shares one primitive type — Weaviate
+ * has text[]/number[]/boolean[]/date[]/object[], and no tuple type. A mixed array
+ * has no representation, so it becomes null instead of a half-typed property.
+ */
+function toFieldArray(items: unknown[]): WeaviateField {
+  const mapped = items.map(toField);
+  if (mapped.every(isStringField)) return mapped;
+  if (mapped.every(isNumberField)) return mapped;
+  if (mapped.every(isBooleanField)) return mapped;
+  if (mapped.every(isDateField)) return mapped;
+  if (mapped.every(isNestedField)) return mapped;
+  return null;
+}
+
+function toField(value: unknown): WeaviateField {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (value instanceof Date) return value;
+  if (Array.isArray(value)) return toFieldArray(value);
+  if (typeof value === "object") {
+    const nested: Record<string, WeaviateField> = {};
+    for (const [key, inner] of Object.entries(value)) nested[key] = toField(inner);
+    return nested;
+  }
+  return null;
+}
+
+function toProperties(record: Record<string, unknown>): Row {
+  const properties: Row = {};
+  for (const [key, value] of Object.entries(record)) properties[key] = toField(value);
+  return properties;
+}
+
+function toCollectionRow(row: GraphQLRow): CollectionRow {
+  return {
+    uuid: asString(row, "uuid") ?? "",
+    tenant_id: asString(row, "tenant_id"),
+    name: asString(row, "name") ?? "",
+    weaviate_collection_name: asString(row, "weaviate_collection_name") ?? "",
+    owner_user_id: asString(row, "owner_user_id"),
+    record_count: asNumber(row, "record_count"),
+    status: asString(row, "status"),
+    embedder_provider: asString(row, "embedder_provider"),
+    embedder_model: asString(row, "embedder_model"),
+    vector_field: asString(row, "vector_field"),
+    metadata_json: asString(row, "metadata_json"),
+    created_at: asIsoString(row, "created_at"),
+    updated_at: asIsoString(row, "updated_at"),
+  };
+}
+
+/** Oldest first, so a duplicated registry row resolves to the original. */
+function oldestFirst(rows: CollectionRow[]): CollectionRow[] {
+  return [...rows].sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
+}
+
+/**
+ * A value the collection API will accept for an ordering filter.
+ *
+ * The GraphQL builder used to pass these through as valueString or valueNumber
+ * and let the server interpret them. v3 types ordering operators as number | Date
+ * only, so a numeric string becomes a number and a date string becomes a Date. A
+ * value that is neither is rejected rather than coerced into an accidental date —
+ * `new Date("10")` is 2001, not ten.
+ */
+function toComparable(value: unknown): number | Date | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const asNumber = Number(trimmed);
+  if (Number.isFinite(asNumber)) return asNumber;
+  const asDate = new Date(trimmed);
+  return Number.isNaN(asDate.getTime()) ? null : asDate;
+}
 
 /**
  * Collections: registry rows mapping a tenant's collection to a Weaviate class,
@@ -27,26 +114,17 @@ export class CollectionRepository {
     tenantId: string
   ): Promise<CollectionRow | null> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          operator: "And",
-          operands: [
-            { path: ["weaviate_collection_name"], operator: "Equal", valueString: weaviateCollectionName },
-            { path: ["tenant_id"], operator: "Equal", valueString: tenantId },
-          ],
-        })
-        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status embedder_provider embedder_model metadata_json created_at _additional { id }")
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Collection");
+      const { objects } = await collection.query.fetchObjects({
+        filters: Filters.and(
+          collection.filter.byProperty("weaviate_collection_name").equal(weaviateCollectionName),
+          collection.filter.byProperty("tenant_id").equal(tenantId),
+        ),
+      });
 
-      const rows = (result.data?.Get?.Collection || []) as CollectionRow[];
+      const rows = objects.map((object) => toCollectionRow(object.properties));
       if (rows.length === 0) return null;
-
-      rows.sort((a, b) =>
-        String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
-      );
-      return rows[0];
+      return oldestFirst(rows)[0];
     });
   }
 
@@ -61,23 +139,14 @@ export class CollectionRepository {
 
   async getCollectionRegistryEntry(weaviateCollectionName: string): Promise<CollectionRow | null> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          path: ["weaviate_collection_name"],
-          operator: "Equal",
-          valueString: weaviateCollectionName,
-        })
-        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status metadata_json created_at _additional { id }")
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Collection");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("weaviate_collection_name").equal(weaviateCollectionName),
+      });
 
-      const rows = (result.data?.Get?.Collection || []) as CollectionRow[];
+      const rows = objects.map((object) => toCollectionRow(object.properties));
       if (rows.length === 0) return null;
-      rows.sort((a, b) =>
-        String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
-      );
-      return rows[0];
+      return oldestFirst(rows)[0];
     });
   }
 
@@ -104,10 +173,8 @@ export class CollectionRepository {
       logInfo(`      Owner: ${collection.owner_user_id}`);
       logInfo(`      Embedder: ${collection.embedder_provider}/${collection.embedder_model}`);
       
-      const result = await this.port.client.data
-        .creator()
-        .withClassName("Collection")
-        .withProperties({
+      const result = await (await this.port.v3()).collections.get<Row>("Collection").data.insert({
+        properties: {
           uuid: collection.id,
           tenant_id: collection.tenant_id,
           name: collection.name,
@@ -121,10 +188,10 @@ export class CollectionRepository {
           ...(collection.metadata_json ? { metadata_json: collection.metadata_json } : {}),
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
-        })
-        .do();
-      
-      logInfo(`   [Weaviate] Collection object created with ID: ${result.id}`);
+        },
+      });
+
+      logInfo(`   [Weaviate] Collection object created with ID: ${result}`);
     });
   }
 
@@ -134,32 +201,23 @@ export class CollectionRepository {
 
   async updateCollectionRecordCount(collectionId: string, recordCount: number): Promise<void> {
     try {
-      // Get collection to find its Weaviate object ID
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          path: ["uuid"],
-          operator: "Equal",
-          valueString: collectionId,
-        })
-        .withFields("_additional { id }")
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Collection");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("uuid").equal(collectionId),
+        limit: 1,
+      });
 
-      const collection = result.data?.Get?.Collection?.[0];
-      
-      if (collection?._additional?.id) {
-        // Use merger (PATCH) not updater (PUT) — updater replaces ALL properties,
-        // which would wipe tenant_id, name, etc. and make the collection invisible.
-        await this.port.client.data
-          .merger()
-          .withClassName("Collection")
-          .withId(collection._additional.id)
-          .withProperties({
+      const row = objects[0];
+      if (row) {
+        // data.update is a PATCH (HTTP PATCH). data.replace is the PUT that would
+        // wipe tenant_id, name, etc. and make the collection invisible.
+        await collection.data.update({
+          id: row.uuid,
+          properties: {
             record_count: recordCount,
             updated_at: new Date().toISOString(),
-          })
-          .do();
+          },
+        });
       }
     } catch (error) {
       console.warn(`Failed to update collection record count: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -172,26 +230,18 @@ export class CollectionRepository {
 
   async updateCollectionStatus(collectionName: string, status: string): Promise<void> {
     try {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          path: ["weaviate_collection_name"],
-          operator: "Equal",
-          valueString: collectionName,
-        })
-        .withFields("_additional { id }")
-        .withLimit(1)
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Collection");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("weaviate_collection_name").equal(collectionName),
+        limit: 1,
+      });
 
-      const obj = result.data?.Get?.Collection?.[0];
-      if (obj?._additional?.id) {
-        await this.port.client.data
-          .merger()
-          .withClassName("Collection")
-          .withId(obj._additional.id)
-          .withProperties({ status, updated_at: new Date().toISOString() })
-          .do();
+      const row = objects[0];
+      if (row) {
+        await collection.data.update({
+          id: row.uuid,
+          properties: { status, updated_at: new Date().toISOString() },
+        });
       }
     } catch (error) {
       console.warn(`Failed to update collection status: ${error instanceof Error ? error.message : error}`);
@@ -205,21 +255,16 @@ export class CollectionRepository {
   async getTenantCollections(tenantId: string): Promise<CollectionRow[]> {
     return this.port.retry(async () => {
       logInfo(`   [Weaviate] Querying Collection class for tenant: ${tenantId}`);
-      
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({
-          path: ["tenant_id"],
-          operator: "Equal",
-          valueString: tenantId,
-        })
-        .withFields("uuid tenant_id name weaviate_collection_name owner_user_id record_count status embedder_provider embedder_model metadata_json created_at _additional { id }")
-        .do();
 
-      const collections = (result.data?.Get?.Collection || []) as CollectionRow[];
+      const client = await this.port.v3();
+      const collection = client.collections.get<Row>("Collection");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("tenant_id").equal(tenantId),
+      });
+
+      const collections = objects.map((object) => toCollectionRow(object.properties));
       logInfo(`   [Weaviate] Query result: ${collections.length} collections found`);
-      
+
       if (collections.length > 0) {
         logInfo(`   [Weaviate] Collections:`, collections.map((c) => ({
           name: c.name,
@@ -232,32 +277,30 @@ export class CollectionRepository {
       // The stored record_count is often 0 because the update-after-import silently
       // fails (tokenization mismatch on the uuid field lookup in updateCollectionRecordCount).
       // A live Aggregate query is the only reliable source of truth.
+      //
+      // The patch needs the object id, which v3 exposes as `uuid` on the fetched
+      // object rather than inside _additional — hence indexing into `objects`
+      // alongside the mapped rows, which are produced in the same order.
       const enriched = await Promise.all(
-        collections.map(async (col) => {
+        collections.map(async (col, index) => {
           const dataClassName = col.weaviate_collection_name || col.name;
           if (!dataClassName) return col;
+          const objectId = objects[index]?.uuid;
 
           try {
-            const aggResult = await this.port.client.graphql
-              .aggregate()
-              .withClassName(dataClassName)
-              .withFields("meta { count }")
-              .do();
-
-            const liveCount: number =
-              aggResult?.data?.Aggregate?.[dataClassName]?.[0]?.meta?.count ?? col.record_count ?? 0;
+            const aggregate = await client.collections.get<Row>(dataClassName).aggregate.overAll();
+            const liveCount = aggregate.totalCount;
 
             // Patch the stale stored count in the background (fire-and-forget)
-            if (liveCount !== (col.record_count ?? 0) && col._additional?.id) {
-              this.port.client.data
-                .merger()
-                .withClassName("Collection")
-                .withId(col._additional.id)
-                .withProperties({
-                  record_count: liveCount,
-                  updated_at: new Date().toISOString(),
+            if (liveCount !== (col.record_count ?? 0) && objectId) {
+              void collection.data
+                .update({
+                  id: objectId,
+                  properties: {
+                    record_count: liveCount,
+                    updated_at: new Date().toISOString(),
+                  },
                 })
-                .do()
                 .catch((e: unknown) =>
                   console.warn(`[getTenantCollections] Failed to patch record_count for ${dataClassName}:`, e)
                 );
@@ -294,6 +337,7 @@ export class CollectionRepository {
       const offset = (page_number - 1) * page_size;
 
       // Get schema to know field names and their types
+      const client = await this.port.v3();
       let schemaProps: string[] = [];
       // Only single-value text properties are valid for BM25 keyword search.
       // Including non-text fields (numbers, text[], int[]) causes Weaviate to
@@ -301,15 +345,11 @@ export class CollectionRepository {
       // and the LLM receiving no context to answer questions from the collection.
       let textOnlyProps: string[] = [];
       try {
-        const schema = (await this.port.client.schema.classGetter().withClassName(collection_name).do()) as unknown as SchemaClass;
-        const allProps: SchemaProperty[] = schema.properties || [];
-        schemaProps = allProps.map((p) => p.name);
-        textOnlyProps = allProps
-          .filter((p) => {
-            const dt = Array.isArray(p.dataType) ? p.dataType[0] : p.dataType;
-            return dt === "text" || dt === "string";
-          })
-          .map((p) => p.name);
+        const config = await client.collections.get<Row>(collection_name).config.get();
+        schemaProps = config.properties.map((property) => property.name);
+        textOnlyProps = config.properties
+          .filter((property) => property.dataType === "text" || property.dataType === "string")
+          .map((property) => property.name);
       } catch {
         schemaProps = [];
         textOnlyProps = [];
@@ -318,27 +358,9 @@ export class CollectionRepository {
       // Build a flat { fieldName: displayLabel } map — matches CollectionDataPayload on the frontend
       const propertiesMap: Record<string, string> = {};
       for (const p of schemaProps) propertiesMap[p] = p;
-      const fieldsStr = schemaProps.length > 0 ? schemaProps.join(" ") + " _additional { id }" : "_additional { id }";
 
-      let gqlQuery = this.port.client.graphql
-        .get()
-        .withClassName(collection_name)
-        .withFields(fieldsStr)
-        .withLimit(page_size)
-        .withOffset(offset);
-
-      if (query && query.trim()) {
-        const bm25Props = textOnlyProps.filter((p) => p !== "uuid");
-        if (bm25Props.length > 0) {
-          gqlQuery = gqlQuery.withBm25({ query, properties: bm25Props });
-        }
-      }
-
-      // Apply filter_config if provided
-      const whereClause = this.buildFilterClause(filter_config);
-      if (whereClause) {
-        gqlQuery = gqlQuery.withWhere(whereClause as WhereFilter);
-      }
+      const collection = client.collections.get<Row>(collection_name);
+      const filters = this.buildFilterClause(filter_config, collection.filter);
 
       // Apply sorting — the Data page's column headers send sort_on/ascending.
       //
@@ -349,17 +371,21 @@ export class CollectionRepository {
       // whole query.
       const sortProp =
         opts.sort_on && schemaProps.includes(opts.sort_on) ? opts.sort_on : null;
-      if (sortProp) {
-        gqlQuery = gqlQuery.withSort([
-          { path: [sortProp], order: opts.ascending === false ? "desc" : "asc" },
-        ]);
-      }
 
-      const result = await gqlQuery.do();
-      const items = ((result.data?.Get?.[collection_name] || []) as WeaviateDataObject[]).map((obj) => {
-        const { _additional, ...rest } = obj;
-        return { ...rest, _uuid: _additional?.id };
-      });
+      const search = {
+        limit: page_size,
+        offset,
+        ...(filters ? { filters } : {}),
+        ...(sortProp ? { sort: new Sorting<Row>().byProperty(sortProp, opts.ascending !== false) } : {}),
+      };
+
+      const bm25Props = query && query.trim() ? textOnlyProps.filter((p) => p !== "uuid") : [];
+      const result =
+        bm25Props.length > 0
+          ? await collection.query.bm25(query, { ...search, queryProperties: bm25Props })
+          : await collection.query.fetchObjects(search);
+
+      const items = result.objects.map((object) => ({ ...object.properties, _uuid: object.uuid }));
 
       return { properties: propertiesMap, items };
     });
@@ -386,40 +412,30 @@ export class CollectionRepository {
     return this.port.retry(async () => {
       const { collection_name, query, limit = 5, alpha = 0.6, queryVector } = opts;
 
-      // Get schema for field names
-      let schemaProps: string[] = [];
-      try {
-        const schema = (await this.port.client.schema.classGetter().withClassName(collection_name).do()) as unknown as SchemaClass;
-        const declared: SchemaProperty[] = Array.isArray(schema.properties) ? schema.properties : [];
-        schemaProps = declared.map((p) => p.name);
-      } catch {
-        schemaProps = [];
-      }
+      // The GraphQL version fetched the schema only to spell out the property list
+      // in the query string. The collection API returns every property by itself,
+      // so that read is gone rather than translated.
+      const collection = (await this.port.v3()).collections.get<Row>(collection_name);
 
-      const fieldsStr = schemaProps.length > 0
-        ? schemaProps.join(" ") + " _additional { id distance score }"
-        : "_additional { id distance score }";
-
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName(collection_name)
-        .withFields(fieldsStr)
+      const result = await collection.query.hybrid(query, {
+        alpha,
+        limit,
         // When a queryVector is provided (collections with vectorizer:"none" + stored vectors),
         // pass it explicitly so Weaviate can use both BM25 + stored vector similarity.
-        // Without it, Weaviate degrades to BM25-only for vectorizer:"none" collections.
-        .withHybrid(queryVector ? { query, alpha, vector: queryVector } : { query, alpha })
-        .withLimit(limit)
-        .do();
-
-      const items = ((result.data?.Get?.[collection_name] || []) as WeaviateDataObject[]).map((obj) => {
-        const { _additional, ...rest } = obj;
-        return {
-          ...rest,
-          _uuid: _additional?.id,
-          _distance: _additional?.distance,
-          _score: _additional?.score,
-        };
+        // Without it, a vectorizer:"none" class REJECTS the hybrid query outright
+        // ("VectorFromInput was called without vectorizer") — verified against the
+        // server, and the GraphQL query this replaces failed the same way, so the
+        // "degrades to BM25-only" this comment used to claim was never true.
+        ...(queryVector ? { vector: queryVector } : {}),
+        returnMetadata: ["distance", "score"],
       });
+
+      const items = result.objects.map((object) => ({
+        ...object.properties,
+        _uuid: object.uuid,
+        _distance: object.metadata?.distance,
+        _score: object.metadata?.score,
+      }));
 
       return { items };
     });
@@ -432,16 +448,12 @@ export class CollectionRepository {
   async getObjectById(collectionName: string, uuid: string): Promise<{ properties: { name: string; dataType: string }[]; item: Record<string, unknown> } | null> {
     return this.port.retry(async () => {
       try {
-        const obj = await this.port.client.data
-          .getterById()
-          .withClassName(collectionName)
-          .withId(uuid)
-          .do();
+        const object = await (await this.port.v3()).collections.get<Row>(collectionName).query.fetchObjectById(uuid);
 
-        if (!obj) return null;
+        if (!object) return null;
 
-        const properties = Object.keys(obj.properties || {}).map((name) => ({ name, dataType: "text" }));
-        return { properties, item: { ...obj.properties, _uuid: obj.id } as Record<string, unknown> };
+        const properties = Object.keys(object.properties).map((name) => ({ name, dataType: "text" }));
+        return { properties, item: { ...object.properties, _uuid: object.uuid } };
       } catch {
         return null;
       }
@@ -454,21 +466,19 @@ export class CollectionRepository {
 
   async getCollectionMetadata(collectionName: string): Promise<CollectionMetadata | null> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Analysis")
-        .withWhere({ path: ["collection_id"], operator: "Equal", valueString: collectionName })
-        .withFields("uuid collection_id tenant_id field_metadata field_display_types summary sample_records field_count analyzed_at")
-        .withLimit(1)
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Analysis");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("collection_id").equal(collectionName),
+        limit: 1,
+      });
 
-      const obj = result.data?.Get?.Analysis?.[0] as AnalysisRow | undefined;
-      if (!obj) return null;
+      const row = objects[0]?.properties;
+      if (!row) return null;
 
       let rawFields: unknown[] = [];
       let fieldDisplayTypes: Record<string, string> = {};
-      try { rawFields = JSON.parse(obj.field_metadata || "[]") as unknown[]; } catch { /* ignore malformed field_metadata */ }
-      try { fieldDisplayTypes = JSON.parse(obj.field_display_types || "{}") as Record<string, string>; } catch { /* ignore malformed field_display_types */ }
+      try { rawFields = JSON.parse(asString(row, "field_metadata") || "[]") as unknown[]; } catch { /* ignore malformed field_metadata */ }
+      try { fieldDisplayTypes = JSON.parse(asString(row, "field_display_types") || "{}") as Record<string, string>; } catch { /* ignore malformed field_display_types */ }
 
       // Transform FieldStat[] array into { [fieldName]: MetadataField } dictionary
       // that the frontend MetadataCollection type expects
@@ -520,8 +530,8 @@ export class CollectionRepository {
         fields,
         mappings,
         field_display_types: fieldDisplayTypes,
-        length: obj.field_count || 0,
-        summary: obj.summary || "",
+        length: asNumber(row, "field_count") || 0,
+        summary: asString(row, "summary") || "",
         named_vectors: [],
         vectorizer: { vectorizer: "none", model: "none" },
       };
@@ -539,16 +549,14 @@ export class CollectionRepository {
       const patch = updates as Record<string, unknown>;
 
       // Re-fetch with id for update
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Analysis")
-        .withWhere({ path: ["collection_id"], operator: "Equal", valueString: collectionName })
-        .withFields("_additional { id } field_metadata field_display_types summary")
-        .withLimit(1)
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Analysis");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("collection_id").equal(collectionName),
+        limit: 1,
+      });
 
-      const obj = result.data?.Get?.Analysis?.[0];
-      if (!obj?._additional?.id) return existing;
+      const row = objects[0];
+      if (!row) return existing;
 
       const updatedFields = (patch.fields as Record<string, unknown>) || existing.fields;
       const updatedSummary = (patch.summary as string) ?? existing.summary;
@@ -561,16 +569,14 @@ export class CollectionRepository {
         updatedFieldDisplayTypes = { ...updatedFieldDisplayTypes, ...(patch.mappings as Record<string, string>) };
       }
 
-      await this.port.client.data
-        .merger()
-        .withClassName("Analysis")
-        .withId(obj._additional.id)
-        .withProperties({
+      await collection.data.update({
+        id: row.uuid,
+        properties: {
           field_metadata: JSON.stringify(updatedFields),
           field_display_types: JSON.stringify(updatedFieldDisplayTypes),
           summary: updatedSummary,
-        })
-        .do();
+        },
+      });
 
       return { ...existing, fields: updatedFields, summary: updatedSummary, field_display_types: updatedFieldDisplayTypes };
     });
@@ -582,17 +588,15 @@ export class CollectionRepository {
 
   async deleteCollectionMetadata(collectionName: string): Promise<void> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Analysis")
-        .withWhere({ path: ["collection_id"], operator: "Equal", valueString: collectionName })
-        .withFields("_additional { id }")
-        .withLimit(1)
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Analysis");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("collection_id").equal(collectionName),
+        limit: 1,
+      });
 
-      const obj = result.data?.Get?.Analysis?.[0];
-      if (obj?._additional?.id) {
-        await this.port.client.data.deleter().withClassName("Analysis").withId(obj._additional.id).do();
+      const row = objects[0];
+      if (row) {
+        await collection.data.deleteById(row.uuid);
       }
     });
   }
@@ -604,23 +608,14 @@ export class CollectionRepository {
 
   async deleteCollectionRegistryEntry(collectionName: string): Promise<void> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({ path: ["weaviate_collection_name"], operator: "Equal", valueString: collectionName })
-        .withFields("_additional { id }")
-        .withLimit(10)
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Collection");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("weaviate_collection_name").equal(collectionName),
+        limit: 10,
+      });
 
-      const objects = (result.data?.Get?.Collection || []) as CollectionRow[];
-      for (const obj of objects) {
-        if (obj._additional?.id) {
-          await this.port.client.data
-            .deleter()
-            .withClassName("Collection")
-            .withId(obj._additional.id)
-            .do();
-        }
+      for (const object of objects) {
+        await collection.data.deleteById(object.uuid);
       }
     });
   }
@@ -631,7 +626,7 @@ export class CollectionRepository {
 
   async deleteWeaviateClass(className: string): Promise<void> {
     try {
-      await this.port.client.schema.classDeleter().withClassName(className).do();
+      await (await this.port.v3()).collections.delete(className);
       logInfo(`\u2705 Deleted Weaviate class: ${className}`);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
@@ -650,26 +645,22 @@ export class CollectionRepository {
 
   async updateCollectionMetadataJson(collectionName: string, newMetadataJson: string): Promise<void> {
     return this.port.retry(async () => {
-      const result = await this.port.client.graphql
-        .get()
-        .withClassName("Collection")
-        .withWhere({ path: ["weaviate_collection_name"], operator: "Equal", valueString: collectionName })
-        .withFields("_additional { id } metadata_json")
-        .withLimit(1)
-        .do();
+      const collection = (await this.port.v3()).collections.get<Row>("Collection");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("weaviate_collection_name").equal(collectionName),
+        limit: 1,
+      });
 
-      const obj = result.data?.Get?.Collection?.[0];
-      if (!obj?._additional?.id) {
+      const row = objects[0];
+      if (!row) {
         console.warn(`[WeaviateService] updateCollectionMetadataJson: no Collection found for "${collectionName}"`);
         return;
       }
 
-      await this.port.client.data
-        .merger()
-        .withClassName("Collection")
-        .withId(obj._additional.id)
-        .withProperties({ metadata_json: newMetadataJson })
-        .do();
+      await collection.data.update({
+        id: row.uuid,
+        properties: { metadata_json: newMetadataJson },
+      });
 
       logInfo(`[WeaviateService] Updated metadata_json for "${collectionName}"`);
     });
@@ -695,13 +686,11 @@ export class CollectionRepository {
     };
 
     return this.port.retry(async () => {
-      const result = await this.port.client.data
-        .creator()
-        .withClassName(collectionName)
-        .withProperties(dataWithTenant)
-        .do();
+      const result = await (await this.port.v3()).collections.get<Row>(collectionName).data.insert({
+        properties: toProperties(dataWithTenant),
+      });
 
-      return result;
+      return { id: result, properties: dataWithTenant };
     });
   }
 
@@ -709,19 +698,18 @@ export class CollectionRepository {
    * Save user feedback on a query result
    */
 
-  private buildFilterClause(filterConfig: unknown): WhereClause | null {
+  private buildFilterClause(filterConfig: unknown, filter: Filter<Row>): FilterValue | null {
     if (!filterConfig) return null;
     const cfg = filterConfig as FilterConfig;
 
     // Compound filter: { type: "all" | "any", filters: [...] }
     if (cfg.type === "all" || cfg.type === "any") {
-      const operator = cfg.type === "all" ? "And" : "Or";
       const operands = (cfg.filters || [])
-        .map((f) => this.buildFilterClause(f))
-        .filter((clause): clause is WhereClause => clause !== null);
+        .map((f) => this.buildFilterClause(f, filter))
+        .filter((clause): clause is FilterValue => clause !== null);
       if (operands.length === 0) return null;
       if (operands.length === 1) return operands[0];
-      return { operator, operands };
+      return cfg.type === "all" ? Filters.and(...operands) : Filters.or(...operands);
     }
 
     // Leaf filter: { property, operator, value }. The frontend's Filter type
@@ -730,39 +718,43 @@ export class CollectionRepository {
     const property = rawProperty ?? field;
     if (!property || !op) return null;
 
-    const isNumeric = typeof value === "number";
-    const valueKey = isNumeric ? "valueNumber" : "valueString";
-    const valueVal = isNumeric ? value : String(value ?? "");
+    const byProperty = filter.byProperty(property);
+    const text = String(value ?? "");
 
     switch (op) {
       case "equal":
-        return { path: [property], operator: "Equal", [valueKey]: valueVal };
+        return typeof value === "number" ? byProperty.equal(value) : byProperty.equal(text);
       case "not_equal":
-        return { path: [property], operator: "NotEqual", [valueKey]: valueVal };
+        return typeof value === "number" ? byProperty.notEqual(value) : byProperty.notEqual(text);
       case "greater_than":
-        return { path: [property], operator: "GreaterThan", [valueKey]: valueVal };
       case "less_than":
-        return { path: [property], operator: "LessThan", [valueKey]: valueVal };
       case "greater_or_equal":
       case "greater_than_or_equal":
-        return { path: [property], operator: "GreaterThanEqual", [valueKey]: valueVal };
       case "less_or_equal":
-      case "less_than_or_equal":
-        return { path: [property], operator: "LessThanEqual", [valueKey]: valueVal };
+      case "less_than_or_equal": {
+        const comparable = toComparable(value);
+        if (comparable === null) return null;
+        if (op === "greater_than") return byProperty.greaterThan(comparable);
+        if (op === "less_than") return byProperty.lessThan(comparable);
+        if (op === "greater_or_equal" || op === "greater_than_or_equal") return byProperty.greaterOrEqual(comparable);
+        return byProperty.lessOrEqual(comparable);
+      }
       case "contains":
         // Weaviate "Like" supports wildcard matching — wrap value in wildcards
-        return { path: [property], operator: "Like", valueString: `*${String(value ?? "")}*` };
+        return byProperty.like(`*${text}*`);
       case "not_contains":
-        // Negate a Like filter using an outer Not (Not is an operator in Weaviate v3 GraphQL)
-        return {
-          operator: "And",
-          operands: [
-            { path: [property], operator: "Like", valueString: `*${String(value ?? "")}*` },
-          ].map((f) => ({ ...f, negate: true })),
-        };
+        // Not expressible through this client build. v3's Filters.not() serialises
+        // into a gRPC Not the server rejects for ANY inner filter
+        // ("paths needs to have a uneven number of components ... got []"), and the
+        // v2 builder this replaces threw on its negate flag outright ("unrecognized
+        // key 'negate'"), so this operator has never filtered anything. Failing
+        // loudly beats returning unfiltered rows that look filtered.
+        throw new Error(
+          `Unsupported filter operator "not_contains" on "${property}": the Weaviate client cannot express a negated Like.`
+        );
       case "is_empty":
       case "is_not_empty":
-        // Not supported by Weaviate v3 TS GraphQL client — skip silently
+        // Not supported by this filter surface — skip silently
         return null;
       default:
         return null;
