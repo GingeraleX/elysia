@@ -768,12 +768,13 @@ export class WeaviateService {
       const collection = (await this.v3()).collections.get<Row>("TenantConfig");
       for (const cfg of configs) {
         if (cfg.uuid !== exceptConfigId && cfg.is_default && cfg._additional?.id) {
-          // data.replace is the PUT the old updater() issued: it replaces ALL
-          // properties with the ones given here. Kept as-is by this migration so
-          // the behaviour is identical; see the follow-up commit that stops it
-          // wiping the config it clears.
+          // data.update is the PATCH v2's merger() issued. The old updater() here was
+          // a PUT whose payload is only { is_default }, and Weaviate's PUT replaces
+          // every property it is not given: clearing the default flag nulled
+          // config_name, tenant_id, settings_json and even uuid, leaving a config
+          // that no longer lists under its tenant nor resolves by its logical id.
           await collection.data
-            .replace({
+            .update({
               id: cfg._additional.id,
               properties: { is_default: false },
             })
