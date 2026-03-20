@@ -803,7 +803,7 @@ export class WeaviateService {
   /**
    * Get a single full config (BackendConfig + FrontendConfig) by config UUID
    */
-  async getTenantConfig(configId: string): Promise<{ backend: BackendConfig; frontend: FrontendConfig; weaviate_id?: string } | null> {
+  async getTenantConfig(configId: string): Promise<{ backend: BackendConfig; frontend: FrontendConfig; weaviate_id?: string; created_at?: string } | null> {
     return this.retryOperation(async () => {
       const collection = (await this.v3()).collections.get<Row>("TenantConfig");
       const { objects } = await collection.query.fetchObjects({
@@ -843,7 +843,7 @@ export class WeaviateService {
         settings,
       };
 
-      return { backend, frontend: frontendCfg, weaviate_id: object.uuid };
+      return { backend, frontend: frontendCfg, weaviate_id: object.uuid, created_at: asIsoString(raw, "created_at") };
     });
   }
 
@@ -893,6 +893,7 @@ export class WeaviateService {
         await collection.data.deleteById(existing.weaviate_id).catch(() => false);
       }
 
+      const now = new Date().toISOString();
       const configProperties: Row = {
         uuid: config.id,
         tenant_id: config.tenant_id,
@@ -905,11 +906,12 @@ export class WeaviateService {
         branch_initialisation: mergedBackend.branch_initialisation,
         settings_json: JSON.stringify(mergedBackend.settings),
         frontend_config_json: JSON.stringify(mergedFrontend),
-        updated_at: new Date().toISOString(),
+        // The row is replaced, not patched, so created_at has to be carried over by
+        // hand: it is the only record of when the config was first written, and
+        // setting it only on create used to re-date every config on every save.
+        created_at: existing?.created_at ?? now,
+        updated_at: now,
       };
-      // created_at is only written on the first save; an absent property keeps the
-      // replace from re-dating an existing config.
-      if (!existing) configProperties.created_at = new Date().toISOString();
 
       const result = await (await this.v3()).collections.get<Row>("TenantConfig").data.insert({
         properties: configProperties,
