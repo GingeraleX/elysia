@@ -7,7 +7,7 @@ Production-ready multi-file document ingestion with local embedding models.
 ✅ **Multi-File Support**: TXT, CSV, PDF in one batch  
 ✅ **Auto-Routing**: MIME type detection + handler selection  
 ✅ **Best-Per-Role Models**: Hugging Face models optimized per document type  
-✅ **Local Inference**: @xenova/transformers (no external API calls)  
+✅ **Local Inference**: `@huggingface/transformers` (no external API calls)  
 ✅ **Smart Chunking**: Type-aware paragraph/row/page splitting  
 ✅ **RBAC Metadata**: Per-user, per-role visibility + filtering  
 ✅ **Batch Processing**: Efficient bulk embedding (default 32 objects/batch)  
@@ -261,22 +261,47 @@ docker ps | grep weaviate
 ```
 
 ### Slow Embeddings on CPU
-- Expected for @xenova/transformers on CPU
+- Expected for the local transformer models on CPU
 - Consider GPU deployment or pre-embedding service
 
 ---
 
 ## Dependencies
 
+Exactly three packages are imported anywhere under `src/embeddings/`. The versions are the
+installed ones (pinned in `backend/package.json`), not ranges:
+
 ```json
 {
-  "@xenova/transformers": "^2.12.0",
-  "csv-parse": "^5.5.0",
-  "pdf-parse": "^1.1.1",
-  "weaviate-ts-client": "^1.4.0",
-  "elysia": "^0.8.0"
+  "@huggingface/transformers": "4.3.2",
+  "csv-parse": "6.2.1",
+  "pdf-parse": "2.4.5"
 }
 ```
+
+| Package | Imported by | How |
+| ------- | ----------- | --- |
+| `@huggingface/transformers` | `providers/hugging-face-provider.ts` | `pipeline` + the `FeatureExtractionPipeline` type |
+| `csv-parse` | `handlers/csv-handler.ts` | `csv-parse/sync` |
+| `pdf-parse` | `handlers/pdf-handler.ts` | a dynamic `await import("pdf-parse")` inside the handler |
+
+`pdf-parse` is imported lazily inside the handler, so it does not appear in a scan of that
+file's import block; the other two are static.
+
+The model ids still read `Xenova/all-MiniLM-L6-v2`, `Xenova/gte-small` and so on. That is
+correct: `@huggingface/transformers` is the renamed successor package and resolves the
+`Xenova/` model ids unchanged — and the id is persisted in collection metadata, so changing
+it is a migration rather than a rename.
+
+**No Weaviate client is listed, and none is imported here.** This folder stops at
+`EmbeddedObject[]`; the write happens in `routes/data-import.ts` through
+`WeaviateService.v3Client()`. `weaviate-ts-client` was removed from the repository in Phase
+4f, and `weaviate-client` is a dependency of the data layer rather than of this folder —
+adding a client import here would put a second writer beside the one that owns the schema.
+
+**No `elysia` either.** Routing, auth and the multipart request belong to
+`routes/data-import.ts`; this folder receives parsed files and returns chunks plus vectors,
+which is what keeps it testable without a server.
 
 ---
 
