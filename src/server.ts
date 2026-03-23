@@ -16,27 +16,38 @@ logInfo("============================================================");
 logInfo("🔗 Connecting to Weaviate...");
 
 const weaviateService = new WeaviateService();
-
-weaviateService
-  .initializeSchema()
-  .then(() => {
-    logInfo("✅ SCHEMA INITIALIZATION COMPLETE");
-    logInfo("✅ Weaviate ready");
-    logInfo("============================================================");
-  })
-  .catch((err) => {
-    console.error("❌ Weaviate initialization failed:", err);
-    logInfo("⚠️  Backend starting anyway, but Weaviate operations will fail");
-  });
-
-const app = createApp({ weaviateService });
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT);
+/**
+ * Boot in the order that keeps a broken data layer off the network.
+ *
+ * Schema initialisation used to be fire-and-forget: a failure was logged and the
+ * server listened anyway, so every request then failed one at a time. Since the v2
+ * client was removed, all object reads and writes go over gRPC, and
+ * waitForWeaviate() fails hard when that channel is closed — a process in that
+ * state can serve nothing, so it exits instead of listening.
+ */
+async function main(): Promise<void> {
+  try {
+    await weaviateService.initializeSchema();
+  } catch (error) {
+    console.error("❌ Weaviate initialization failed:", error);
+    process.exit(1);
+  }
 
-logInfo("\n============================================================");
-logInfo("✅ BACKEND READY");
-logInfo(`✅ Server is running at http://localhost:${PORT}`);
-logInfo(`🗺️  Route index: http://localhost:${PORT}/api/routes`);
-logInfo("🔐 Multi-tenancy enabled with automatic tenant filtering");
-logInfo("============================================================\n");
+  logInfo("✅ SCHEMA INITIALIZATION COMPLETE");
+  logInfo("✅ Weaviate ready");
+  logInfo("============================================================");
+
+  const app = createApp({ weaviateService });
+  app.listen(PORT);
+
+  logInfo("\n============================================================");
+  logInfo("✅ BACKEND READY");
+  logInfo(`✅ Server is running at http://localhost:${PORT}`);
+  logInfo(`🗺️  Route index: http://localhost:${PORT}/api/routes`);
+  logInfo("🔐 Multi-tenancy enabled with automatic tenant filtering");
+  logInfo("============================================================\n");
+}
+
+void main();

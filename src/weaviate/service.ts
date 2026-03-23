@@ -3,8 +3,6 @@
  * Initialize schema and manage Weaviate collections
  */
 
-import weaviate from "weaviate-ts-client";
-import type { WeaviateClient } from "weaviate-ts-client";
 import { Filters } from "weaviate-client";
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
 import { connectWeaviateV3, probeWeaviateGrpc } from "./client-v3";
@@ -48,10 +46,10 @@ function errorMessage(error: unknown): string {
 }
 
 // ─── Weaviate row / result shapes ────────────────────────────────────────────
-// The GraphQL builders in weaviate-ts-client return `Promise<any>`, and the
-// schema types model `properties` as an open object while the server really
-// returns an array. These interfaces describe the runtime shapes the service
-// reads, so callers get real types instead of `any`.
+// These interfaces describe the runtime shapes the service reads. The typed
+// client keys its results off a property generic, but these rows span several
+// classes and are decoded through the coercions in ./graphql-result, so an open
+// record is the honest type at this boundary.
 
 /** Metadata Weaviate attaches to a GraphQL row under `_additional`. */
 interface WeaviateAdditional {
@@ -224,8 +222,8 @@ interface FeedbackRow {
 // ─── Row mappers ─────────────────────────────────────────────────────────────
 // Rows are built field by field from checked values instead of asserted. Optional
 // fields stay optional: a field the server did not return is undefined, not a
-// fabricated default. `objectId` is the v3 object's own uuid, which the old
-// GraphQL reads surfaced as _additional { id } and which deletes/patches need.
+// fabricated default. `objectId` is the v3 object's own uuid, which deletes and
+// patches need; it replaces the old `_additional { id }`.
 
 function toTenantConfigRow(row: GraphQLRow, objectId?: string): TenantConfigRow {
   return {
@@ -325,7 +323,6 @@ export interface DocumentConfig {
 }
 
 export class WeaviateService {
-  private client: WeaviateClient;
   private weaviateUrl: string;
   /** Guests whose showcase rows are being written right now (two tabs, one seed). */
   private showcaseSeeding = new Set<string>();
@@ -336,7 +333,7 @@ export class WeaviateService {
   /** Collection aggregate. */
   private readonly collections: CollectionRepository;
 
-  constructor(weaviateUrl?: string, client?: WeaviateClient) {
+  constructor(weaviateUrl?: string) {
     // Prefer explicit arg, then WEAVIATE_URL env, then WEAVIATE_HOST env, then fallback
     this.weaviateUrl =
       weaviateUrl ??
@@ -344,67 +341,39 @@ export class WeaviateService {
       (process.env.WEAVIATE_HOST
         ? `http://${process.env.WEAVIATE_HOST}:${process.env.WEAVIATE_PORT ?? "8080"}`
         : "http://localhost:8080");
-    // Injection seam: an explicit client lets a test exercise the real query
-    // builders — and therefore the inline `tenant_id` predicate every read
-    // carries — without a running Weaviate. Production always passes one
-    // argument and gets the networked client below.
-    this.client =
-      client ??
-      weaviate.client({
-        scheme: this.weaviateUrl.startsWith("https") ? "https" : "http",
-        host: this.weaviateUrl.replace(/^https?:\/\//, ""),
-      });
 
     this.tenants = new TenantRepository({
-      client: this.client,
       v3: () => this.v3(),
       retry: (fn) => this.retryOperation(fn),
     });
     this.conversations = new ConversationRepository({
-      client: this.client,
       v3: () => this.v3(),
       retry: (fn) => this.retryOperation(fn),
     });
     this.collections = new CollectionRepository({
-      client: this.client,
       v3: () => this.v3(),
       retry: (fn) => this.retryOperation(fn),
     });
-  }
-
-  /**
-   * The raw client, for the two callers that still speak GraphQL directly.
-   *
-   * The ingestion socket used to reach it through `service["client"]`, i.e. by
-   * indexing past TypeScript's private modifier. That hid the coupling and would
-   * survive a rename of the field. This accessor is the honest version: one
-   * named seam, easy to find, and the migration to the typed client can delete
-   * it along with its two call sites.
-   */
-  graphqlClient(): WeaviateClient {
-    return this.client;
   }
 
   /**
    * The v3 client, for callers that manage their own objects.
    *
-   * Same seam as graphqlClient(), for the services that write to their own
-   * classes (presets, themes, the ingestion socket) instead of going through a
-   * repository. Unlike the v2 accessor this one is async, because the connection
-   * is opened on first use.
+   * The services that write to their own classes (presets, themes, the ingestion
+   * socket) take this instead of going through a repository. It is async because
+   * the connection is opened on first use.
    */
   async v3Client(): Promise<V3Client> {
     return this.v3();
   }
 
   /**
-   * The v3 client, connected on first use (Phase 4f).
+   * The v3 client, connected on first use.
    *
-   * v2 and v3 run side by side while the data layer migrates. Construction stays
-   * synchronous because the app builds this service at module scope, so the
-   * connection is opened by whoever needs it first. The promise is cached rather
-   * than the client, so two concurrent first callers cannot open two connections;
-   * a rejected attempt clears the cache so the next call retries.
+   * Construction stays synchronous because the app builds this service at module
+   * scope, so the connection is opened by whoever needs it first. The promise is
+   * cached rather than the client, so two concurrent first callers cannot open two
+   * connections; a rejected attempt clears the cache so the next call retries.
    */
   private v3Connection: Promise<V3Client> | null = null;
 
@@ -422,35 +391,46 @@ export class WeaviateService {
    */
   async waitForWeaviate(maxAttempts: number = 30, delayMs: number = 1000): Promise<void> {
     logInfo("🔄 Waiting for Weaviate to be ready...");
-    
+
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      // HTTP readiness is the retryable condition; gRPC reachability is not. The
+      // probe below has to sit OUTSIDE this try/catch, or its throw is swallowed as
+      // "not ready yet" and retried for the full minute before reporting a timeout
+      // that names the wrong cause.
+      let httpReady = false;
       try {
         const response = await fetch(`${this.weaviateUrl}/v1/.well-known/ready`);
-        if (response.ok) {
-          logInfo(`✅ Weaviate is ready (attempt ${attempt}/${maxAttempts})`);
-          // The v3 client that the data layer is migrating to speaks gRPC. Its
-          // connectToCustom() performs an eager gRPC health check, so the channel has
-          // to be reachable before any v3 call — including REST-shaped ones — can run.
-          // Probe it here so a closed 50051 shows up in the boot log next to the HTTP
-          // readiness line, with the variables that fix it, instead of as a startup
-          // failure in whichever call happens to be first.
-          void probeWeaviateGrpc().then(({ ready, error }) => {
-            if (ready) {
-              logInfo("✅ Weaviate gRPC reachable");
-            } else {
-              logInfo(`⚠️ Weaviate gRPC unreachable (${error ?? "unknown error"}) — set WEAVIATE_GRPC_HOST/WEAVIATE_GRPC_PORT if the gRPC port is not the default 50051 on the same host`);
-            }
-          });
-          return;
-        }
+        httpReady = response.ok;
       } catch {
-        if (attempt % 5 === 0) {
-          logInfo(`⏳ Still waiting for Weaviate... (${attempt}/${maxAttempts})`);
-        }
-        await new Promise(resolve => setTimeout(resolve, delayMs));
+        httpReady = false;
       }
+
+      if (httpReady) {
+        logInfo(`✅ Weaviate is ready (attempt ${attempt}/${maxAttempts})`);
+        // The data layer speaks gRPC, and connectToCustom() performs an eager gRPC
+        // health check, so the channel has to be reachable before any call —
+        // including REST-shaped ones — can run. This is a hard requirement since
+        // the v2 client was removed: a closed 50051 is a total data-layer outage,
+        // and failing here names the fix instead of surfacing as a hang or a
+        // connection error inside whichever call happens to be first.
+        const grpc = await probeWeaviateGrpc();
+        if (!grpc.ready) {
+          throw new Error(
+            `Weaviate gRPC is unreachable at ${this.weaviateUrl} (${grpc.error ?? "unknown error"}). ` +
+            `Every data path uses gRPC: expose the port (default 50051) or set ` +
+            `WEAVIATE_GRPC_HOST / WEAVIATE_GRPC_PORT / WEAVIATE_GRPC_SECURE.`
+          );
+        }
+        logInfo("✅ Weaviate gRPC reachable");
+        return;
+      }
+
+      if (attempt % 5 === 0) {
+        logInfo(`⏳ Still waiting for Weaviate... (${attempt}/${maxAttempts})`);
+      }
+      await new Promise(resolve => setTimeout(resolve, delayMs));
     }
-    
+
     throw new Error(`Weaviate did not become ready after ${maxAttempts} attempts (${maxAttempts * delayMs}ms)`);
   }
 
@@ -479,7 +459,6 @@ export class WeaviateService {
         try {
           // Phase 4f: read the schema through v3, which returns typed collection
           // configs — the v2 getter returned `any` and the caller asserted a shape.
-          // The schema API is HTTP, so this read does not need the gRPC channel yet.
           const configs = await (await this.v3()).collections.listAll();
           return {
             classes: configs.map((config) => ({

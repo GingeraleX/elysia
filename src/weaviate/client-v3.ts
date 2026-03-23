@@ -1,14 +1,14 @@
 /**
- * weaviate-client v3 connection layer (Phase 4f, step 1 of 4).
+ * weaviate-client connection layer.
  *
- * The v2 client (`weaviate-ts-client`) speaks HTTP/GraphQL only; v3 speaks the
- * same HTTP for schema and GraphQL but sends all object CRUD and queries over
- * gRPC. That is the one genuinely new piece of configuration: `WEAVIATE_URL`
- * describes the HTTP side, and the gRPC side defaults to the same host on 50051.
+ * The client speaks the same HTTP as before for schema management but sends all
+ * object CRUD and queries over gRPC. That is the one genuinely new piece of
+ * configuration: `WEAVIATE_URL` describes the HTTP side, and the gRPC side
+ * defaults to the same host on 50051.
  *
- * During the migration both clients stay connected — v2 keeps serving the call
- * sites that have not moved yet — so this module owns the v3 side only and does
- * not replace anything.
+ * This module is the only place that opens a connection, so it is also the only
+ * place that knows about WEAVIATE_GRPC_HOST / WEAVIATE_GRPC_PORT /
+ * WEAVIATE_GRPC_SECURE.
  */
 import weaviate, { type WeaviateClient } from "weaviate-client";
 

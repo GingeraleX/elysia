@@ -1,17 +1,12 @@
-import type { WeaviateClient } from "weaviate-ts-client";
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
 import { asIsoString, asString } from "./graphql-result";
 import type { TenantRow, UserTenantRoleRow } from "./service";
 
 /**
- * The narrow surface a repository needs from the service: the clients and one
+ * The narrow surface a repository needs from the service: the client and one
  * retry policy. Keeping it this small is what lets a test hand in a fake.
- *
- * `client` is the v2 client. It stays until the conversation and collection
- * repositories move too — this file no longer reads it, but they still do.
  */
 export interface WeaviateQueryPort {
-  client: WeaviateClient;
   v3(): Promise<V3Client>;
   retry<T>(fn: () => Promise<T>): Promise<T>;
 }
