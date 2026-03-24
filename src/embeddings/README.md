@@ -26,7 +26,7 @@ IngestionManager.ingestFiles()
     ↓
 ├─ Group by MIME type
 ├─ For each file:
-│  ├─ EmbeddingRouter → selects handler (TextHandler/CsvHandler/PdfHandler)
+│  ├─ EmbeddingRouter → selects handler (TextHandler/CsvHandler/JsonHandler/PdfHandler)
 │  ├─ Handler.extractChunks() → RawChunk[]
 │  ├─ getBestModelForRole() → ModelConfig
 │  ├─ getModelProvider() → HuggingFaceProvider instance
@@ -34,11 +34,12 @@ IngestionManager.ingestFiles()
 │  ├─ BatchProcessor.embedObjects() → add vectors via HF model
 │  └─ AuditLogger.logFileParsed() + logEmbeddingProcessed()
     ↓
-Aggregate all EmbeddedObjects
+Returns { success, summary, embeddedObjects } — nothing is written to Weaviate here
     ↓
-IngestionManager.batchInsertToWeaviate()
-    ↓
-Weaviate (Document & Table classes with vectors)
+routes/data-import.ts (POST /api/import/start) owns persistence:
+├─ ensures the target class exists with a vector index (WeaviateService v3 client)
+├─ POST /v1/batch/objects with the properties and the vectors from above
+└─ the class is named by the request, not a fixed Document/Table pair
 ```
 
 ---
@@ -96,10 +97,14 @@ MODEL_CONFIGS: {
 ## Usage Example
 
 ### Backend (TypeScript/Elysia)
+
+Paths are relative to a file in `src/routes/`, which is where this runs — the class names are
+PascalCase, the file names kebab-case.
+
 ```typescript
-import { IngestionManager } from "./embeddings/IngestionManager";
-import { EmbeddingRouter } from "./embeddings/EmbeddingRouter";
-import { AuditLogger } from "./audit/AuditLogger";
+import { IngestionManager } from "../embeddings/ingestion-manager";
+import { EmbeddingRouter } from "../embeddings/embedding-router";
+import { AuditLogger } from "../audit/audit-logger";
 
 const router = new EmbeddingRouter();
 const auditLogger = new AuditLogger(async (record) => {
@@ -294,10 +299,11 @@ correct: `@huggingface/transformers` is the renamed successor package and resolv
 it is a migration rather than a rename.
 
 **No Weaviate client is listed, and none is imported here.** This folder stops at
-`EmbeddedObject[]`; the write happens in `routes/data-import.ts` through
-`WeaviateService.v3Client()`. `weaviate-ts-client` was removed from the repository in Phase
-4f, and `weaviate-client` is a dependency of the data layer rather than of this folder —
-adding a client import here would put a second writer beside the one that owns the schema.
+`EmbeddedObject[]`; persistence belongs to `routes/data-import.ts`, which ensures the class
+through `WeaviateService.v3Client()` and posts the objects to Weaviate's REST batch endpoint.
+`weaviate-ts-client` was removed from the repository in Phase 4f, and `weaviate-client` is a
+dependency of the data layer rather than of this folder — adding a client import here would
+put a second writer beside the one that owns the schema.
 
 **No `elysia` either.** Routing, auth and the multipart request belong to
 `routes/data-import.ts`; this folder receives parsed files and returns chunks plus vectors,
