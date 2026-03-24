@@ -141,26 +141,60 @@ console.log(result);
 ```
 
 ### Frontend (React)
+
+The endpoint takes JSON, not multipart: the file is parsed in the browser and the rows are
+posted as `data_records`. This mirrors `app/components/data-import/data-import-hub.tsx`, the
+only caller.
+
 ```typescript
-const handleMultiFileUpload = async (files: FileList) => {
-  const formData = new FormData();
-  for (let file of files) {
-    formData.append("files", file);
+interface ImportRequest {
+  tenant_id: string; // or user_id — the route needs one of the two
+  collection_name: string; // sanitised to a Weaviate class name server-side
+  data_records: Record<string, unknown>[]; // must be non-empty
+  embedder_config: {
+    provider: string;
+    model: string;
+    field_display_types?: Record<string, string>;
+  };
+  extraction_model?: string; // recorded in collection metadata
+  context_label?: string; // recorded in collection metadata
+}
+
+const handleStartImport = async (request: ImportRequest) => {
+  const response = await fetch("/api/import/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+
+  const data = await response.json();
+  // Refusals answer { success: false, error, import_id: null }: 400 when both
+  // tenant_id and user_id are missing or data_records is empty, 404 when the id
+  // does not resolve to an account, 500 otherwise.
+  if (!response.ok || !data.success) {
+    throw new Error(data.error || "Failed to start import");
   }
 
-  const response = await fetch(
-    `/api/import/files?userId=${userId}&organizationId=${orgId}&roles=${roles.join(",")}`,
-    {
-      method: "POST",
-      body: formData,
-      headers: { Authorization: `Bearer ${token}` }
-    }
-  );
-
-  const result = await response.json();
-  console.log("Upload complete:", result.summary);
+  // { success: true, error: "", import_id,
+  //   summary: { collection_name, records_imported, records_failed, total_chunks,
+  //              duration_ms, embedder: { provider, model } } }
+  return data.summary;
 };
 ```
+
+Three things about this contract are worth knowing before changing either side:
+
+- **`field_display_types` is only read inside `embedder_config`.** The collection's
+  `display_mappings` metadata is built from `embedderConfig.field_display_types`; the handler
+  declares a top-level field of the same name and never reads it. The UI currently sends it at
+  the top level, so its mapping is dropped — a defect in the route or the caller, not a
+  contract this document should paper over.
+- **There is no request schema.** The body is cast to a shape and then guarded by hand-written
+  checks, so a misspelled field is accepted and ignored. The list above is what the handler
+  reads, not what it validates.
+- **A missing `collection_name` is not a 400.** Sanitisation runs first and turns an empty name
+  into `Collection_<timestamp>`, so the guard below it can never fire and the import silently
+  targets a generated class name.
 
 ---
 
@@ -305,9 +339,9 @@ through `WeaviateService.v3Client()` and posts the objects to Weaviate's REST ba
 dependency of the data layer rather than of this folder — adding a client import here would
 put a second writer beside the one that owns the schema.
 
-**No `elysia` either.** Routing, auth and the multipart request belong to
-`routes/data-import.ts`; this folder receives parsed files and returns chunks plus vectors,
-which is what keeps it testable without a server.
+**No `elysia` either.** Routing, auth and the request belong to `routes/data-import.ts`; this
+folder receives parsed files and returns chunks plus vectors, which is what keeps it testable
+without a server.
 
 ---
 
