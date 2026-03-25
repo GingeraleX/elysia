@@ -16,10 +16,11 @@ import type { DecoratedApp } from "../app/base";
 import { IngestionManager } from "../embeddings/ingestion-manager";
 import { EmbeddingRouter } from "../embeddings/embedding-router";
 import { AuditLogger } from "../audit/audit-logger";
-import type { CollectionPort } from "./route-deps";
+import type { CollectionPort, TenantPort } from "./route-deps";
 import { toWeaviateClassName } from "../services/collection-name-utils";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
 import { accounts } from "../repositories/account-repository";
 
 const router = new EmbeddingRouter();
@@ -76,13 +77,15 @@ interface SchemaResponse {
 
 export default function createDataImportRoutes(
   app: DecoratedApp,
-  weaviateService: CollectionPort
+  // The tenant port is what the caller guard needs; the collection port is what the
+  // import itself touches. Asking for both by name keeps the writable surface visible.
+  weaviateService: CollectionPort & TenantPort
 ) {
   return app
     // ========================================
     // START IMPORT - Main ingestion endpoint
     // ========================================
-    .post("/api/import/start", async ({ body, set }) => {
+    .post("/api/import/start", async ({ body, headers, set }) => {
       const startTime = Date.now();
       
       try {
@@ -101,8 +104,6 @@ export default function createDataImportRoutes(
           context_label?: string;
           field_display_types?: Record<string, string>;
         };
-        const tenantId = bodyData.tenant_id;
-        const userId = bodyData.user_id;
         const rawCollectionName = bodyData.collection_name;
         // Sanitize to a valid Weaviate class name (must start [A-Z], only [A-Za-z0-9_])
         const collectionName = toWeaviateClassName(rawCollectionName || "");
@@ -111,18 +112,55 @@ export default function createDataImportRoutes(
 
         logInfo(`📊 Collection (raw): ${rawCollectionName}`);
         logInfo(`📊 Collection (sanitized): ${collectionName}`);
-        logInfo(`📍 Tenant ID from request: ${tenantId}`);
-        logInfo(`👤 User ID from request: ${userId}`);
+        logInfo(`📍 Tenant ID claimed by body: ${bodyData.tenant_id ?? "(none)"}`);
+        logInfo(`👤 User ID claimed by body: ${bodyData.user_id ?? "(none)"}`);
         logInfo(`📄 Records to import: ${dataRecords.length}`);
         logInfo(`🧠 Embedder: ${embedderConfig.provider || "unknown"} / ${embedderConfig.model || "unknown"}`);
 
-        // Validation
-        if (!tenantId && !userId) {
-          console.error("❌ Missing both tenant_id and user_id");
+        // Who is this, and which tenant may they write to?
+        //
+        // The body used to decide both: `tenant_id` picked the tenant and `user_id`
+        // was looked up in PostgreSQL, so any caller could import into any tenant by
+        // naming it, and an anonymous caller could act as an account. The scope
+        // resolves the identity from the credential instead — a guest lands in the
+        // showcase tenant, a member in their own — and refuses a member naming
+        // another user, a guest naming an account, and a write by an unapproved one.
+        const scoped = await resolveCallerScope(
+          {
+            authorization: headers.authorization,
+            claimedUserId: (bodyData.user_id ?? "").trim(),
+            action: "write",
+          },
+          scopeDepsFor(weaviateService)
+        );
+        if (!scoped.ok) return denialResponse(scoped.denial);
+
+        const actualUserId = scoped.scope.userId;
+        const actualTenantId = scoped.scope.tenantId;
+
+        // `tenant_id` is only a claim now: it may confirm the tenant the credential
+        // resolved, never choose a different one.
+        const claimedTenantId = (bodyData.tenant_id ?? "").trim();
+        if (claimedTenantId && claimedTenantId !== actualTenantId) {
+          console.error(
+            `❌ tenant_mismatch: body names ${claimedTenantId}, caller owns ${actualTenantId ?? "(none)"}`
+          );
+          return denialResponse("tenant_mismatch");
+        }
+
+        if (!actualTenantId) {
+          // An unresolvable scope refuses the write rather than falling back to a
+          // default tenant: showing nothing is the only safe answer.
+          console.error(`❌ Caller ${actualUserId || "(anonymous)"} has no tenant`);
+          return denialResponse("forbidden", "Caller has no tenant");
+        }
+
+        if (!actualUserId) {
+          console.error("❌ No user_id for an anonymous caller");
           set.status = STATUS_BY_CODE.invalid_input;
           return {
             success: false,
-            error: "Missing tenant_id or user_id in request",
+            error: "Missing user_id in request",
             import_id: null,
           };
         }
@@ -147,70 +185,8 @@ export default function createDataImportRoutes(
           };
         }
 
-        // Determine actual user and tenant IDs
-        // IMPORTANT: actualTenantId must come from Postgres (user.tenantId), NOT from the
-        // client-supplied body param. Using the wrong tenantId causes Collection metadata to
-        // be stored under a different tenant, making it invisible on the Data page.
-        let user: { id: string; tenantId?: string | null; role?: string } | null = null;
-        let actualTenantId: string = "";
-        let actualUserId: string = userId || "";
-
-        if (userId) {
-          // user_id provided — look up in Postgres to get the real tenantId
-          user = await accounts.findById(userId);
-
-          if (!user) {
-            console.error(`❌ User not found with ID: ${userId}`);
-            set.status = STATUS_BY_CODE.not_found;
-            return {
-              success: false,
-              error: "User not found",
-              import_id: null,
-            };
-          }
-
-          actualTenantId = user.tenantId || "";
-          actualUserId = user.id;
-        } else if (tenantId) {
-          // Only tenantId provided — resolve the real tenant from Postgres
-          // First try: tenantId might actually be a user ID (legacy callers)
-          user = await accounts.findById(tenantId);
-
-          if (user) {
-            actualTenantId = user.tenantId || "";
-            actualUserId = user.id;
-          } else {
-            // tenantId is the real tenant — find the owning user
-            const userWithTenant = await accounts.findFirstByTenant(tenantId);
-
-            if (!userWithTenant) {
-              console.error(`❌ No user found for tenant: ${tenantId}`);
-              set.status = STATUS_BY_CODE.not_found;
-              return {
-                success: false,
-                error: "No user found for tenant",
-                import_id: null,
-              };
-            }
-
-            user = userWithTenant;
-            actualTenantId = tenantId;
-            actualUserId = userWithTenant.id;
-          }
-        }
-        
-        if (!actualTenantId) {
-          console.error(`❌ User has no associated tenant: ${actualUserId}`);
-          set.status = STATUS_BY_CODE.not_found;
-          return {
-            success: false,
-            error: "User has no associated tenant",
-            import_id: null,
-          };
-        }
-        
         logInfo(`✅ Resolved identities:`);
-        logInfo(`   User ID: ${actualUserId}`);
+        logInfo(`   User ID: ${actualUserId} (${scoped.scope.guest ? "guest" : scoped.scope.role})`);
         logInfo(`   Tenant ID: ${actualTenantId}`);
 
         // Use WEAVIATE_URL (full URL) — WEAVIATE_HOST is just a hostname, not a URL
@@ -349,7 +325,7 @@ export default function createDataImportRoutes(
         const embeddingResult = await ingestionManager.ingestFiles([file], {
           userId: actualUserId,
           organizationId: actualTenantId,
-          roles: [user?.role || 'user'],
+          roles: [scoped.scope.role],
         });
 
         if (!embeddingResult.success) {

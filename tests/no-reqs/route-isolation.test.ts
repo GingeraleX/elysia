@@ -201,6 +201,7 @@ let dbRoutes: RouteFactory;
 let feedbackRoutes: RouteFactory;
 let presetsRoutes: RouteFactory;
 let auditRoutes: RouteFactory;
+let dataImportRoutes: RouteFactory;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = SECRET;
@@ -210,6 +211,7 @@ beforeAll(async () => {
   feedbackRoutes = (await import("../../src/routes/feedback")).default;
   presetsRoutes = (await import("../../src/routes/presets")).default;
   auditRoutes = (await import("../../src/routes/audit")).default;
+  dataImportRoutes = (await import("../../src/routes/data-import")).default;
 });
 
 const originalSecret = process.env.JWT_SECRET;
@@ -614,5 +616,115 @@ describe("/audit/raw", () => {
     );
     expect(res.status).toBe(200);
     resetRawAuditBuffer();
+  });
+});
+
+// ── data import ─────────────────────────────────────────────────────────────
+//
+// `POST /api/import/start` used to take its tenant from the body: `tenant_id`
+// selected the tenant and `user_id` was looked up in PostgreSQL, so any caller
+// could import into any tenant by naming it. These cases pin the replacement —
+// the scope resolves the identity from the credential, and the body's
+// `tenant_id` is only allowed to agree with it.
+//
+// The admitted cases stop at input validation (`data_records: []` → 400) on
+// purpose: reaching that 400 means the guard let the caller through, and it
+// keeps the ingestion pipeline — and the embedding model — out of the test.
+describe("POST /api/import/start", () => {
+  const start = (
+    app: DecoratedApp,
+    body: unknown,
+    headers: Record<string, string> = {}
+  ) => post(app, "/api/import/start", body, headers);
+
+  it("🔒 CRITICAL: refuses a guest who names an account", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await start(app, {
+      user_id: "user-a",
+      collection_name: "Probe",
+      data_records: [],
+    });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("tenant_mismatch");
+    // The refusal happens before any data-layer write.
+    expect(calls.some((c) => c.method === "createCollectionMetadata")).toBe(false);
+    expect(calls.some((c) => c.method === "updateCollectionStatus")).toBe(false);
+  });
+
+  it("🔒 CRITICAL: refuses a member who names another user", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await start(
+      app,
+      { user_id: "user-b", collection_name: "Probe", data_records: [] },
+      bearer(await token("user-a"))
+    );
+    expect(res.status).toBe(403);
+    expect(calls.some((c) => c.method === "createCollectionMetadata")).toBe(false);
+  });
+
+  it("🔒 CRITICAL: refuses a body tenant_id that is not the caller's", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await start(
+      app,
+      { tenant_id: TENANT_B, collection_name: "Probe", data_records: [] },
+      bearer(await token("user-a"))
+    );
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("tenant_mismatch");
+    expect(calls.some((c) => c.method === "createCollectionMetadata")).toBe(false);
+  });
+
+  it("🔒 CRITICAL: refuses a write by an unapproved account", async () => {
+    const { service } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await start(
+      app,
+      { tenant_id: TENANT_A, collection_name: "Probe", data_records: [] },
+      bearer(await token("pending"))
+    );
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("forbidden");
+  });
+
+  it("admits a member on their own tenant, and says so with a 400", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await start(
+      app,
+      { user_id: "user-a", tenant_id: TENANT_A, collection_name: "Probe", data_records: [] },
+      bearer(await token("user-a"))
+    );
+    // Past the guard, stopped by validation: the guard's answer was "allowed".
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("No data records provided");
+    // The tenant came from the credential: the guard resolved the caller's own
+    // tenant, it did not adopt the one the body happened to agree with.
+    expect(calls.find((c) => c.method === "resolveTenantForUser")?.args).toEqual(["user-a"]);
+  });
+
+  it("admits a guest in the guest scope", async () => {
+    const { service } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await start(app, {
+      user_id: "guest-fingerprint",
+      collection_name: "Probe",
+      data_records: [],
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("No data records provided");
+  });
+
+  it("lets an OWNER name another user's tenant", async () => {
+    const { service } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await start(
+      app,
+      { user_id: "user-b", tenant_id: TENANT_B, collection_name: "Probe", data_records: [] },
+      bearer(await token("owner", "OWNER"))
+    );
+    expect(res.status).toBe(400);
   });
 });
