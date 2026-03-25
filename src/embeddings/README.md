@@ -148,7 +148,8 @@ only caller.
 
 ```typescript
 interface ImportRequest {
-  tenant_id: string; // or user_id — the route needs one of the two
+  tenant_id?: string; // optional claim; must match the caller's tenant
+  user_id: string; // the caller, or a guest fingerprint
   collection_name: string; // sanitised to a Weaviate class name server-side
   data_records: Record<string, unknown>[]; // must be non-empty
   embedder_config: {
@@ -168,9 +169,9 @@ const handleStartImport = async (request: ImportRequest) => {
   });
 
   const data = await response.json();
-  // Refusals answer { success: false, error, import_id: null }: 400 when both
-  // tenant_id and user_id are missing or data_records is empty, 404 when the id
-  // does not resolve to an account, 500 otherwise.
+  // Refusals: 401 for a token that does not verify, 403 when the caller names
+  // another user or a tenant it does not own (error: "tenant_mismatch" or
+  // "forbidden"), 400 for empty data_records, 500 otherwise.
   if (!response.ok || !data.success) {
     throw new Error(data.error || "Failed to start import");
   }
@@ -182,8 +183,13 @@ const handleStartImport = async (request: ImportRequest) => {
 };
 ```
 
-Three things about this contract are worth knowing before changing either side:
+Four things about this contract are worth knowing before changing either side:
 
+- **The tenant comes from the credential, not from `tenant_id`.** The route
+  resolves the caller with `resolveCallerScope` and only requires a body
+  `tenant_id` to agree with the result, so the call must carry the bearer token
+  (`authHeaders()` in the frontend); without one the caller is a guest, and a
+  guest naming an account or a tenant is refused with 403.
 - **`field_display_types` is only read inside `embedder_config`.** The collection's
   `display_mappings` metadata is built from `embedderConfig.field_display_types`; the handler
   declares a top-level field of the same name and never reads it. The UI currently sends it at
