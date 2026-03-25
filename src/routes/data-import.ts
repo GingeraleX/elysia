@@ -21,7 +21,6 @@ import { toWeaviateClassName } from "../services/collection-name-utils";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
-import { accounts } from "../repositories/account-repository";
 
 const router = new EmbeddingRouter();
 const auditLogger = new AuditLogger(async (record) => {
@@ -537,23 +536,25 @@ export default function createDataImportRoutes(
     // ========================================
     // MARK COLLECTION AS PROCESSED
     // ========================================
-    .post("/collections/:user_id/:collectionName/process", async ({ params, set }) => {
+    .post("/collections/:user_id/:collectionName/process", async ({ params, headers, set }) => {
       try {
         const { user_id: userId, collectionName } = params;
 
-        // Get user's tenant
-        const user = await accounts.findById(userId);
+        // The path names a user; the credential decides whether it may. The tenant
+        // used to come from that path id — `user.tenantId || userId` — so naming a
+        // user was enough to address their tenant, and the fallback could even turn
+        // a user id into a tenant id when the column was empty.
+        const scoped = await resolveCallerScope(
+          { authorization: headers.authorization, claimedUserId: userId, action: "write" },
+          scopeDepsFor(weaviateService)
+        );
+        if (!scoped.ok) return denialResponse(scoped.denial);
 
-        if (!user) {
-          set.status = STATUS_BY_CODE.not_found;
-          return { success: false, error: "User not found" };
-        }
-
-        const tenantId = user.tenantId || userId;
-        
+        const tenantId = scoped.scope.tenantId;
         if (!tenantId) {
-          set.status = STATUS_BY_CODE.not_found;
-          return { success: false, error: "User has no associated tenant" };
+          // An unresolvable scope refuses rather than falling back to the path id.
+          console.error(`❌ Caller ${scoped.scope.userId || "(anonymous)"} has no tenant`);
+          return denialResponse("forbidden", "Caller has no tenant");
         }
 
         // Collection metadata is managed in Weaviate via WeaviateService

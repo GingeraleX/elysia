@@ -728,3 +728,56 @@ describe("POST /api/import/start", () => {
     expect(res.status).toBe(400);
   });
 });
+
+// ── mark a collection as processed ──────────────────────────────────────────
+//
+// Same shape as the import above had: the tenant came from the `:user_id` in the
+// path (`accounts.findById(pathId).tenantId`), with a `|| userId` fallback that
+// could turn a user id into a tenant id. Naming a user was enough to address
+// their tenant, and an anonymous caller could name an account.
+describe("POST /collections/:user_id/:collectionName/process", () => {
+  const process = (app: DecoratedApp, userId: string, headers: Record<string, string> = {}) =>
+    post(app, `/collections/${userId}/Invoices/process`, {}, headers);
+
+  it("🔒 CRITICAL: refuses a guest who names an account", async () => {
+    const { service } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await process(app, "user-a");
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("tenant_mismatch");
+  });
+
+  it("🔒 CRITICAL: refuses a member who names another user", async () => {
+    const { service } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await process(app, "user-b", bearer(await token("user-a")));
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("tenant_mismatch");
+  });
+
+  it("🔒 CRITICAL: refuses a write by an unapproved account", async () => {
+    const { service } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await process(app, "pending", bearer(await token("pending")));
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("forbidden");
+  });
+
+  it("serves a member naming themselves", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await process(app, "user-a", bearer(await token("user-a")));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { success: boolean }).success).toBe(true);
+    // The tenant came from the caller, not from the path id.
+    expect(calls.find((c) => c.method === "resolveTenantForUser")?.args).toEqual(["user-a"]);
+  });
+
+  it("serves a guest in the guest scope", async () => {
+    const { service } = fakeService();
+    const app = appWith(dataImportRoutes, service);
+    const res = await process(app, "guest-fingerprint");
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { success: boolean }).success).toBe(true);
+  });
+});
