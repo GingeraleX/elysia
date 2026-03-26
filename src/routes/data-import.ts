@@ -21,6 +21,7 @@ import { toWeaviateClassName } from "../services/collection-name-utils";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
+import { resolveDisplayTypes } from "../services/display-types";
 
 const router = new EmbeddingRouter();
 const auditLogger = new AuditLogger(async (record) => {
@@ -29,19 +30,6 @@ const auditLogger = new AuditLogger(async (record) => {
 const ingestionManager = new IngestionManager(router, auditLogger);
 
 // ─── Metadata helpers ───────────────────────────────────────────────────────
-
-const VALID_DISPLAY_TYPES = new Set([
-  "text","image","table","chart_bar","chart_line","chart_scatter",
-  "entity","document","product","person","event","link",
-]);
-
-function validateDisplayMappings(raw: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [field, dtype] of Object.entries(raw)) {
-    out[field] = VALID_DISPLAY_TYPES.has(dtype) ? dtype : "text";
-  }
-  return out;
-}
 
 function getTopKeywords(records: unknown[], n: number): { keyword: string; count: number }[] {
   const freq: Record<string, number> = {};
@@ -408,9 +396,13 @@ export default function createDataImportRoutes(
         const collectionId = `collection-${Date.now()}-${collectionName}`;
 
         // Build richer metadata — sources, categories, keywords, display mappings
-        const rawFieldDisplayTypes: Record<string, string> =
-          embedderConfig.field_display_types || {};
-        const validatedDisplayMappings = validateDisplayMappings(rawFieldDisplayTypes);
+        // The mapping arrives at the top level (what the import wizard sends) and/or
+        // inside embedder_config (older callers). Reading only the nested copy is
+        // why every display type chosen in the UI used to be dropped.
+        const validatedDisplayMappings = resolveDisplayTypes({
+          topLevel: bodyData.field_display_types,
+          nested: embedderConfig.field_display_types,
+        });
 
         const richMetadata = {
           collection_name: collectionName,
