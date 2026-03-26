@@ -152,10 +152,11 @@ interface ImportRequest {
   user_id: string; // the caller, or a guest fingerprint
   collection_name: string; // sanitised to a Weaviate class name server-side
   data_records: Record<string, unknown>[]; // must be non-empty
+  field_display_types?: Record<string, string>; // { field: displayType } — what the UI sends
   embedder_config: {
     provider: string;
     model: string;
-    field_display_types?: Record<string, string>;
+    field_display_types?: Record<string, string>; // legacy placement, still honoured
   };
   extraction_model?: string; // recorded in collection metadata
   context_label?: string; // recorded in collection metadata
@@ -190,11 +191,11 @@ Four things about this contract are worth knowing before changing either side:
   `tenant_id` to agree with the result, so the call must carry the bearer token
   (`authHeaders()` in the frontend); without one the caller is a guest, and a
   guest naming an account or a tenant is refused with 403.
-- **`field_display_types` is only read inside `embedder_config`.** The collection's
-  `display_mappings` metadata is built from `embedderConfig.field_display_types`; the handler
-  declares a top-level field of the same name and never reads it. The UI currently sends it at
-  the top level, so its mapping is dropped — a defect in the route or the caller, not a
-  contract this document should paper over.
+- **`field_display_types` is accepted in either placement.** The top level is the live
+  contract (it is what the import wizard sends); `embedder_config.field_display_types` is a
+  legacy fallback the route still honours. When both are present they are merged with the top
+  level winning per field, and an unrecognised display type renders as text while keeping its
+  field. Resolution lives in `services/display-types.ts`.
 - **There is no request schema.** The body is cast to a shape and then guarded by hand-written
   checks, so a misspelled field is accepted and ignored. The list above is what the handler
   reads, not what it validates.
