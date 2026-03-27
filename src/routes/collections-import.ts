@@ -15,7 +15,12 @@
  */
 import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
-import type { CollectionPort, ConfigPort } from "./route-deps";
+import type {
+  CollectionAnalysisPort,
+  CollectionMetadataPort,
+  CollectionReadPort,
+  ConfigPort,
+} from "./route-deps";
 import { analyseCollection } from "../services/collection-analysis-service";
 import fs from "fs";
 import path from "path";
@@ -110,7 +115,7 @@ function detectFieldDisplayTypes(
 
 export default function createCollectionsImportRoutes(
   app: DecoratedApp,
-  weaviateService: CollectionPort & ConfigPort
+  weaviateService: CollectionReadPort & CollectionMetadataPort & CollectionAnalysisPort & ConfigPort
 ) {
   return app
 

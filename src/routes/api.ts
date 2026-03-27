@@ -7,7 +7,7 @@
  */
 
 import type { DecoratedApp } from "../app/base";
-import type { CollectionPort } from "./route-deps";
+import type { CollectionLifecyclePort, CollectionMetadataPort } from "./route-deps";
 import type { ProcessingMode, SlotType} from "../services/model-registry";
 import { ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, LOCAL_ROUTER_PORTS, getDisplayNameForGguf } from "../services/model-registry";
 import { defaultBackendConfig, defaultFrontendConfig, defaultSettings } from "../config/defaults";
@@ -45,7 +45,7 @@ function providerHost(provider: string): string {
 
 export const createApiRoutes = (
   app: DecoratedApp,
-  weaviateService: CollectionPort,
+  weaviateService: CollectionMetadataPort & CollectionLifecyclePort,
   runtime: RuntimeState
 ) => {
 

@@ -56,29 +56,61 @@ export type ConversationPort = Pick<
   | "deleteTree"
 >;
 
-/** Collections: registry entries, metadata, stored objects and analysis. */
-export type CollectionPort = Pick<
+/**
+ * Collections, split by what a caller does with one.
+ *
+ * There used to be a single `CollectionPort` of 18 methods. Seven consumers took
+ * it, and measured, none used more than nine: `collections-read` 2, `api` 3,
+ * `data-import` 3, `util` 1, `collections-metadata` 5, `ws` 5,
+ * `collections-import` 7. The port was therefore giving every one of them the
+ * writable surface of the whole aggregate — an import route could delete a
+ * class, a read route could rewrite metadata, and the compiler said nothing.
+ *
+ * The four below are capabilities rather than files: a consumer composes the
+ * ones it needs, and a method it does not declare is not callable.
+ */
+
+/** Reading stored objects out of a collection. */
+export type CollectionReadPort = Pick<
   WeaviateService,
-  | "findCollectionMetadata"
-  | "getCollectionRegistryEntry"
+  "getPaginatedCollectionData" | "getObjectById"
+>;
+
+/** The registry row: what makes a class visible to a tenant. */
+export type CollectionMetadataPort = Pick<
+  WeaviateService,
   | "createCollectionMetadata"
-  | "updateCollectionRecordCount"
-  | "updateCollectionStatus"
-  | "storeAnalysis"
-  | "createUploadSession"
-  | "getPaginatedCollectionData"
-  | "semanticSearch"
-  | "getObjectById"
   | "getCollectionMetadata"
   | "updateCollectionMetadata"
-  | "deleteCollectionMetadata"
-  | "deleteCollectionRegistryEntry"
-  | "deleteWeaviateClass"
   | "updateCollectionMetadataJson"
-  | "createDocument"
-  // The import route manages its own class schema and readiness probe.
-  | "v3Client"
+  | "deleteCollectionMetadata"
+  | "updateCollectionStatus"
+  | "updateCollectionRecordCount"
 >;
+
+/** Analysis and upload sessions: what the import wizard writes before data lands. */
+export type CollectionAnalysisPort = Pick<
+  WeaviateService,
+  "storeAnalysis" | "createUploadSession" | "getCollectionRegistryEntry"
+>;
+
+/** Removing a collection: the registry row first, then the class. */
+export type CollectionLifecyclePort = Pick<
+  WeaviateService,
+  "deleteCollectionRegistryEntry" | "deleteWeaviateClass"
+>;
+
+/**
+ * Unused by the routes and kept only so the split is visible in one place: these
+ * are service methods no route port declares today. `findCollectionMetadata`,
+ * `semanticSearch` and `createDocument` are called from services and the chat
+ * pipeline, which take the full service rather than a port. If a route needs one,
+ * it declares it on its own capability type above instead of widening these.
+ */
+export type UnclaimedCollectionMethods =
+  | "findCollectionMetadata"
+  | "semanticSearch"
+  | "createDocument";
 
 /** Feedback rows attached to an answer. */
 export type FeedbackPort = Pick<

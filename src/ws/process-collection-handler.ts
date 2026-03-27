@@ -11,7 +11,9 @@
 import type { DecoratedApp } from "../app/base";
 import type {
   ClientPort,
-  CollectionPort,
+  CollectionAnalysisPort,
+  CollectionMetadataPort,
+  CollectionReadPort,
   ConfigPort,
   TenantPort,
 } from "../routes/route-deps";
@@ -97,7 +99,7 @@ async function persistWeaviateBatch(
 // chained `.ws()` value is not assignable back to the un-chained `DecoratedApp`.
 export function createProcessCollectionSocketRoutes(
   app: DecoratedApp,
-  weaviateService: CollectionPort & ConfigPort & TenantPort & ClientPort,
+  weaviateService: CollectionMetadataPort & CollectionAnalysisPort & CollectionReadPort & ConfigPort & TenantPort & ClientPort,
   runtime: RuntimeState,
 ) {
   // WS /ws/process_collection — post-ingestion collection analysis

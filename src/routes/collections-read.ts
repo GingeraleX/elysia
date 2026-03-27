@@ -12,7 +12,7 @@
  * answers, and every route below asks it before touching a collection name.
  */
 import type { DecoratedApp } from "../app/base";
-import type { CollectionPort, TenantPort } from "./route-deps";
+import type { CollectionReadPort, TenantPort } from "./route-deps";
 import { createCollectionGuards } from "./collections-guards";
 import { denialResponse } from "../services/caller-scope";
 import { logInfo } from "../services/pipeline-logger";
@@ -37,7 +37,7 @@ const MAPPING_TYPES: Record<string, { description: string; fields: Record<string
 
 export default function createCollectionsReadRoutes(
   app: DecoratedApp,
-  weaviateService: CollectionPort & TenantPort
+  weaviateService: CollectionReadPort & TenantPort
 ) {
   const { callerScope, collectionVisible } = createCollectionGuards(weaviateService);
 

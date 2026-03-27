@@ -5,7 +5,12 @@
 import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { resolveModelEndpoint, LOCAL_ROUTER_BASE_URL } from "../services/model-registry";
-import type { CollectionPort, ConfigPort, ConversationPort, TenantPort } from "./route-deps";
+import type {
+  CollectionReadPort,
+  ConfigPort,
+  ConversationPort,
+  TenantPort,
+} from "./route-deps";
 import { stripThinkingBlocks } from "../services/ingestion/ingestion-engine";
 import { detectLocale, getMessages, type Locale } from "../locales";
 import { logInfo } from "../services/pipeline-logger";
@@ -270,7 +275,7 @@ const STARTER_CACHE_TTL_MS = 10 * 60_000;
 
 export default function createUtilRoutes(
   app: DecoratedApp,
-  weaviateService?: CollectionPort & ConfigPort & ConversationPort & TenantPort
+  weaviateService?: CollectionReadPort & ConfigPort & ConversationPort & TenantPort
 ) {
   return app
     // Starter questions for an empty chat — grounded in what the tenant's data

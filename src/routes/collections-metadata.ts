@@ -14,7 +14,7 @@
  * wrapper.
  */
 import type { DecoratedApp } from "../app/base";
-import type { CollectionPort, TenantPort } from "./route-deps";
+import type { CollectionMetadataPort, TenantPort } from "./route-deps";
 import { createCollectionGuards } from "./collections-guards";
 import { denialResponse } from "../services/caller-scope";
 import { logInfo } from "../services/pipeline-logger";
@@ -22,7 +22,7 @@ import { STATUS_BY_CODE } from "../http/errors";
 
 export default function createCollectionsMetadataRoutes(
   app: DecoratedApp,
-  weaviateService: CollectionPort & TenantPort
+  weaviateService: CollectionMetadataPort & TenantPort
 ) {
   const { callerScope, collectionVisible } = createCollectionGuards(weaviateService);
 

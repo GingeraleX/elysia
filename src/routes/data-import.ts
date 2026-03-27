@@ -16,7 +16,7 @@ import type { DecoratedApp } from "../app/base";
 import { IngestionManager } from "../embeddings/ingestion-manager";
 import { EmbeddingRouter } from "../embeddings/embedding-router";
 import { AuditLogger } from "../audit/audit-logger";
-import type { CollectionPort, TenantPort } from "./route-deps";
+import type { ClientPort, CollectionMetadataPort, TenantPort } from "./route-deps";
 import { toWeaviateClassName } from "../services/collection-name-utils";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
@@ -75,7 +75,7 @@ export default function createDataImportRoutes(
   app: DecoratedApp,
   // The tenant port is what the caller guard needs; the collection port is what the
   // import itself touches. Asking for both by name keeps the writable surface visible.
-  weaviateService: CollectionPort & TenantPort,
+  weaviateService: CollectionMetadataPort & ClientPort & TenantPort,
   // Injected by the test that asserts the metadata wiring; production uses the
   // module-scope manager built from the real router and audit sink below.
   ingestion: IngestionPort = ingestionManager
