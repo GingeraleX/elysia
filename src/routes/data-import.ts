@@ -62,11 +62,23 @@ interface SchemaResponse {
   classes?: { class?: string; vectorIndexType?: string }[];
 }
 
+/**
+ * What this route needs from the ingestion pipeline.
+ *
+ * One method, so a test can drive the handler to the metadata it writes without
+ * standing up the embedding model — reaching the display mappings through the
+ * real pipeline means loading a transformer.
+ */
+export type IngestionPort = Pick<IngestionManager, "ingestFiles">;
+
 export default function createDataImportRoutes(
   app: DecoratedApp,
   // The tenant port is what the caller guard needs; the collection port is what the
   // import itself touches. Asking for both by name keeps the writable surface visible.
-  weaviateService: CollectionPort & TenantPort
+  weaviateService: CollectionPort & TenantPort,
+  // Injected by the test that asserts the metadata wiring; production uses the
+  // module-scope manager built from the real router and audit sink below.
+  ingestion: IngestionPort = ingestionManager
 ) {
   return app
     // ========================================
@@ -309,7 +321,7 @@ export default function createDataImportRoutes(
         logInfo(`\n📤 Processing ${dataRecords.length} records...`);
 
         // Run embedding via IngestionManager
-        const embeddingResult = await ingestionManager.ingestFiles([file], {
+        const embeddingResult = await ingestion.ingestFiles([file], {
           userId: actualUserId,
           organizationId: actualTenantId,
           roles: [scoped.scope.role],
