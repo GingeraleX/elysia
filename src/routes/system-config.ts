@@ -8,6 +8,53 @@ import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { resolveWeaviateEndpoints } from "../weaviate/client-v3";
+
+/**
+ * The gRPC endpoint the client will actually dial.
+ *
+ * Resolved by `client-v3.ts` — the module that opens the connection — rather than
+ * re-derived here, so this page cannot advertise a host the backend is not using.
+ * `WEAVIATE_GRPC_URL` is deliberately not consulted: the client never read it, and
+ * reporting it is how the diagnostics page came to show a different endpoint from
+ * the one in use.
+ *
+ * Null when the environment cannot be resolved (an unparseable WEAVIATE_URL); the
+ * render then falls back to whatever the store holds instead of failing a read.
+ */
+function resolvedGrpcEndpoint(): { grpcHost: string; grpcPort: number; grpcSecure: boolean } | null {
+  try {
+    const { grpcHost, grpcPort, grpcSecure } = resolveWeaviateEndpoints();
+    return { grpcHost, grpcPort, grpcSecure };
+  } catch {
+    return null;
+  }
+}
+
+/** The two sections that describe a Weaviate connection. */
+const CONNECTION_SECTIONS = new Set(["weaviate", "weaviateService"]);
+
+/**
+ * Overlay the resolved endpoint onto a connection section.
+ *
+ * Applied on read so a `PATCH /system/config/:section` cannot make the report
+ * disagree with the client either: the stored fields are editable, the resolved
+ * endpoint is not.
+ */
+function withResolvedGrpc<T extends object>(section: string, value: T): T {
+  if (!CONNECTION_SECTIONS.has(section)) return value;
+  const resolved = resolvedGrpcEndpoint();
+  if (!resolved) return value;
+  return {
+    ...value,
+    grpcUrl: `${resolved.grpcHost}:${resolved.grpcPort}`,
+    grpcPort: resolved.grpcPort,
+    grpcSecure: resolved.grpcSecure,
+  };
+}
+
+/** The endpoint as the store starts out, so a PATCH response is not misleading. */
+const initialGrpc = resolvedGrpcEndpoint();
 
 // In-memory store for system config (would be persisted to env/DB in production)
 let systemConfig = {
@@ -37,9 +84,9 @@ let systemConfig = {
     scheme: (process.env.WEAVIATE_SCHEME || "https") as "http" | "https",
     host: process.env.WEAVIATE_HOST || "my-cluster.weaviate.cloud",
     port: parseInt(process.env.WEAVIATE_PORT || "443"),
-    grpcUrl: process.env.WEAVIATE_GRPC_URL || "my-cluster.weaviate.cloud:50051",
-    grpcPort: parseInt(process.env.WEAVIATE_GRPC_PORT || "50051"),
-    grpcSecure: process.env.WEAVIATE_GRPC_SECURE !== "false",
+    grpcUrl: initialGrpc ? `${initialGrpc.grpcHost}:${initialGrpc.grpcPort}` : "",
+    grpcPort: initialGrpc?.grpcPort ?? 50051,
+    grpcSecure: initialGrpc?.grpcSecure ?? false,
     httpSecure: process.env.WEAVIATE_HTTP_SECURE !== "false",
     customHttpHost: process.env.CUSTOM_WEAVIATE_HTTP_HOST || "localhost",
     customHttpPort: parseInt(process.env.CUSTOM_WEAVIATE_HTTP_PORT || "8080"),
@@ -101,7 +148,7 @@ let systemConfig = {
   // Weaviate Configuration (existing)
   weaviateService: {
     url: process.env.WEAVIATE_URL || "http://localhost:8080",
-    grpcUrl: process.env.WEAVIATE_GRPC_URL || "localhost:50051",
+    grpcUrl: initialGrpc ? `${initialGrpc.grpcHost}:${initialGrpc.grpcPort}` : "",
     apiKey: process.env.WEAVIATE_API_KEY || null,
     scheme: "http" as "http" | "https",
     host: "localhost",
@@ -261,7 +308,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
       agent: systemConfig.agent,
       models: systemConfig.models,
       weaviate: {
-        ...systemConfig.weaviate,
+        ...withResolvedGrpc("weaviate", systemConfig.weaviate),
         apiKey: systemConfig.weaviate.apiKey ? "***" : null,
       },
       storage: {
@@ -279,7 +326,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
         customKeys: {},
       },
       weaviateService: {
-        ...systemConfig.weaviateService,
+        ...withResolvedGrpc("weaviateService", systemConfig.weaviateService),
         apiKey: systemConfig.weaviateService.apiKey ? "***" : null,
       },
       backend: systemConfig.backend,
@@ -365,7 +412,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
     return {
       success: true,
       section,
-      config: sectionConfig,
+      config: withResolvedGrpc(section, sectionConfig),
     };
   });
 
@@ -423,7 +470,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
         return {
           success: true,
           section,
-          config: systemConfig[section as keyof typeof systemConfig],
+          config: withResolvedGrpc(section, systemConfig[section as keyof typeof systemConfig]),
           message: `${section} configuration updated successfully`,
         };
       } catch (error) {
