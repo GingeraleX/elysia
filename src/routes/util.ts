@@ -269,13 +269,45 @@ function isUsableStarter(question: string, identifiers: string[]): boolean {
  * Suggestions only change when the tenant's data, the collection list or the
  * UI language does, so a freshly mounted chat can reuse the last answer
  * instead of paying for another LLM round trip.
+ *
+ * The TTL lives inside the cache rather than at the call site, and the cache is
+ * created by a factory: as a module-level Map it was process-global, so a test
+ * could not start cold and a second instance could not avoid sharing entries.
  */
-const starterCache = new Map<string, { at: number; starters: string[] }>();
 const STARTER_CACHE_TTL_MS = 10 * 60_000;
+
+export interface StarterCache {
+  /** Cached starters for this key, or null when absent or past the TTL. */
+  get(key: string): string[] | null;
+  set(key: string, starters: string[]): void;
+}
+
+export function createStarterCache(ttlMs = STARTER_CACHE_TTL_MS): StarterCache {
+  const entries = new Map<string, { at: number; starters: string[] }>();
+  return {
+    get(key) {
+      const hit = entries.get(key);
+      if (!hit) return null;
+      if (Date.now() - hit.at >= ttlMs) {
+        entries.delete(key);
+        return null;
+      }
+      return hit.starters;
+    },
+    set(key, starters) {
+      if (entries.size > 200) entries.clear();
+      entries.set(key, { at: Date.now(), starters });
+    },
+  };
+}
+
+/** The instance this app uses in production; tests pass their own. */
+const defaultStarterCache = createStarterCache();
 
 export default function createUtilRoutes(
   app: DecoratedApp,
-  weaviateService?: CollectionReadPort & ConfigPort & ConversationPort & TenantPort
+  weaviateService?: CollectionReadPort & ConfigPort & ConversationPort & TenantPort,
+  cache: StarterCache = defaultStarterCache
 ) {
   return app
     // Starter questions for an empty chat — grounded in what the tenant's data
@@ -311,9 +343,9 @@ export default function createUtilRoutes(
 
       const cacheKey = `${user_id}|${[...names].sort().join(",")}|${resolvedLocale}`;
       if (!refresh) {
-        const cached = starterCache.get(cacheKey);
-        if (cached && Date.now() - cached.at < STARTER_CACHE_TTL_MS) {
-          return { starters: cached.starters, error: "" };
+        const cached = cache.get(cacheKey);
+        if (cached) {
+          return { starters: cached, error: "" };
         }
       }
 
@@ -407,8 +439,7 @@ export default function createUtilRoutes(
         const starters = [...new Set([...broad, ...usable])].slice(0, 4);
 
         if (starters.length > 0) {
-          if (starterCache.size > 200) starterCache.clear();
-          starterCache.set(cacheKey, { at: Date.now(), starters });
+          cache.set(cacheKey, starters);
         }
 
         logInfo(

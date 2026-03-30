@@ -19,15 +19,41 @@ import {
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 
-// In-memory tree config store (mirrors Python's in-memory UserManager.trees)
+// Per-conversation tree config, mirroring Python's in-memory UserManager.trees.
 // Key: `${user_id}:${conversation_id}`
-const treeConfigCache = new Map<string, BackendConfig>();
+//
+// The cache used to be two module-scope collections, which made it unreachable from
+// a test: every mount of these routes shared whatever the running process had
+// accumulated. It is now a store created by a factory, defaulted to one instance so
+// production is unchanged, and injectable so a test starts empty and stays empty.
+export interface TreeConfigStore {
+  get(key: string): BackendConfig | undefined;
+  has(key: string): boolean;
+  set(key: string, config: BackendConfig): void;
+  /** Conversations whose agent config was explicitly saved in the chat panel. */
+  isOverridden(key: string): boolean;
+  markOverridden(key: string): void;
+  clearOverride(key: string): void;
+}
 
-// Conversations whose agent config was explicitly saved in the chat panel —
-// the TS counterpart of Python's `tree._config_modified`. Only these supersede
-// the Settings config; a plain panel view (GET) seeds the cache but stays
-// inheriting. The frontend gates the Reset button on this flag being returned.
-const overriddenChats = new Set<string>();
+export function createTreeConfigStore(): TreeConfigStore {
+  const configs = new Map<string, BackendConfig>();
+  // The TS counterpart of Python's `tree._config_modified`. Only these supersede
+  // the Settings config; a plain panel view (GET) seeds the cache but stays
+  // inheriting. The frontend gates the Reset button on this flag being returned.
+  const overridden = new Set<string>();
+  return {
+    get: (key) => configs.get(key),
+    has: (key) => configs.has(key),
+    set: (key, config) => void configs.set(key, config),
+    isOverridden: (key) => overridden.has(key),
+    markOverridden: (key) => void overridden.add(key),
+    clearOverride: (key) => void overridden.delete(key),
+  };
+}
+
+/** The instance these routes use in production; tests pass their own. */
+const defaultTreeConfigStore = createTreeConfigStore();
 
 function treeKey(user_id: string, conversation_id: string) {
   return `${user_id}:${conversation_id}`;
@@ -41,10 +67,14 @@ function treeKey(user_id: string, conversation_id: string) {
  * conversation actually overrides Settings, so chats that merely had the
  * panel opened keep following the live Settings config.
  */
-export function peekTreeConfig(user_id: string, conversation_id: string): BackendConfig | null {
+export function peekTreeConfig(
+  user_id: string,
+  conversation_id: string,
+  store: TreeConfigStore = defaultTreeConfigStore
+): BackendConfig | null {
   const key = treeKey(user_id, conversation_id);
-  if (!overriddenChats.has(key)) return null;
-  return treeConfigCache.get(key) ?? null;
+  if (!store.isOverridden(key)) return null;
+  return store.get(key) ?? null;
 }
 
 /**
@@ -75,7 +105,8 @@ async function loadDefaultTreeConfig(
 
 export default function createTreeConfigRoutes(
   app: DecoratedApp,
-  weaviateService: ConfigPort & TenantPort
+  weaviateService: ConfigPort & TenantPort,
+  store: TreeConfigStore = defaultTreeConfigStore
 ) {
   return app
 
@@ -88,15 +119,15 @@ export default function createTreeConfigRoutes(
         const key = treeKey(user_id, conversation_id);
 
         // Check cache first
-        if (treeConfigCache.has(key)) {
-          return { error: "", config: treeConfigCache.get(key), overridden: overriddenChats.has(key) };
+        if (store.has(key)) {
+          return { error: "", config: store.get(key), overridden: store.isOverridden(key) };
         }
 
         // Fall back to user's Settings config, and seed the cache so the chat
         // pipeline sees the same values the panel shows. Seeding is not an
         // override — the conversation still follows Settings.
         const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
-        treeConfigCache.set(key, cfg);
+        store.set(key, cfg);
         return { error: "", config: cfg, overridden: false };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -115,8 +146,8 @@ export default function createTreeConfigRoutes(
         // Drop the per-chat override so the conversation re-inherits the
         // Settings config — the same semantics as reset_tree_config in Python.
         const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
-        treeConfigCache.set(treeKey(user_id, conversation_id), cfg);
-        overriddenChats.delete(treeKey(user_id, conversation_id));
+        store.set(treeKey(user_id, conversation_id), cfg);
+        store.clearOverride(treeKey(user_id, conversation_id));
         return { error: "", config: cfg, overridden: false };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -139,7 +170,7 @@ export default function createTreeConfigRoutes(
         logInfo(`\n💾 SAVE TREE CONFIG: user=${user_id} conv=${conversation_id}`);
 
         const key = treeKey(user_id, conversation_id);
-        const existing: BackendConfig = treeConfigCache.get(key) || defaultBackendConfig("tree_config");
+        const existing: BackendConfig = store.get(key) ?? defaultBackendConfig("tree_config");
 
         // Merge incoming settings (strip API keys per reference — tree configs don't allow key changes)
         const incomingSettings: Partial<Settings> = { ...(data.settings || {}) };
@@ -156,10 +187,10 @@ export default function createTreeConfigRoutes(
           settings: { ...existing.settings, ...incomingSettings },
         };
 
-        treeConfigCache.set(key, merged);
+        store.set(key, merged);
         // The conversation now supersedes the Settings agent config — this
         // flag is what enables the Reset button in the panel.
-        overriddenChats.add(key);
+        store.markOverridden(key);
         return { error: "", config: merged, overridden: true };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -191,8 +222,8 @@ export default function createTreeConfigRoutes(
           settings: treeSettings,
         };
 
-        treeConfigCache.set(treeKey(user_id, conversation_id), treeConfig);
-        overriddenChats.add(treeKey(user_id, conversation_id));
+        store.set(treeKey(user_id, conversation_id), treeConfig);
+        store.markOverridden(treeKey(user_id, conversation_id));
         return { error: "", config: treeConfig, overridden: true };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);

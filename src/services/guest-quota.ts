@@ -46,29 +46,51 @@ function nextUtcMidnight(): string {
   return d.toISOString();
 }
 
-/** Fallback counter, used only when the table/DB is unavailable. */
-const memory = new Map<string, { day: string; count: number }>();
-
-function bumpMemory(bucket: string, day: string): number {
-  const cur = memory.get(bucket);
-  if (!cur || cur.day !== day) {
-    memory.set(bucket, { day, count: 1 });
-    return 1;
-  }
-  cur.count += 1;
-  // Bound the map: a long-running process with rotating fingerprints would
-  // otherwise grow without limit.
-  if (memory.size > 5000) {
-    for (const [k, v] of memory) if (v.day !== day) memory.delete(k);
-  }
-  return cur.count;
+/**
+ * Fallback counter, used only when the table/DB is unavailable.
+ *
+ * Created per consumer rather than kept as a module singleton: the process-wide Map
+ * made the fallback impossible to isolate, so a test (or a second instance) shared
+ * counts with the running application. Production keeps one instance, created once
+ * below; tests pass their own.
+ */
+export interface MemoryQuotaFallback {
+  bump(bucket: string, day: string): number;
 }
+
+export function createMemoryQuotaFallback(): MemoryQuotaFallback {
+  const counts = new Map<string, { day: string; count: number }>();
+  return {
+    bump(bucket, day) {
+      const cur = counts.get(bucket);
+      if (!cur || cur.day !== day) {
+        counts.set(bucket, { day, count: 1 });
+        return 1;
+      }
+      cur.count += 1;
+      // Bound the map: a long-running process with rotating fingerprints would
+      // otherwise grow without limit.
+      if (counts.size > 5000) {
+        for (const [k, v] of counts) if (v.day !== day) counts.delete(k);
+      }
+      return cur.count;
+    },
+  };
+}
+
+/** The instance the application uses. Tests inject their own instead. */
+const defaultFallback = createMemoryQuotaFallback();
 
 async function bumpDb(store: QuotaStore, bucket: string, day: string): Promise<number> {
   return store.bump(bucket, day);
 }
 
-async function bump(store: QuotaStore | undefined, bucket: string, day: string): Promise<number> {
+async function bump(
+  store: QuotaStore | undefined,
+  fallback: MemoryQuotaFallback,
+  bucket: string,
+  day: string
+): Promise<number> {
   if (store) {
     try {
       return await bumpDb(store, bucket, day);
@@ -77,7 +99,7 @@ async function bump(store: QuotaStore | undefined, bucket: string, day: string):
       console.warn(`[guest-quota] DB counter unavailable, using memory: ${(err as Error).message}`);
     }
   }
-  return bumpMemory(bucket, day);
+  return fallback.bump(bucket, day);
 }
 
 /** Cheap housekeeping: drop rows from previous days. Best-effort, never throws. */
@@ -105,14 +127,18 @@ let callsSincePrune = 0;
  * Atomically consume one guest message.
  *
  * @param opts.quotaStore  Counter store; omitted paths fall back to memory
+ * @param opts.fallback    Fallback counter for when the store is unavailable;
+ *                         the process default unless injected
  * @param opts.fingerprint Device fingerprint the frontend sends as `user_id`
  * @param opts.ip          Real client IP (see {@link headersToIp})
  */
 export async function consumeGuestMessage(opts: {
   quotaStore?: QuotaStore;
+  fallback?: MemoryQuotaFallback;
   fingerprint?: string;
   ip?: string;
 }): Promise<QuotaDecision> {
+  const fallback = opts.fallback ?? defaultFallback;
   const limit = limitFromEnv();
   const day = todayUtc();
   const resetsAt = nextUtcMidnight();
@@ -133,7 +159,7 @@ export async function consumeGuestMessage(opts: {
   let tripped: "device" | "ip" | "none" = "none";
 
   for (const b of buckets) {
-    const count = await bump(opts.quotaStore ?? createQuotaStore(), b.key, day);
+    const count = await bump(opts.quotaStore ?? createQuotaStore(), fallback, b.key, day);
     if (count > used) used = count;
     if (count > limit && tripped === "none") tripped = b.scope;
   }
