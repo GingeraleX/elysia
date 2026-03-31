@@ -67,19 +67,18 @@ export interface SchemaProperty {
   [key: string]: unknown;
 }
 
-/** A Weaviate class as the schema API really returns it (properties is an array). */
-export interface SchemaClass {
-  class?: string;
-  name?: string;
+/**
+ * A class as `collections.listAll()` describes it.
+ *
+ * v3 names the class `name` and hands the properties back as an array. The v2
+ * getter returned the same data under `class`, typed `any`, so this used to be a
+ * pair of asserted shapes (`SchemaClass` with both keys, plus a `SchemaResponse`
+ * envelope) that the adapter below satisfied. The typed query removes both.
+ */
+export interface SchemaCollectionInfo {
+  name: string;
   description?: string;
-  vectorIndexType?: string;
   properties?: SchemaProperty[];
-  [key: string]: unknown;
-}
-
-/** Envelope returned by the schema getter. */
-interface SchemaResponse {
-  classes?: SchemaClass[];
 }
 
 /** A class definition declared in WEAVIATE_CLASSES. */
@@ -454,19 +453,12 @@ export class WeaviateService {
       throw error;
     }
 
-    const getSchemaWithRetry = async (maxRetries = 5): Promise<SchemaResponse> => {
+    const getSchemaWithRetry = async (maxRetries = 5): Promise<readonly SchemaCollectionInfo[]> => {
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           // Phase 4f: read the schema through v3, which returns typed collection
           // configs — the v2 getter returned `any` and the caller asserted a shape.
-          const configs = await (await this.v3()).collections.listAll();
-          return {
-            classes: configs.map((config) => ({
-              class: config.name,
-              description: config.description,
-              properties: config.properties,
-            })),
-          };
+          return await (await this.v3()).collections.listAll();
         } catch (error: unknown) {
           const errorStr = errorMessage(error);
           const isLeaderError = errorStr.includes("leader not found");
@@ -485,7 +477,7 @@ export class WeaviateService {
     };
 
     // Helper: check if any filterable text prop is missing tokenization:"field"
-    const needsTokenizationFix = (existingClass: SchemaClass, desiredProps: readonly ClassProperty[]): boolean => {
+    const needsTokenizationFix = (existingClass: SchemaCollectionInfo, desiredProps: readonly ClassProperty[]): boolean => {
       const existingPropMap: Record<string, SchemaProperty> = {};
       for (const p of (existingClass.properties || [])) {
         existingPropMap[p.name] = p;
@@ -544,10 +536,10 @@ export class WeaviateService {
     };
 
     try {
-      const existingSchema = await getSchemaWithRetry();
-      const existingClassMap: Record<string, SchemaClass> = {};
-      for (const cls of (existingSchema.classes || [])) {
-        if (cls.class) existingClassMap[cls.class] = cls;
+      const existingClasses = await getSchemaWithRetry();
+      const existingClassMap: Record<string, SchemaCollectionInfo> = {};
+      for (const cls of existingClasses) {
+        existingClassMap[cls.name] = cls;
       }
 
       for (const [, classConfig] of Object.entries(WEAVIATE_CLASSES)) {
