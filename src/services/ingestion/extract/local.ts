@@ -9,9 +9,10 @@
 
 import { resolveLocalModel, getMaxOutputTokens } from "../../model-registry";
 import { plog, fmtBytes } from "../../pipeline-logger";
-import { parseExtractionJson, stripThinkingBlocks } from "./parsing";
 import type { ExtractedRecord } from "./record";
 import { buildExtractionPrompt, buildSimpleExtractionPrompt } from "./prompts";
+import { errorMessage, isTimeoutError, parseCompletion, recordsFromBody } from "./response";
+import { windowText } from "./window";
 import {
   checkSlotHealth,
   csvToText,
@@ -31,6 +32,12 @@ import {
 // ─────────────────────────────────────────────────
 // LOCAL ENGINE  (Qwen 3 4B via temp_router)
 // ─────────────────────────────────────────────────
+
+/**
+ * Records shorter than this are fragments, not data. The chunked pass has always
+ * kept records longer than 60 characters; every other path keeps what it gets.
+ */
+const MICRO_RECORD_MIN_LENGTH = 61;
 
 export async function extractLocal(
   payload: string,
@@ -224,41 +231,34 @@ export async function extractLocal(
     // Small models (0.8B–2B) can't reliably produce structured JSON from long text.
     // Splitting also protects big models: a 73 KB JSONL export in one call always hit
     // finish_reason=length, so most records were never emitted at all.
-    // Chunk size scales with the model class — flash gets small chunks, brain gets big ones.
+    // Window size scales with the model class — flash gets small windows, brain big ones.
     const isSmallModel = stackMode === "flash";
-    const CHUNK_THRESHOLD = isSmallModel ? 4000 : 20_000; // chars — above this, chunk
-    const CHUNK_SIZE = isSmallModel ? 3000 : 12_000;      // chars per chunk (with overlap)
-    const CHUNK_OVERLAP = isSmallModel ? 200 : 500;       // overlap to preserve context
+    const textWindow = {
+      threshold: isSmallModel ? 4000 : 20_000, // chars — above this, split
+      size: isSmallModel ? 3000 : 12_000,      // chars per window (with overlap)
+      overlap: isSmallModel ? 200 : 500,       // overlap to preserve context
+    };
+    const windows = windowText(textContent, textWindow);
 
-    if (textContent.length > CHUNK_THRESHOLD) {
+    if (windows.length > 1) {
       plog("TXT_CHUNKING", {
         file: filename, totalLen: textContent.length,
-        chunkSize: CHUNK_SIZE, estimatedChunks: Math.ceil(textContent.length / (CHUNK_SIZE - CHUNK_OVERLAP)),
+        chunkSize: textWindow.size, estimatedChunks: windows.length,
       });
-      const chunks: string[] = [];
-      for (let offset = 0; offset < textContent.length; offset += CHUNK_SIZE - CHUNK_OVERLAP) {
-        let end = Math.min(offset + CHUNK_SIZE, textContent.length);
-        // Walk back to nearest whitespace to avoid cutting mid-word
-        if (end < textContent.length) {
-          const boundary = textContent.lastIndexOf(" ", end);
-          if (boundary > offset + Math.floor(CHUNK_SIZE * 0.8)) end = boundary + 1;
-        }
-        chunks.push(textContent.slice(offset, end));
-      }
       const allChunkRecords: ExtractedRecord[] = [];
-      for (let ci = 0; ci < chunks.length; ci++) {
+      for (let ci = 0; ci < windows.length; ci++) {
         const chunkPayload = {
           model: textModel,
           messages: [
             { role: "system", content: isSmallModel ? buildSimpleExtractionPrompt(context) : buildExtractionPrompt(context) },
-            { role: "user", content: `/no_think\nFile: ${filename} (chunk ${ci + 1}/${chunks.length})\n\n${chunks[ci]}` },
+            { role: "user", content: `/no_think\nFile: ${filename} (chunk ${ci + 1}/${windows.length})\n\n${windows[ci]}` },
           ],
           temperature: 0.1,
-          max_tokens: getMaxOutputTokens(textModel, "ingestion", 4096, chunks[ci].length),
+          max_tokens: getMaxOutputTokens(textModel, "ingestion", 4096, windows[ci].length),
           chat_template_kwargs: { enable_thinking: false },
         };
         try {
-          plog("EXTRACT_CHUNK", { file: filename, chunk: ci + 1, total: chunks.length, model: textModel });
+          plog("EXTRACT_CHUNK", { file: filename, chunk: ci + 1, total: windows.length, model: textModel });
           const chunkRes = await fetch(routerUrl, {
             method: "POST",
             headers: localAuthHeaders(settings),
@@ -266,22 +266,20 @@ export async function extractLocal(
             signal: AbortSignal.timeout(60_000),
           });
           if (chunkRes.ok) {
-            const chunkData = await chunkRes.json();
-            const raw: string = chunkData?.choices?.[0]?.message?.content ?? "";
-            const stripped = stripThinkingBlocks(raw);
-            const recs = parseExtractionJson(stripped);
-            // Drop micro-records (word fragments from chunk boundaries or template echoes)
-            const validRecs = recs.filter((r) => r.content.length > 60);
-            validRecs.forEach((r) => { r.source_filename = filename; });
-            allChunkRecords.push(...validRecs);
-            plog("EXTRACT_CHUNK_DONE", { file: filename, chunk: ci + 1, records: validRecs.length, dropped: recs.length - validRecs.length });
+            // Micro-records (word fragments from window edges or prompt echoes) are
+            // dropped here only: the full-document paths keep whatever they get.
+            const parsed = parseCompletion(await chunkRes.json(), filename, {
+              minLength: MICRO_RECORD_MIN_LENGTH,
+            });
+            allChunkRecords.push(...parsed.records);
+            plog("EXTRACT_CHUNK_DONE", { file: filename, chunk: ci + 1, records: parsed.records.length });
           }
         } catch (chunkErr) {
-          plog("EXTRACT_CHUNK_ERROR", { file: filename, chunk: ci + 1, error: (chunkErr as Error).message }, "warn");
+          plog("EXTRACT_CHUNK_ERROR", { file: filename, chunk: ci + 1, error: errorMessage(chunkErr) }, "warn");
         }
       }
       if (allChunkRecords.length > 0) {
-        plog("TXT_CHUNKING_RESULT", { file: filename, totalRecords: allChunkRecords.length, chunks: chunks.length });
+        plog("TXT_CHUNKING_RESULT", { file: filename, totalRecords: allChunkRecords.length, chunks: windows.length });
         return allChunkRecords;
       }
       // If chunking produced 0 records, fall through to full-text extraction below
@@ -324,14 +322,11 @@ export async function extractLocal(
         plog("EXTRACT_ERROR", { file: filename, path: "text", status: res.status }, "error");
         return [];
       }
-      const data = await res.json();
-      // Primary: message.content  (answer after </think>)
-      // Fallback: reasoning_content in case content is empty (model hit token limit mid-think)
-      const rawContent: string = data?.choices?.[0]?.message?.content ?? "";
-      const reasoning: string  = data?.choices?.[0]?.message?.reasoning_content ?? "";
-      const finishReason: string = data?.choices?.[0]?.finish_reason ?? "";
-      const tokenUsage = data?.usage ?? {};
-      if (!rawContent.trim() && reasoning.trim()) {
+      const parsed = parseCompletion(await res.json(), filename);
+      const { records, choice } = parsed;
+      const finishReason = choice.finishReason;
+      const strippedLength = parsed.strippedLength;
+      if (choice.usedReasoning) {
         console.warn(`[IngestionEngine][Local] content empty — checking reasoning_content for JSON (${filename})`);
       }
       if (finishReason === "length") {
@@ -341,20 +336,17 @@ export async function extractLocal(
         // but if ALL tokens were thinking the remaining content will be empty → 0 records.
         console.warn(`[IngestionEngine][Local] finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`);
       }
-      const content = rawContent.trim() ? rawContent : reasoning;
       // Debug: log a prefix of the raw response when no JSON was found so we can diagnose
       // whether the model is outputting prose, thinking blocks, or nothing at all.
-      const stripped = stripThinkingBlocks(content);
-      const records = parseExtractionJson(stripped);
-      if (records.length === 0 && content.trim()) {
-        const preview = content.slice(0, 300).replace(/\n/g, "\\n");
-        console.warn(`[IngestionEngine][Local] 0 records from ${filename}. finish_reason="${finishReason}" model="${textModel}" rawLen=${rawContent.length} strippedLen=${stripped.length} preview="${preview}"`);
+      if (records.length === 0 && choice.text.trim()) {
+        const preview = choice.text.slice(0, 300).replace(/\n/g, "\\n");
+        console.warn(`[IngestionEngine][Local] 0 records from ${filename}. finish_reason="${finishReason}" model="${textModel}" rawLen=${choice.rawContent.length} strippedLen=${strippedLength} preview="${preview}"`);
         plog("EXTRACT_ZERO_RECORDS", {
           file: filename, path: "text", model: textModel, finishReason,
-          rawLen: rawContent.length, strippedLen: stripped.length,
-          preview: content.slice(0, 200),
-          prompt_tokens: tokenUsage?.prompt_tokens,
-          completion_tokens: tokenUsage?.completion_tokens,
+          rawLen: choice.rawContent.length, strippedLen: strippedLength,
+          preview: choice.text.slice(0, 200),
+          prompt_tokens: choice.promptTokens,
+          completion_tokens: choice.completionTokens,
         }, "warn");
       }
 
@@ -395,25 +387,19 @@ export async function extractLocal(
               signal: AbortSignal.timeout(180_000),
             });
             if (brainRes.ok) {
-              const brainData = await brainRes.json();
-              const brainRaw: string = brainData?.choices?.[0]?.message?.content ?? "";
-              const brainReasoning: string = brainData?.choices?.[0]?.message?.reasoning_content ?? "";
-              const brainFinish: string = brainData?.choices?.[0]?.finish_reason ?? "";
-              const brainContent = brainRaw.trim() ? brainRaw : brainReasoning;
-              const brainStripped = stripThinkingBlocks(brainContent);
-              const brainRecords = parseExtractionJson(brainStripped);
+              const brain = parseCompletion(await brainRes.json(), filename);
               plog("EXTRACT_BRAIN_RESULT", {
-                file: filename, model: brainModel, records: brainRecords.length,
-                finish: brainFinish, rawLen: brainRaw.length, strippedLen: brainStripped.length,
+                file: filename, model: brainModel, records: brain.records.length,
+                finish: brain.choice.finishReason, rawLen: brain.choice.rawContent.length,
+                strippedLen: brain.strippedLength,
               });
-              if (brainRecords.length > 0) {
-                brainRecords.forEach((r) => { r.source_filename = filename; });
-                return brainRecords;
+              if (brain.records.length > 0) {
+                return brain.records;
               }
             }
           } catch (brainErr) {
             plog("EXTRACT_BRAIN_FALLBACK_ERROR", {
-              file: filename, error: (brainErr as Error).message,
+              file: filename, error: errorMessage(brainErr),
             }, "warn");
           }
         }
@@ -425,20 +411,17 @@ export async function extractLocal(
         model: textModel,
         records: records.length,
         finish: finishReason,
-        rawLen: rawContent.length,
-        strippedLen: stripped.length,
+        rawLen: choice.rawContent.length,
+        strippedLen: strippedLength,
         durationMs: Date.now() - extractTextTs,
-        prompt_tokens: tokenUsage?.prompt_tokens,
-        completion_tokens: tokenUsage?.completion_tokens,
+        prompt_tokens: choice.promptTokens,
+        completion_tokens: choice.completionTokens,
       });
-      records.forEach((r) => { r.source_filename = filename; });
       return records;
     } catch (e: unknown) {
       if (e instanceof RouterConnectionError) throw e;
       if (isRouterDown(e)) throw new RouterConnectionError(routerUrl, undefined, stackMode);
-      const errName = (e as Error)?.name ?? "";
-      const errMsg  = ((e as Error)?.message ?? String(e)).toLowerCase();
-      if (errName === "AbortError" || errMsg.includes("timed out") || errMsg.includes("timeout")) {
+      if (isTimeoutError(e)) {
         const slotHint = isBigBrain ? "Big Brain (8081)"
           : (stackMode === "ingestion" || stackMode === "flash") ? "Flash slot :8082"
           : stackMode === "ocr-solo" ? "OCR slot :8083"
@@ -449,7 +432,7 @@ export async function extractLocal(
           stackMode
         );
       }
-      console.error(`[IngestionEngine][Local] Text ${filename}: ${(e as Error).message}`);
+      console.error(`[IngestionEngine][Local] Text ${filename}: ${errorMessage(e)}`);
       return [];
     }
   }
@@ -495,9 +478,7 @@ export async function extractLocal(
             signal: AbortSignal.timeout(60_000),
           });
           if (fallbackRes.ok) {
-            const fallbackData = await fallbackRes.json() as Record<string, unknown>;
-            const text = ((fallbackData as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message?.content ?? "") as string;
-            return parseExtractionJson(stripThinkingBlocks(text));
+            return recordsFromBody(await fallbackRes.json(), filename);
           }
         } catch {
           // Both OCR and fallback failed — return empty
@@ -546,23 +527,19 @@ export async function extractLocal(
         return [];
       }
       const data = await res.json();
-      const rawContent: string = data?.choices?.[0]?.message?.content ?? "";
-      const reasoning: string  = data?.choices?.[0]?.message?.reasoning_content ?? "";
-      if (!rawContent.trim() && reasoning.trim()) {
+      const parsed = parseCompletion(data, filename);
+      const { records, choice } = parsed;
+      const finishReasonV = choice.finishReason;
+      if (choice.usedReasoning) {
         console.warn(`[IngestionEngine][Local] Vision: content empty — checking reasoning_content (${filename})`);
       }
-      const content = rawContent.trim() ? rawContent : reasoning;
-      const finishReasonV: string = data?.choices?.[0]?.finish_reason ?? "";
-      const tokenUsageV = data?.usage ?? {};
       if (finishReasonV === "length") {
         console.warn(`[IngestionEngine][Local] Vision finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`);
       }
-      const strippedV = stripThinkingBlocks(content);
-      const records = parseExtractionJson(strippedV);
-      if (records.length === 0 && content.trim()) {
-        const preview = content.slice(0, 200).replace(/\n/g, "\\n");
-        console.warn(`[IngestionEngine][Local] Vision 0 records from ${filename}. finish_reason="${finishReasonV}" model="${visionModel}" rawLen=${rawContent.length} strippedLen=${strippedV.length} preview="${preview}"`);
-        plog("EXTRACT_WARN", { file: filename, path: "vision", finishReason: finishReasonV, rawLen: rawContent.length, strippedLen: strippedV.length, preview: content.slice(0, 80) }, "warn");
+      if (records.length === 0 && choice.text.trim()) {
+        const preview = choice.text.slice(0, 200).replace(/\n/g, "\\n");
+        console.warn(`[IngestionEngine][Local] Vision 0 records from ${filename}. finish_reason="${finishReasonV}" model="${visionModel}" rawLen=${choice.rawContent.length} strippedLen=${parsed.strippedLength} preview="${preview}"`);
+        plog("EXTRACT_WARN", { file: filename, path: "vision", finishReason: finishReasonV, rawLen: choice.rawContent.length, strippedLen: parsed.strippedLength, preview: choice.text.slice(0, 80) }, "warn");
       }
       plog("EXTRACT_DONE", {
         file: filename,
@@ -570,21 +547,18 @@ export async function extractLocal(
         model: visionModel,
         records: records.length,
         finish: finishReasonV,
-        rawLen: rawContent.length,
-        strippedLen: strippedV.length,
+        rawLen: choice.rawContent.length,
+        strippedLen: parsed.strippedLength,
         durationMs: Date.now() - extractVisionTs,
-        prompt_tokens: tokenUsageV?.prompt_tokens,
-        completion_tokens: tokenUsageV?.completion_tokens,
+        prompt_tokens: choice.promptTokens,
+        completion_tokens: choice.completionTokens,
       });
-      records.forEach((r) => { r.source_filename = filename; });
       return records;
     } catch (e: unknown) {
       if (e instanceof RouterConnectionError) throw e;
       if (isRouterDown(e)) throw new RouterConnectionError(visionUrl, undefined, stackMode);
       // Timeout on vision slot → treat as connection failure (abort with clear message)
-      const errName = (e as Error)?.name ?? "";
-      const errMsg  = ((e as Error)?.message ?? String(e)).toLowerCase();
-      if (errName === "AbortError" || errMsg.includes("timed out") || errMsg.includes("timeout")) {
+      if (isTimeoutError(e)) {
         const slotHint = isBigBrain ? "Big Brain (8081)" : "OCR slot :8083";
         throw new RouterConnectionError(
           visionUrl,
@@ -592,7 +566,7 @@ export async function extractLocal(
           stackMode
         );
       }
-      console.error(`[IngestionEngine][Local] Vision ${filename}: ${(e as Error).message}`);
+      console.error(`[IngestionEngine][Local] Vision ${filename}: ${errorMessage(e)}`);
       return [];
     }
   }
@@ -647,35 +621,27 @@ export async function extractLocal(
       console.error(`[IngestionEngine][Local] Fallback extraction HTTP ${res.status} from router`);
       return [];
     }
-    const data = await res.json();
-    const rawContent: string = data?.choices?.[0]?.message?.content ?? "";
-    const reasoning: string  = data?.choices?.[0]?.message?.reasoning_content ?? "";
-    const finishReasonF: string = data?.choices?.[0]?.finish_reason ?? "";
-    if (finishReasonF === "length") {
+    const parsed = parseCompletion(await res.json(), filename);
+    const { records, choice } = parsed;
+    if (choice.finishReason === "length") {
       console.warn(`[IngestionEngine][Local] Fallback finish_reason=length for ${filename} — response may be truncated`);
     }
-    const content = rawContent.trim() ? rawContent : reasoning;
-    const strippedF = stripThinkingBlocks(content);
-    const records = parseExtractionJson(strippedF);
-    if (records.length === 0 && content.trim()) {
-      const preview = content.slice(0, 200).replace(/\n/g, "\\n");
-      console.warn(`[IngestionEngine][Local] Fallback 0 records from ${filename}. finish_reason="${finishReasonF}" rawLen=${rawContent.length} strippedLen=${strippedF.length} preview="${preview}"`);
+    if (records.length === 0 && choice.text.trim()) {
+      const preview = choice.text.slice(0, 200).replace(/\n/g, "\\n");
+      console.warn(`[IngestionEngine][Local] Fallback 0 records from ${filename}. finish_reason="${choice.finishReason}" rawLen=${choice.rawContent.length} strippedLen=${parsed.strippedLength} preview="${preview}"`);
     }
-    records.forEach((r) => { r.source_filename = filename; });
     return records;
   } catch (e: unknown) {
     if (e instanceof RouterConnectionError) throw e;
     if (isRouterDown(e)) throw new RouterConnectionError(routerUrl, undefined, stackMode);
-    const errName = (e as Error)?.name ?? "";
-    const errMsg  = ((e as Error)?.message ?? String(e)).toLowerCase();
-    if (errName === "AbortError" || errMsg.includes("timed out") || errMsg.includes("timeout")) {
+    if (isTimeoutError(e)) {
       throw new RouterConnectionError(
         routerUrl,
         `Inference timed out — is model "${textModel}" running? Check GPU Stack Status in Settings.`,
         stackMode
       );
     }
-    console.error(`[IngestionEngine][Local] Fallback ${filename}: ${(e as Error).message}`);
+    console.error(`[IngestionEngine][Local] Fallback ${filename}: ${errorMessage(e)}`);
     return [];
   }
 }
@@ -753,7 +719,7 @@ async function extractLocalPdfTextFallback(
       return [];
     }
   } catch (e: unknown) {
-    console.error("[IngestionEngine][Local] PDF text fallback decode failed:", (e as Error).message);
+    console.error("[IngestionEngine][Local] PDF text fallback decode failed:", errorMessage(e));
     return [];
   }
 
@@ -786,26 +752,18 @@ async function extractLocalPdfTextFallback(
       console.error(`[IngestionEngine][Local] PDF text fallback HTTP ${res.status}`);
       return [];
     }
-    const data = await res.json();
-    const rawContent: string = data?.choices?.[0]?.message?.content ?? "";
-    const reasoning: string  = data?.choices?.[0]?.message?.reasoning_content ?? "";
-    const content = rawContent.trim() ? rawContent : reasoning;
-    const records = parseExtractionJson(stripThinkingBlocks(content));
-    records.forEach((r) => { r.source_filename = filename; });
-    return records;
+    return recordsFromBody(await res.json(), filename);
   } catch (e: unknown) {
     if (e instanceof RouterConnectionError) throw e;
     if (isRouterDown(e)) throw new RouterConnectionError(routerUrl, undefined, settings?.STACK_MODE as string);
-    const errName = (e as Error)?.name ?? "";
-    const errMsg  = ((e as Error)?.message ?? String(e)).toLowerCase();
-    if (errName === "AbortError" || errMsg.includes("timed out") || errMsg.includes("timeout")) {
+    if (isTimeoutError(e)) {
       throw new RouterConnectionError(
         routerUrl,
         `Inference timed out — is model "${model}" running? Check GPU Stack Status in Settings.`,
         settings?.STACK_MODE as string
       );
     }
-    console.error(`[IngestionEngine][Local] PDF text fallback ${filename}: ${(e as Error).message}`);
+    console.error(`[IngestionEngine][Local] PDF text fallback ${filename}: ${errorMessage(e)}`);
     return [];
   }
 }

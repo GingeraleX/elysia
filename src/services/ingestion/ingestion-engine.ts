@@ -8,6 +8,8 @@
  *
  *   prompts.ts     the prompt literals (pure)
  *   parsing.ts     model text → records (pure)
+ *   response.ts    completion → records: content/reasoning, strip, parse (pure)
+ *   window.ts      long text → overlapping windows (pure)
  *   record.ts      the record shape
  *   connection.ts  endpoints, slot health, router-down classification
  *   context.ts     Pass-1 header detection (cloud + local)
@@ -16,7 +18,19 @@
  *   page.ts        cloud/local dispatch
  */
 export type { ExtractedRecord } from "./extract/record";
-export { BUSINESS_CATEGORIES, buildExtractionPrompt, buildSimpleExtractionPrompt } from "./extract/prompts";
+export {
+  BUSINESS_CATEGORIES,
+  buildExtractionPrompt,
+  buildSimpleExtractionPrompt,
+} from "./extract/prompts";
+export {
+  errorMessage,
+  isTimeoutError,
+  parseCompletion,
+  readChoice,
+  recordsFromBody,
+} from "./extract/response";
+export { windowText } from "./extract/window";
 export { parseExtractionJson, stripThinkingBlocks } from "./extract/parsing";
 export {
   RouterConnectionError,

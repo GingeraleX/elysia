@@ -1,14 +1,64 @@
 /**
  * Ingestion Manager
- * Main orchestrator for multi-file embedding pipeline
+ *
+ * The orchestration the import route exposes through `IngestionPort`: for every
+ * file, resolve a handler, extract its chunks, build the objects, embed them and
+ * total the result. The stages it composes already live apart — extraction in
+ * `services/ingestion/extract/`, batch sizing in `services/ingestion/pipeline/` —
+ * but the manager used to reach into the model registry itself, so the only way to
+ * run it was with a real embedding model.
+ *
+ * What it cannot own is a parameter now: which model suits a source type, and how
+ * to build its provider. Production passes the registry; a test passes fakes and
+ * drives `ingestFiles` end to end with no transformer, network call or database.
+ * `ingestFiles(files, userContext)` is unchanged, so neither the route nor
+ * `IngestionPort` moves.
  */
 
 import type { EmbeddingRouter } from "./embedding-router";
 import { BatchProcessor } from "./batch-processor";
 import type { AuditLogger } from "../audit/audit-logger";
-import type { EmbeddedObject, UserContext } from "./types";
+import type {
+  EmbeddingHandler,
+  EmbeddedObject,
+  ModelConfig,
+  ModelProvider,
+  UserContext,
+} from "./types";
 import { getBestModelForRole, getModelProvider } from "./providers/model-registry";
 import { logInfo } from "../services/pipeline-logger";
+
+/** The one capability the manager needs from the MIME router. */
+export type FileRouter = Pick<EmbeddingRouter, "resolve">;
+
+/** The audit events an ingestion emits — these five, and no others. */
+export type IngestionAudit = Pick<
+  AuditLogger,
+  | "logIngestionStart"
+  | "logFileParsed"
+  | "logEmbeddingProcessed"
+  | "logIngestionComplete"
+  | "logError"
+>;
+
+/** The source types a handler reports, and the key the registry is asked about. */
+export type SourceType = ReturnType<EmbeddingHandler["sourceType"]>;
+
+/**
+ * Model choice and provider construction.
+ *
+ * Both are module-level imports in production and fakes in a test; injecting them
+ * is what makes the whole pipeline runnable offline.
+ */
+export interface IngestionModelDeps {
+  bestFor(role: SourceType): ModelConfig;
+  providerFor(config: ModelConfig): Promise<ModelProvider>;
+}
+
+const productionModelDeps: IngestionModelDeps = {
+  bestFor: getBestModelForRole,
+  providerFor: getModelProvider,
+};
 
 export interface IngestionSummary {
   totalFiles?: number;
@@ -20,9 +70,9 @@ export interface IngestionSummary {
 
 export class IngestionManager {
   constructor(
-    private router: EmbeddingRouter,
-    private audit: AuditLogger,
-    private weaviateHost: string = process.env.WEAVIATE_HOST || "localhost:8080"
+    private router: FileRouter,
+    private audit: IngestionAudit,
+    private models: IngestionModelDeps = productionModelDeps
   ) {}
 
   async ingestFiles(
@@ -43,10 +93,11 @@ export class IngestionManager {
       );
 
       const allEmbeddedObjects: EmbeddedObject[] = [];
+      const byType: Record<string, { files: number; chunks: number }> = {};
       const summary = {
         totalFiles: files.length,
         totalChunks: 0,
-        byType: {} as Record<string, { files: number; chunks: number }>,
+        byType,
       };
 
       // Process each file
@@ -71,7 +122,7 @@ export class IngestionManager {
           );
 
           // Get best model for this file type
-          const modelConfig = getBestModelForRole(sourceType);
+          const modelConfig = this.models.bestFor(sourceType);
           logInfo(`   → Using model: ${modelConfig.modelName}`);
 
           // Create embedded objects with metadata
@@ -103,7 +154,7 @@ export class IngestionManager {
           }));
 
           // Get embedding provider
-          const provider = await getModelProvider(modelConfig);
+          const provider = await this.models.providerFor(modelConfig);
           const batcher = new BatchProcessor(provider);
 
           // Embed objects
