@@ -88,6 +88,11 @@ export function isSensitiveKey(key: string): boolean {
   return SECRET_KEY_PATTERN.test(key);
 }
 
+/** A row-shaped value: the only thing the preview can read columns from. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /**
  * The column set of the preview: the union of the first rows' keys, minus
  * secrets and noisy structures, in first-seen order, capped.
@@ -113,9 +118,15 @@ export function previewColumns(records: Array<Record<string, unknown>>): string[
 export function buildViewEnvironment(input: {
   tools: string[];
   metadata: Array<[string, unknown]>;
-  records: Array<Record<string, unknown>> | null | undefined;
+  /**
+   * Whatever the tool returned. `EnvRecord[]` is what production passes, and an
+   * interface has no implicit index signature, so the old `Array<Record<string,
+   * unknown>>` forced the caller to assert twice. Narrowing here is both honest
+   * and safer: a non-object element is dropped instead of reaching `Object.keys`.
+   */
+  records: readonly unknown[] | null | undefined;
 }): ViewEnvironmentPayload | null {
-  const records = input.records ?? [];
+  const records = (input.records ?? []).filter(isRecord);
   if (records.length === 0) return null;
 
   const columns = previewColumns(records);

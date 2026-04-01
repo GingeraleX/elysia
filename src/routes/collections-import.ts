@@ -22,6 +22,7 @@ import type {
   ConfigPort,
 } from "./route-deps";
 import { analyseCollection } from "../services/collection-analysis-service";
+import type { Settings } from "../config/defaults";
 import fs from "fs";
 import path from "path";
 import { logInfo } from "../services/pipeline-logger";
@@ -183,13 +184,16 @@ export default function createCollectionsImportRoutes(
         // the generic "Dataset containing N records" summary with no field
         // descriptions. Resolve the owning tenant from the collection registry as a
         // second chance, and keep track of which tenant actually answered.
-        const loadTenantSettings = async (id: string): Promise<Record<string, unknown> | undefined> => {
+        const loadTenantSettings = async (id: string): Promise<Settings | undefined> => {
           try {
             const configs = await weaviateService.getTenantConfigs(id);
             const defaultCfg = configs.find((c) => c.is_default) ?? configs[0];
             if (!defaultCfg?.uuid) return undefined;
             const full = await weaviateService.getTenantConfig(defaultCfg.uuid);
-            return (full?.backend?.settings as unknown as Record<string, unknown>) ?? undefined;
+            // `getTenantConfig` already returns `Settings` here — the value used to be
+            // asserted into `Record<string, unknown>`, which both doubted that type and
+            // gained nothing: the analysis service takes the record at the call site.
+            return full?.backend?.settings;
           } catch {
             return undefined;
           }
@@ -313,7 +317,10 @@ export default function createCollectionsImportRoutes(
             const result = await analyseCollection({
               weaviateService,
               collectionName: collection_name,
-              settings: tenantSettings,
+              // `Settings` is an interface, so TypeScript gives it no implicit index
+              // signature; the copy is the conversion to the record the analysis
+              // service accepts — the values are the same objects, not re-validated.
+              settings: tenantSettings && { ...tenantSettings },
               send: (msg: object) => {
                 const m = msg as { type: string; percent?: number; label?: string; message?: string };
                 if (m.type === "progress" && m.label) progressMessages.push(m.label);

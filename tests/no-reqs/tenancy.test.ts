@@ -76,6 +76,33 @@ describe("verifyToken", () => {
     expect(payload?.role).toBe("USER");
   });
 
+  it("refuses a token whose claims are not the ones this service issues", async () => {
+    // Signed with our secret, but nothing `routes/auth.ts` would ever write: no
+    // `userId`, no `email`, a numeric role. The old cast returned this as a
+    // payload, so the middleware built a session with `userId: undefined`.
+    const token = await sign({ sub: "u-1", role: 7 });
+    expect(await verifyToken(token)).toBeNull();
+  });
+
+  it("refuses an empty userId rather than authenticating as nobody", async () => {
+    const token = await sign({ userId: "", email: "a@b.c", role: "USER" });
+    expect(await verifyToken(token)).toBeNull();
+  });
+
+  it("refuses a tenantId that is not a string", async () => {
+    const token = await sign({ userId: "u-1", email: "a@b.c", tenantId: 42, role: "USER" });
+    expect(await verifyToken(token)).toBeNull();
+  });
+
+  it("reads a null tenantId as no tenant", async () => {
+    // `auth.ts` signs `tenantId: primaryTenantId`, null for an account that has
+    // no tenant yet. That is a valid session with no tenant, not an invalid one.
+    const token = await sign({ userId: "u-1", email: "a@b.c", tenantId: null, role: "USER" });
+    const payload = await verifyToken(token);
+    expect(payload?.userId).toBe("u-1");
+    expect(payload?.tenantId).toBeUndefined();
+  });
+
   it("refuses a token signed with a different secret, whatever it claims", async () => {
     const forged = await sign(
       { userId: "attacker", role: "OWNER", tenantId: "tenant-b" },

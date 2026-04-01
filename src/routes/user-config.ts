@@ -27,6 +27,7 @@ import {
   LOCAL_EMBED_MODELS,
 } from "../services/model-registry";
 import type { RuntimeState } from "../services/runtime/runtime-state";
+import { readSlotAliases } from "../services/runtime/runtime-state";
 import { applyModelConfig } from "../services/runtime/model-runtime";
 import { logInfo } from "../services/pipeline-logger";
 
@@ -187,7 +188,7 @@ export function createUserConfigRoutes(
         if (defaultMeta?.uuid) {
           const loaded = await weaviateService.getTenantConfig(defaultMeta.uuid);
           if (loaded) {
-            runtime.syncFromSettings(loaded.backend?.settings as unknown as Record<string, unknown> | undefined);
+            runtime.syncFromSettings(loaded.backend?.settings);
             return { error: "", config: loaded.backend, frontend_config: loaded.frontend };
           }
         }
@@ -215,7 +216,7 @@ export function createUserConfigRoutes(
           return { success: false, error: "Config not found", config: null, frontend_config: null, warnings: [] };
         }
 
-        runtime.syncFromSettings(loaded.backend?.settings as unknown as Record<string, unknown> | undefined);
+        runtime.syncFromSettings(loaded.backend?.settings);
         return { success: true, error: "", config: loaded.backend, frontend_config: loaded.frontend, warnings: [] };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to get config";
@@ -237,7 +238,7 @@ export function createUserConfigRoutes(
           return { success: false, error: "Config not found", config: null, frontend_config: null, warnings: ["Config not found"] };
         }
 
-        runtime.syncFromSettings(loaded.backend?.settings as unknown as Record<string, unknown> | undefined);
+        runtime.syncFromSettings(loaded.backend?.settings);
         return { success: true, error: "", config: loaded.backend, frontend_config: loaded.frontend, warnings: [] };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to load config";
@@ -313,12 +314,12 @@ export function createUserConfigRoutes(
         // When the user saves Settings while in local mode, immediately hot-swap
         // any slots whose model changed — only changed slots are restarted.
         if (runtime.processingMode === "local") {
-          const s = backendData?.settings ?? {};
           // Sync the slots first so applyModelConfig can correctly detect unchanged slots
-          runtime.syncFromSettings(s as Record<string, unknown>);
-          const flash = (s.LOCAL_BASE_MODEL    as string | undefined) || undefined;
-          const brain = (s.LOCAL_COMPLEX_MODEL as string | undefined) || undefined;
-          const ocr   = (s.LOCAL_OCR_MODEL     as string | undefined) || undefined;
+          runtime.syncFromSettings(backendData?.settings);
+          const aliases = readSlotAliases(backendData?.settings);
+          const flash = aliases.base || undefined;
+          const brain = aliases.complex || undefined;
+          const ocr = aliases.ocr || undefined;
           if (flash || brain || ocr) {
             applyModelConfig(runtime, { flash, brain, ocr })
               .then((swaps) => {

@@ -12,7 +12,7 @@
  * `AGENTS_ENV_FILE` is set, one file.
  */
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { RuntimeState } from "../../src/services/runtime/runtime-state";
+import { RuntimeState, readSlotAliases } from "../../src/services/runtime/runtime-state";
 import { createApp } from "../../src/app";
 
 const ENV_KEYS = ["PROCESSING_MODE", "AGENTS_ENV_FILE", "AGENTS_SCRIPT"] as const;
@@ -125,6 +125,24 @@ describe("RuntimeState.syncFromSettings", () => {
     runtime.syncFromSettings({ LOCAL_BASE_MODEL: "no-such-model" });
 
     expect(runtime.slotModel("flash")).toBe("kept.gguf");
+  });
+
+  it("ignores a setting that is not a string", () => {
+    // `getTenantConfig` merges `settings_json` into the config without validating
+    // it, so a stored array reaches this method as-is. A `as string` cast used to
+    // hand it straight to the model resolver, where JS coerces the key and matches
+    // the catalog — malformed data silently loading a slot.
+    const runtime = new RuntimeState();
+    runtime.setSlotModel("flash", "kept.gguf");
+
+    runtime.syncFromSettings({ LOCAL_BASE_MODEL: ["gemini-2.5-flash-lite"] });
+
+    expect(runtime.slotModel("flash")).toBe("kept.gguf");
+    expect(readSlotAliases({ LOCAL_BASE_MODEL: ["gemini-2.5-flash-lite"] })).toEqual({
+      base: "",
+      complex: "",
+      ocr: "",
+    });
   });
 });
 

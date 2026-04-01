@@ -487,7 +487,7 @@ export async function runToolStage(input: ToolStageInput): Promise<ToolStageResu
             ["collections", collection_names],
             ["records", envRecords.length],
           ],
-          records: envRecords as unknown as Array<Record<string, unknown>>,
+          records: envRecords,
         });
         if (viewPayload) {
           send({

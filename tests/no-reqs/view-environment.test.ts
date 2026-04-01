@@ -119,6 +119,20 @@ describe("previewColumns", () => {
 });
 
 describe("buildViewEnvironment", () => {
+  it("drops elements that are not rows instead of reading into them", () => {
+    // A tool outcome is `unknown[]` at the boundary now: production passes typed
+    // records, but nothing guarantees every element is one, and `Object.keys(null)`
+    // used to take the whole turn down.
+    const payload = buildViewEnvironment({
+      tools: ["query"],
+      metadata: [],
+      records: [null, 42, "loose string", ["array"], row()],
+    });
+
+    expect(payload?.environment_preview).toHaveLength(1);
+    expect(payload?.environment_preview[0].content).toBe("Fattura 42");
+  });
+
   it("returns null when the tool produced no records", () => {
     expect(
       buildViewEnvironment({ tools: ["query"], metadata: [["records", 0]], records: [] })

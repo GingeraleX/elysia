@@ -51,6 +51,37 @@ export function extractToken(authHeader?: string): string | null {
 }
 
 /**
+ * Read this deployment's claims out of a verified token.
+ *
+ * `jwtVerify` answers with jose's own payload type, where every field is
+ * `unknown`: a signature proves who minted the token, not what it contains. This
+ * used to be `payload as unknown as JWTPayload`, so any token signed with our
+ * secret but carrying a different claim set — an older format, another service,
+ * a hand-rolled test token — produced an authenticated context with `userId:
+ * undefined` and `role: undefined`. The guards below read that as a real session.
+ *
+ * A token missing the claims the routes read is therefore treated exactly like a
+ * bad signature: no session.
+ */
+export function asJwtPayload(claims: Record<string, unknown>): JWTPayload | null {
+  const { userId, email, role, tenantId } = claims;
+  if (typeof userId !== "string" || !userId) return null;
+  if (typeof email !== "string" || !email) return null;
+  if (typeof role !== "string" || !role) return null;
+  // `routes/auth.ts` signs `tenantId: primaryTenantId`, which is null for an
+  // account that has no tenant yet — so null and absent both mean "no tenant".
+  if (tenantId !== undefined && tenantId !== null && typeof tenantId !== "string") {
+    return null;
+  }
+  return {
+    userId,
+    email,
+    role,
+    ...(typeof tenantId === "string" && tenantId ? { tenantId } : {}),
+  };
+}
+
+/**
  * Verify JWT using HMAC-SHA256 (same secret as index.ts jwt plugin).
  * Returns decoded payload or null if invalid/expired.
  */
@@ -62,7 +93,7 @@ export async function verifyToken(token: string): Promise<JWTPayload | null> {
       token,
       new TextEncoder().encode(secret)
     );
-    return payload as unknown as JWTPayload;
+    return asJwtPayload(payload);
   } catch {
     // Invalid signature, expired, malformed — treat as guest
     return null;

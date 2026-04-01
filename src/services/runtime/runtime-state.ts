@@ -37,6 +37,36 @@ export interface RuntimeSnapshot {
   slots: Record<SlotKey, string>;
 }
 
+/**
+ * The config keys the slot sync reads, with values deliberately unchecked.
+ *
+ * `getTenantConfig` merges `settings_json` into the defaults without validating
+ * it, so whatever the stored document holds is what arrives here, even though the
+ * object is typed `Settings`. Callers pass that object as-is; the check happens
+ * once, in {@link readSlotAliases}, instead of an `as string` cast per read.
+ */
+export interface ModelSlotSettings {
+  LOCAL_BASE_MODEL?: unknown;
+  LOCAL_COMPLEX_MODEL?: unknown;
+  LOCAL_OCR_MODEL?: unknown;
+}
+
+/** The aliases a settings record names, `""` for anything that is not a string. */
+export interface SlotAliases {
+  base: string;
+  complex: string;
+  ocr: string;
+}
+
+export function readSlotAliases(settings?: ModelSlotSettings): SlotAliases {
+  const read = (value: unknown): string => (typeof value === "string" ? value : "");
+  return {
+    base: read(settings?.LOCAL_BASE_MODEL),
+    complex: read(settings?.LOCAL_COMPLEX_MODEL),
+    ocr: read(settings?.LOCAL_OCR_MODEL),
+  };
+}
+
 /** Slot → the GGUF `start_agents.sh` loads by default. */
 const DEFAULT_SLOTS: Record<SlotKey, string> = {
   flash: "Qwen3.5-4B-Q4_K_M.gguf",
@@ -108,20 +138,19 @@ export class RuntimeState {
    * model must not restart the stack. Slots with no setting are left as they
    * are; unknown aliases are ignored rather than clearing the slot.
    */
-  syncFromSettings(settings?: Record<string, unknown>): void {
+  syncFromSettings(settings?: ModelSlotSettings): void {
     if (!settings) return;
 
-    const baseAlias = (settings.LOCAL_BASE_MODEL as string) || "";
-    const complexAlias = (settings.LOCAL_COMPLEX_MODEL as string) || "";
-    const ocrAlias = (settings.LOCAL_OCR_MODEL as string) || complexAlias;
+    const { base: baseAlias, complex: complexAlias, ocr } = readSlotAliases(settings);
+    const ocrAlias = ocr || complexAlias;
 
     const flash = baseAlias ? resolveSwapModel(baseAlias) : null;
     const brain = complexAlias ? resolveSwapModel(complexAlias) : null;
-    const ocr = ocrAlias ? resolveSwapModel(ocrAlias) : null;
+    const ocrModel = ocrAlias ? resolveSwapModel(ocrAlias) : null;
 
     if (flash?.gguf) this.slots.flash = flash.gguf;
     if (brain?.gguf) this.slots.brain = brain.gguf;
-    if (ocr?.gguf) this.slots.ocr = ocr.gguf;
+    if (ocrModel?.gguf) this.slots.ocr = ocrModel.gguf;
   }
 
   /** Read FLASH_MODEL / BRAIN_MODEL / OCR_MODEL from env.local, if present. */
