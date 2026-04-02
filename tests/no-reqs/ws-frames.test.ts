@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 import type { CreateAppDeps } from "../../src/app";
-import type { WeaviateService } from "../../src/weaviate/service";
+import { weaviateDouble } from "./support/weaviate-double";
 import {
   makeQuotaStore,
   makeService,
@@ -86,7 +86,7 @@ async function boot(overrides: Partial<CreateAppDeps> = {}) {
     getSavedTrees: async () => [],
   };
   const app = createApp({
-    weaviateService: serviceDouble as unknown as WeaviateService,
+    weaviateService: weaviateDouble(serviceDouble),
     chatTurn: { quotaStore: makeQuotaStore(0), accountStatus: noAccount, streamIdleTimeoutMs: 400 },
     ...overrides,
   });

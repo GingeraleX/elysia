@@ -16,6 +16,7 @@ import { describe, it, expect, spyOn } from "bun:test";
 import { decideIntent } from "../../src/services/agent-service";
 import { reasoningText, type GraphReasoningKey } from "../../src/services/graph-model";
 import { getMessages, type Locale } from "../../src/locales";
+import { fetchStub } from "./support/fetch-stub";
 
 // Never reached on the fast paths; the fallback test mocks fetch anyway.
 const EP = { url: "", apiKey: "", model: "test-model", provider: "local" };
@@ -87,9 +88,9 @@ describe("decideIntent — fast paths return a locale key, never hardcoded Engli
   });
 
   it("unreachable routing model → fallbackDocuments key (not an English literal)", async () => {
-    const spy = spyOn(globalThis, "fetch").mockImplementation((() =>
-      Promise.reject(new Error("offline: no network in unit tests"))
-    ) as unknown as typeof fetch);
+    const spy = spyOn(globalThis, "fetch").mockImplementation(
+      fetchStub(() => Promise.reject(new Error("offline: no network in unit tests"))),
+    );
     try {
       const d = await decideIntent(
         "compare the quarterly revenue figures in detail",

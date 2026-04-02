@@ -29,8 +29,9 @@ await mock.module("../../src/services/prisma", () => ({
 
 // Imported after the prisma mock so chatTurn binds the stub, not a real client.
 const { runChatTurn } = await import("../../src/services/chat-turn");
-import type { WeaviateService } from "../../src/weaviate/service";
+import type { ChatTurnService } from "../../src/services/chat-turn-port";
 import type { GraphPayload, EdgePayload } from "@enviria/contracts";
+import { fetchStub } from "./support/fetch-stub";
 
 /** A wire message as the handler emits it — only `type`/`payload` are asserted. */
 type Sent = { type: string; payload?: unknown; [key: string]: unknown };
@@ -57,7 +58,7 @@ afterAll(() => {
 });
 
 /** A `fetch` that replays a two-chunk SSE answer, and a JSON title otherwise. */
-function streamingFetch(_url: string, init?: RequestInit): Promise<Response> {
+function streamingFetch(_input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { stream?: boolean }) : {};
   if (body.stream) {
     const sse = new ReadableStream<Uint8Array>({
@@ -83,31 +84,35 @@ function streamingFetch(_url: string, init?: RequestInit): Promise<Response> {
 }
 
 /**
- * The WeaviateService surface a chat turn touches. Everything else on the real
- * class is unused on these paths, so a plain object cast is enough.
+ * The data-layer surface a chat turn touches — the nine-method port the service
+ * itself declares, not the forty-method class. Before the port existed this
+ * object had to be asserted into a `WeaviateService`.
  */
 function stubWeaviate(opts: {
   collections: string[];
   paginated?: Turn[];
   onSaved?: (tree: Turn[]) => void;
-}): WeaviateService {
+}): ChatTurnService {
   return {
     resolveTenantForUser: async () => "tenant-test",
     getTenantCollections: async () =>
       opts.collections.map((n) => ({ weaviate_collection_name: n, name: n })),
     getTenantConfigs: async () => [],
-    getTenantConfig: async () => ({ backend: { settings: undefined, style: "", agent_description: "", end_goal: "" } }),
-    getPaginatedCollectionData: async () => ({ items: opts.paginated ?? [] }),
+    // No stored config on these paths: with an empty `getTenantConfigs` the turn
+    // reads mode/collections from the request, which is what each case sets.
+    getTenantConfig: async () => null,
+    getPaginatedCollectionData: async () => ({ properties: {}, items: opts.paginated ?? [] }),
     semanticSearch: async () => ({ items: opts.paginated ?? [] }),
+    loadTree: async () => [],
     loadConversationMeta: async () => ({ title: "", rebuild: [] }),
     saveTree: async (_cid: string, _uid: string, _tid: string, _title: string, tree: Turn[]) => {
       opts.onSaved?.(tree);
     },
-  } as unknown as WeaviateService;
+  };
 }
 
 /** Run one turn and capture every wire message it emits. */
-async function run(data: Record<string, unknown>, weaviateService: WeaviateService): Promise<Sent[]> {
+async function run(data: Record<string, unknown>, weaviateService: ChatTurnService): Promise<Sent[]> {
   const sent: Sent[] = [];
   await runChatTurn({
     ws: { data: { request: { headers: {} } } },
@@ -130,7 +135,7 @@ const answerChunkIdxs = (sent: Sent[]) =>
 
 describe("chatTurn protocol — graph emitted once, before traversal", () => {
   it("text_response: one graph, one reset edge, answer, completed — never tree_update", async () => {
-    const spy = spyOn(globalThis, "fetch").mockImplementation(streamingFetch as unknown as typeof fetch);
+    const spy = spyOn(globalThis, "fetch").mockImplementation(fetchStub(streamingFetch));
     try {
       const sent = await run(
         { user_id: "u1", conversation_id: "c1", query_id: "q1", query: "who are you", collection_names: [], processing_mode: "local", locale: "en" },
@@ -169,14 +174,14 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
       const graph = sent[graphIdx].payload as GraphPayload;
       expect(graph.nodes).toBeDefined();
       expect(Array.isArray(graph.edges)).toBe(true);
-      expect("base_tree" in (graph as unknown as Record<string, unknown>)).toBe(false);
+      expect("base_tree" in graph).toBe(false);
     } finally {
       spy.mockRestore();
     }
   });
 
   it("aggregate: root → tool then tool → leaf, resetting only the first hop", async () => {
-    const spy = spyOn(globalThis, "fetch").mockImplementation(streamingFetch as unknown as typeof fetch);
+    const spy = spyOn(globalThis, "fetch").mockImplementation(fetchStub(streamingFetch));
     try {
       const sent = await run(
         { user_id: "u1", conversation_id: "c1", query_id: "q2", query: "how many orders do we have", collection_names: ["Orders"], processing_mode: "local", locale: "en" },
@@ -203,7 +208,7 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
   });
 
   it("localizes the emitted graph + edge reasoning from the socket locale (Italian)", async () => {
-    const spy = spyOn(globalThis, "fetch").mockImplementation(streamingFetch as unknown as typeof fetch);
+    const spy = spyOn(globalThis, "fetch").mockImplementation(fetchStub(streamingFetch));
     try {
       // An English greeting with an Italian UI locale: routing is language-
       // agnostic on the greeting fast path, while data.locale drives the graph
@@ -227,7 +232,7 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
 
 describe("chatTurn persistence — flow view is structured, never transcript pollution", () => {
   it("stores graph/edges/preset_id as turn fields, with no messages array", async () => {
-    const spy = spyOn(globalThis, "fetch").mockImplementation(streamingFetch as unknown as typeof fetch);
+    const spy = spyOn(globalThis, "fetch").mockImplementation(fetchStub(streamingFetch));
     try {
       let saved: Turn[] | undefined;
       await run(
