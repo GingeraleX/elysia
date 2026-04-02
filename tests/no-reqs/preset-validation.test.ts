@@ -124,9 +124,13 @@ describe("parsePresetGraph — rejected shapes", () => {
     wrongId.nodes.a = { ...wrongId.nodes.a, id: "other" };
     expect(codeOf(parsePresetGraph(wrongId))).toBe("invalid_node");
 
-    const badFlags = validGraph();
-    // @ts-expect-error deliberately the wrong type: this is an untrusted body
-    badFlags.nodes.a = { ...badFlags.nodes.a, is_branch: "yes" };
+    // Built as a body, not as a graph: `is_branch` is the string "yes", which no
+    // typed graph can hold. That is exactly how an untrusted body arrives, and
+    // `parsePresetGraph` takes `unknown` — so this needs no directive.
+    const badFlags = {
+      ...validGraph(),
+      nodes: { ...validGraph().nodes, a: { ...validGraph().nodes.a, is_branch: "yes" } },
+    };
     expect(codeOf(parsePresetGraph(badFlags))).toBe("invalid_node");
   });
 

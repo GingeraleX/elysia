@@ -493,10 +493,14 @@ const LANGUAGE_NAMES: Record<string, string> = {
 
 export interface ChartResultPayload {
   type: "bar_chart" | "scatter_or_line_chart" | "histogram_chart";
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  objects: any[];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  metadata: any;
+  /**
+   * The series and metadata are authored by the model inside a fenced JSON block
+   * and passed through to the renderer, so nothing here can be trusted to a
+   * shape — `unknown` is the honest type, not `any`, which would switch the
+   * compiler off for every reader downstream.
+   */
+  objects: unknown[];
+  metadata: unknown;
   code: { language: string; title: string; text: string };
 }
 
@@ -607,10 +611,9 @@ export type DisplayResultType =
 
 export interface DisplayResultPayload {
   type: DisplayResultType;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  objects: any[];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  metadata: any;
+  /** Model-authored rows and metadata: see {@link ChartResultPayload.objects}. */
+  objects: unknown[];
+  metadata: unknown;
   code: { language: string; title: string; text: string };
 }
 
@@ -634,8 +637,9 @@ export function extractStructuredPayloads(llmResponse: string): {
 
   while ((match = DISPLAY_FENCE_RE.exec(llmResponse)) !== null) {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const raw = JSON.parse(match[1].trim()) as { type?: string; objects?: any[]; metadata?: any };
+      const raw: { type?: string; objects?: unknown[]; metadata?: unknown } = JSON.parse(
+        match[1].trim()
+      );
       const displayType = raw.type as DisplayResultType;
 
       if (!VALID_TYPES.includes(displayType)) continue;
