@@ -25,7 +25,7 @@
 # =============================================================================
 
 # ── Stage 1: Build ────────────────────────────────────────────────────────────
-FROM oven/bun:1 AS builder
+FROM oven/bun:1.4.4 AS builder
 WORKDIR /app
 
 # Only manifests here: the install layer stays cached until a package.json or
@@ -70,7 +70,7 @@ RUN bun build src/index.ts \
 # ── Stage 2: Runtime ──────────────────────────────────────────────────────────
 # Final image has NO TypeScript source. Docker layer inspection shows only
 # the minified bundle, node_modules, and prisma schema.
-FROM oven/bun:1 AS runner
+FROM oven/bun:1.4.4 AS runner
 WORKDIR /app
 
 # Backend workspace dependencies. devDeps are included on purpose: `prisma migrate
