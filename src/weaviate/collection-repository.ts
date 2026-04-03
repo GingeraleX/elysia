@@ -411,12 +411,12 @@ export class CollectionRepository {
 
       // Get schema to know field names and their types
       const client = await this.port.v3();
-      let schemaProps: string[] = [];
+      let schemaProps: string[];
       // Only single-value text properties are valid for BM25 keyword search.
       // Including non-text fields (numbers, text[], int[]) causes Weaviate to
       // return a query error that is silently caught, resulting in 0 records
       // and the LLM receiving no context to answer questions from the collection.
-      let textOnlyProps: string[] = [];
+      let textOnlyProps: string[];
       try {
         const config = await client.collections.get<Row>(collection_name).config.get();
         schemaProps = config.properties.map((property) => property.name);

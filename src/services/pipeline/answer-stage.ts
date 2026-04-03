@@ -331,7 +331,7 @@ export async function streamAnswer(input: AnswerStageInput): Promise<AnswerStage
           conversation_id,
           query_id,
           stream_id: query_id,
-          stream_index: streamIndex++,
+          stream_index: streamIndex,
           payload: {
             type: "response",
             metadata: null,

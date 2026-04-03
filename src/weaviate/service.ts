@@ -396,7 +396,7 @@ export class WeaviateService {
       // probe below has to sit OUTSIDE this try/catch, or its throw is swallowed as
       // "not ready yet" and retried for the full minute before reporting a timeout
       // that names the wrong cause.
-      let httpReady = false;
+      let httpReady: boolean;
       try {
         const response = await fetch(`${this.weaviateUrl}/v1/.well-known/ready`);
         httpReady = response.ok;
@@ -1229,7 +1229,7 @@ export class WeaviateService {
     const tenantOf = async (row: FeedbackRow): Promise<string | null> => {
       if (row.tenant_id) return String(row.tenant_id);
       if (!tenantByVoter.has(row.user_id)) {
-        let resolved: string | null = null;
+        let resolved: string | null;
         try {
           resolved = await this.resolveTenantForUser(row.user_id);
         } catch {
@@ -1262,7 +1262,7 @@ export class WeaviateService {
     const transcriptFor = async (userId: string, conversationId: string): Promise<Turn[]> => {
       const key = `${userId}:${conversationId}`;
       if (!transcripts.has(key)) {
-        let turns: Turn[] = [];
+        let turns: Turn[];
         try {
           const loaded = await this.loadTree(userId, conversationId);
           turns = Array.isArray(loaded) ? loaded : [];

@@ -409,7 +409,7 @@ export async function analyseCollection({
   send({ type: "progress", percent: 2, label: "Fetching collection data…" });
 
   // ── 1. Fetch sample objects ──────────────────────────────────────────────
-  let items: Record<string, unknown>[] = [];
+  let items: Record<string, unknown>[];
   try {
     const result = await weaviateService.getPaginatedCollectionData({
       collection_name: collectionName,

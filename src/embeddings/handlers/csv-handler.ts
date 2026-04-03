@@ -30,7 +30,8 @@ export class CsvHandler implements EmbeddingHandler {
     } catch (error) {
       console.error("❌ CSV parsing error:", error);
       throw new Error(
-        `Failed to parse CSV: ${error instanceof Error ? error.message : "unknown error"}`
+        `Failed to parse CSV: ${error instanceof Error ? error.message : "unknown error"}`,
+        { cause: error }
       );
     }
   }

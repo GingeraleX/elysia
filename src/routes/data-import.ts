@@ -215,7 +215,8 @@ export default function createDataImportRoutes(
             `Cannot connect to Weaviate at ${weaviateUrl}. Please ensure:\n` +
             `1. Docker Desktop is running\n` +
             `2. Weaviate container is started\n` +
-            `3. Run 'docker-compose up' in your project directory`
+            `3. Run 'docker-compose up' in your project directory`,
+            { cause: error }
           );
         }
 
@@ -307,7 +308,8 @@ export default function createDataImportRoutes(
             console.error(`   Error: ${errorMsg}`);
             
             throw new Error(
-              `Failed to create Weaviate collection: ${errorMsg}`
+              `Failed to create Weaviate collection: ${errorMsg}`,
+              { cause: error }
             );
           }
         }

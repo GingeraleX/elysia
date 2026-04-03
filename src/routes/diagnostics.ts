@@ -218,7 +218,7 @@ export function createDiagnosticsRoutes(
     const userId: string | undefined = query?.user_id || undefined;
     const limit = Math.min(Number(query?.limit) || 200, 1000);
 
-    let rows: ConversationRow[] = [];
+    let rows: ConversationRow[];
     try {
       rows = await weaviateService.listConversations({ tenantId, userId, limit });
     } catch (err) {
@@ -257,7 +257,7 @@ export function createDiagnosticsRoutes(
     };
     const dryRun = body.dry_run !== false;
 
-    let rows: ConversationRow[] = [];
+    let rows: ConversationRow[];
     try {
       rows = body.conversation_ids?.length
         ? await weaviateService.listConversations({ limit: 1000 }).then((all) =>
@@ -324,7 +324,7 @@ export function createDiagnosticsRoutes(
     };
     const dryRun = body.dry_run !== false;
 
-    let rows: ConversationRow[] = [];
+    let rows: ConversationRow[];
     try {
       rows = await weaviateService.listConversations({ tenantId: body.tenant_id, limit: 5000 });
     } catch (err) {

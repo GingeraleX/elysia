@@ -56,7 +56,8 @@ export class HuggingFaceProvider implements ModelProvider {
     } catch (error) {
       console.error("❌ Embedding failed:", error);
       throw new Error(
-        `Failed to embed texts: ${error instanceof Error ? error.message : "unknown error"}`
+        `Failed to embed texts: ${error instanceof Error ? error.message : "unknown error"}`,
+        { cause: error }
       );
     }
   }

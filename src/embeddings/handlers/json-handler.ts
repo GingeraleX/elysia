@@ -54,7 +54,7 @@ export class JsonHandler implements EmbeddingHandler {
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       console.error(`❌ JSON processing error: ${errorMsg}`);
-      throw new Error(`Failed to process JSON: ${errorMsg}`);
+      throw new Error(`Failed to process JSON: ${errorMsg}`, { cause: error });
     }
   }
 }
