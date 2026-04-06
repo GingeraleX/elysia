@@ -81,6 +81,7 @@
     "strict": true /* Enable all strict type-checking options. */,
     "noImplicitAny": true /* Error on expressions and declarations with an implied 'any'. */,
     "strictNullChecks": true /* undefined and null are not assignable to other types. */,
+    "stableTypeOrdering": true /* Pre-requisite for TypeScript 7, where it is always on. */,
     // "strictFunctionTypes": true,                      /* When assigning functions, check to ensure parameters and the return values are subtype-compatible. */
     // "strictBindCallApply": true,                      /* Check that the arguments for 'bind', 'call', and 'apply' methods match the original function. */
     // "strictPropertyInitialization": true,             /* Check for class properties that are declared but not set in the constructor. */
