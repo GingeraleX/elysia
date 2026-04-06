@@ -64,7 +64,7 @@ function allAliasesForSlot(slot: SlotKey): string {
  */
 export async function applyModelConfig(
   runtime: RuntimeState,
-  opts: ApplyModelConfigOptions
+  opts: ApplyModelConfigOptions,
 ): Promise<SlotSwapResult[]> {
   const results: SlotSwapResult[] = [];
   const { swapScript, sshSwapCmd, routerControlUrl } = stackControlConfig();
@@ -168,7 +168,8 @@ export async function applyModelConfig(
       results.push({
         slot: key,
         spawned: false,
-        message: "SWAP_SCRIPT not configured — env.local updated; changes take effect on next stack restart",
+        message:
+          "SWAP_SCRIPT not configured — env.local updated; changes take effect on next stack restart",
       });
       continue;
     }
@@ -186,7 +187,7 @@ export async function applyModelConfig(
       });
       recordSwap();
       logInfo(
-        `🔄  applyModelConfig: ${key}→:${targetPort}  ${label}  ctx=${effectiveCtx}  temp=${temp ?? "default"}  pid=${outcome.pid}`
+        `🔄  applyModelConfig: ${key}→:${targetPort}  ${label}  ctx=${effectiveCtx}  temp=${temp ?? "default"}  pid=${outcome.pid}`,
       );
       results.push({
         slot: key,
@@ -202,7 +203,7 @@ export async function applyModelConfig(
   // Persist every changed model variable in one write.
   if (Object.keys(envUpdates).length > 0) {
     writeEnvLocal(envUpdates).catch((e) =>
-      console.warn("⚠️  writeEnvLocal failed (non-fatal):", String(e))
+      console.warn("⚠️  writeEnvLocal failed (non-fatal):", String(e)),
     );
   }
 

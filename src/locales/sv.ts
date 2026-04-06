@@ -13,7 +13,8 @@ const sv: Messages = {
     userHasNoTenants: "Användaren har inga tenants",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
     accountPending: "This account is awaiting super-admin approval.",
-    accountRejected: "Det här kontot godkändes inte. Kontakta administratören om du tror att det är fel.",
+    accountRejected:
+      "Det här kontot godkändes inte. Kontakta administratören om du tror att det är fel.",
   },
   validation: {
     missingRequiredFields: "Obligatoriska fält saknas",
@@ -54,7 +55,7 @@ const sv: Messages = {
     userIdQueryRequired: "user_id and query are required",
     missingApiKey:
       "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
-    searchFailed: "⚠ Search failed for collection \"{collection}\": {error}",
+    searchFailed: '⚠ Search failed for collection "{collection}": {error}',
     reasoningAggregated: "Aggregated {records} record(s).",
     reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
     reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
@@ -69,8 +70,10 @@ const sv: Messages = {
     suggestionOverview: "Can you show me an overview of the available data?",
     suggestionAnalysis: "What kind of analysis can you perform?",
     respondInLanguage: "Respond in {language}.",
-    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
-    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    guestLimitReached:
+      "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked:
+      "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "Modellen svarade inte i tid. Försök igen.",
     streamCutShort: "Modellen slutade svara i tid, så svaret kan vara ofullständigt.",
   },
@@ -110,7 +113,8 @@ const sv: Messages = {
     noTenant: "Det här kontot tillhör ingen tenant.",
     tenantMismatch: "Åtkomst nekad — rårevision är begränsad till din egen tenant.",
     disabled: "Rårevision är inaktiverad för den här tenanten.",
-    expired: "Ingen rårevision finns för den här omgången. Rårevision upphör 30 minuter efter omgången.",
+    expired:
+      "Ingen rårevision finns för den här omgången. Rårevision upphör 30 minuter efter omgången.",
   },
   presets: {
     canonicalName: "Standard (alla verktyg)",
@@ -140,4 +144,3 @@ const sv: Messages = {
 };
 
 export default sv;
-

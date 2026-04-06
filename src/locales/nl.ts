@@ -13,7 +13,8 @@ const nl: Messages = {
     userHasNoTenants: "De gebruiker heeft geen tenants",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
     accountPending: "This account is awaiting super-admin approval.",
-    accountRejected: "Dit account is niet goedgekeurd. Neem contact op met de beheerder als je denkt dat dit een fout is.",
+    accountRejected:
+      "Dit account is niet goedgekeurd. Neem contact op met de beheerder als je denkt dat dit een fout is.",
   },
   validation: {
     missingRequiredFields: "Verplichte velden ontbreken",
@@ -54,7 +55,7 @@ const nl: Messages = {
     userIdQueryRequired: "user_id and query are required",
     missingApiKey:
       "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
-    searchFailed: "⚠ Search failed for collection \"{collection}\": {error}",
+    searchFailed: '⚠ Search failed for collection "{collection}": {error}',
     reasoningAggregated: "Aggregated {records} record(s).",
     reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
     reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
@@ -69,10 +70,13 @@ const nl: Messages = {
     suggestionOverview: "Can you show me an overview of the available data?",
     suggestionAnalysis: "What kind of analysis can you perform?",
     respondInLanguage: "Respond in {language}.",
-    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
-    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    guestLimitReached:
+      "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked:
+      "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "Het model antwoordde niet op tijd. Probeer het opnieuw.",
-    streamCutShort: "Het model antwoordde niet meer binnen de tijd, dus dit antwoord is mogelijk onvolledig.",
+    streamCutShort:
+      "Het model antwoordde niet meer binnen de tijd, dus dit antwoord is mogelijk onvolledig.",
   },
   graph: {
     root: "Wortel",
@@ -140,4 +144,3 @@ const nl: Messages = {
 };
 
 export default nl;
-

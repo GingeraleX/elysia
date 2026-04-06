@@ -4,7 +4,7 @@ const REFERENTIAL_PATTERNS =
 
 export function buildConversationMessages(
   query: string,
-  history: Array<{ role?: string; content?: string; type?: string; text?: string }>
+  history: Array<{ role?: string; content?: string; type?: string; text?: string }>,
 ): Array<{ role: string; content: string }> {
   if (!history || history.length === 0) return [];
   if (!REFERENTIAL_PATTERNS.test(query)) return [];
@@ -13,7 +13,7 @@ export function buildConversationMessages(
   const recent = history.slice(-4);
   return recent
     .map((t) => ({
-      role: (t.role === "assistant" || t.type === "system") ? "assistant" : "user",
+      role: t.role === "assistant" || t.type === "system" ? "assistant" : "user",
       content: (t.content || t.text || "").slice(0, 500),
     }))
     .filter((m) => m.content.length > 0);

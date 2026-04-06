@@ -177,7 +177,7 @@ export class GraphPresetService {
     tenantId: string,
     presetId: string,
     patch: { name?: string; graph?: PresetGraph; isDefault?: boolean },
-    authorId: string
+    authorId: string,
   ): Promise<GraphPresetRow | null> {
     const existing = await this.getPreset(tenantId, presetId);
     if (!existing) return null;
@@ -222,7 +222,9 @@ export class GraphPresetService {
     const existing = await this.getPreset(tenantId, presetId);
     if (!existing) return null;
     await this.clearDefaultPresets(tenantId, presetId);
-    await (await this.collection()).data.update({
+    await (
+      await this.collection()
+    ).data.update({
       id: presetId,
       properties: { is_default: true, updated_at: new Date().toISOString() },
     });

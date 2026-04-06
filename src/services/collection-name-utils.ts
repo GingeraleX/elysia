@@ -45,4 +45,3 @@ export function toWeaviateClassName(raw: string): string {
 
   return name;
 }
-

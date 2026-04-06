@@ -11,7 +11,9 @@
     "start": "bun run src/index.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests --max-warnings=0",
-    "lint:fix": "eslint src tests --fix"
+    "lint:fix": "eslint src tests --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "@elysiajs/cors": "1.4.2",
@@ -30,6 +32,7 @@
   },
   "devDependencies": {
     "@types/bun": "1.4.4",
+    "prettier": "3.9.10",
     "prisma": "6.19.3",
     "typescript": "6.0.3"
   }

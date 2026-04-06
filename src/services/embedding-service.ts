@@ -14,10 +14,10 @@ export interface EmbeddingResult {
 
 // Known dimension per model (fallback when Xenova doesn't expose it directly)
 const KNOWN_DIMS: Record<string, number> = {
-  "Xenova/all-MiniLM-L6-v2":                          384,
-  "Xenova/all-mpnet-base-v2":                          768,
-  "Xenova/gte-small":                                  384,
-  "Xenova/paraphrase-multilingual-MiniLM-L12-v2":      384,
+  "Xenova/all-MiniLM-L6-v2": 384,
+  "Xenova/all-mpnet-base-v2": 768,
+  "Xenova/gte-small": 384,
+  "Xenova/paraphrase-multilingual-MiniLM-L12-v2": 384,
 };
 
 export class EmbeddingService {
@@ -84,7 +84,7 @@ export class EmbeddingService {
             console.error(`Error embedding text: ${error}`);
             return new Array(this.getDimension()).fill(0);
           }
-        })
+        }),
       );
 
       results.push(...batchResults);
@@ -124,4 +124,3 @@ export class EmbeddingService {
 // Default singleton — keeps backward compatibility for all existing callers
 // that import { embeddingService } without needing tenant settings.
 export const embeddingService = new EmbeddingService();
-

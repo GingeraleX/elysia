@@ -29,7 +29,8 @@ const member = (over: Partial<PresetViewer> = {}): PresetViewer => ({
   ...over,
 });
 
-const admin = (over: Partial<PresetViewer> = {}): PresetViewer => member({ role: "ADMIN", ...over });
+const admin = (over: Partial<PresetViewer> = {}): PresetViewer =>
+  member({ role: "ADMIN", ...over });
 
 const owner = (over: Partial<PresetViewer> = {}): PresetViewer =>
   member({ role: "OWNER", tenantId: "tenant-owner", ...over });
@@ -71,8 +72,8 @@ describe("guests", () => {
           action: "select",
           guestTenantId: "tenant-showcase",
           presetIsDefault: false,
-        })
-      )
+        }),
+      ),
     ).toBe("default_only");
   });
 
@@ -80,8 +81,8 @@ describe("guests", () => {
     for (const action of WRITES) {
       expect(
         reason(
-          authorizePresetAction({ viewer: guest(), action, guestTenantId: "tenant-showcase" })
-        )
+          authorizePresetAction({ viewer: guest(), action, guestTenantId: "tenant-showcase" }),
+        ),
       ).toBe("unauthenticated");
     }
   });
@@ -89,9 +90,7 @@ describe("guests", () => {
   it("has no tenant when no showcase tenant exists", () => {
     expect(reason(authorizePresetAction({ viewer: guest(), action: "list" }))).toBe("no_tenant");
     expect(
-      reason(
-        authorizePresetAction({ viewer: guest(), action: "list", guestTenantId: "   " })
-      )
+      reason(authorizePresetAction({ viewer: guest(), action: "list", guestTenantId: "   " })),
     ).toBe("no_tenant");
   });
 
@@ -102,8 +101,8 @@ describe("guests", () => {
           viewer: null,
           action: "list",
           guestTenantId: "tenant-showcase",
-        })
-      )
+        }),
+      ),
     ).toBe("allowed");
   });
 });
@@ -112,16 +111,16 @@ describe("unapproved accounts", () => {
   it("may not read or write", () => {
     for (const status of ["PENDING", "REJECTED", "", "approved-ish"]) {
       for (const action of ["list", "select", ...WRITES] as PresetAction[]) {
-        expect(
-          reason(authorizePresetAction({ viewer: member({ status }), action }))
-        ).toBe("not_approved");
+        expect(reason(authorizePresetAction({ viewer: member({ status }), action }))).toBe(
+          "not_approved",
+        );
       }
     }
   });
 
   it("is approved regardless of case and surrounding whitespace", () => {
     expect(
-      reason(authorizePresetAction({ viewer: member({ status: " approved " }), action: "list" }))
+      reason(authorizePresetAction({ viewer: member({ status: " approved " }), action: "list" })),
     ).toBe("allowed");
   });
 });
@@ -143,9 +142,7 @@ describe("approved members", () => {
   it("may not act on another tenant's presets", () => {
     for (const action of ["list", "select", ...WRITES] as PresetAction[]) {
       expect(
-        reason(
-          authorizePresetAction({ viewer: member(), action, requestedTenantId: "tenant-b" })
-        )
+        reason(authorizePresetAction({ viewer: member(), action, requestedTenantId: "tenant-b" })),
       ).toBe("tenant_mismatch");
     }
   });
@@ -153,14 +150,14 @@ describe("approved members", () => {
   it("may name its own tenant explicitly", () => {
     expect(
       reason(
-        authorizePresetAction({ viewer: member(), action: "list", requestedTenantId: "tenant-a" })
-      )
+        authorizePresetAction({ viewer: member(), action: "list", requestedTenantId: "tenant-a" }),
+      ),
     ).toBe("allowed");
   });
 
   it("is refused when it belongs to no tenant", () => {
     expect(
-      reason(authorizePresetAction({ viewer: member({ tenantId: null }), action: "list" }))
+      reason(authorizePresetAction({ viewer: member({ tenantId: null }), action: "list" })),
     ).toBe("no_tenant");
   });
 });
@@ -175,7 +172,9 @@ describe("same-tenant ADMIN", () => {
 
   it("may still only read its own tenant", () => {
     expect(
-      reason(authorizePresetAction({ viewer: admin(), action: "list", requestedTenantId: "tenant-b" }))
+      reason(
+        authorizePresetAction({ viewer: admin(), action: "list", requestedTenantId: "tenant-b" }),
+      ),
     ).toBe("tenant_mismatch");
   });
 
@@ -186,16 +185,14 @@ describe("same-tenant ADMIN", () => {
           viewer: admin(),
           action: "create",
           requestedTenantId: "tenant-b",
-        })
-      )
+        }),
+      ),
     ).toBe("tenant_mismatch");
   });
 
   it("is refused when it belongs to no tenant", () => {
     expect(
-      reason(
-        authorizePresetAction({ viewer: admin({ tenantId: "" }), action: "create" })
-      )
+      reason(authorizePresetAction({ viewer: admin({ tenantId: "" }), action: "create" })),
     ).toBe("no_tenant");
   });
 });
@@ -219,15 +216,13 @@ describe("OWNER", () => {
 
   it("is refused when neither a request nor an own tenant exists", () => {
     expect(
-      reason(
-        authorizePresetAction({ viewer: owner({ tenantId: null }), action: "list" })
-      )
+      reason(authorizePresetAction({ viewer: owner({ tenantId: null }), action: "list" })),
     ).toBe("no_tenant");
   });
 
   it("must still be approved", () => {
     expect(
-      reason(authorizePresetAction({ viewer: owner({ status: "PENDING" }), action: "create" }))
+      reason(authorizePresetAction({ viewer: owner({ status: "PENDING" }), action: "create" })),
     ).toBe("not_approved");
   });
 

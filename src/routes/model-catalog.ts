@@ -83,7 +83,11 @@ async function proxy(path: string, init?: RequestInit): Promise<ProxyResult> {
     return {
       ok: false,
       status: 502,
-      body: { success: false, error: `model catalog unreachable: ${(err as Error).message}`, models: [] },
+      body: {
+        success: false,
+        error: `model catalog unreachable: ${(err as Error).message}`,
+        models: [],
+      },
     };
   }
 }
@@ -102,7 +106,10 @@ type Actor = { role?: string; status?: string | null };
 async function requireApprovedActor(ctx: CatalogContext): Promise<Actor | null> {
   const headers = ctx?.headers ?? {};
   const set = ctx?.set ?? {};
-  const token = String(headers["authorization"] ?? headers["Authorization"] ?? "").replace(/^Bearer\s+/i, "");
+  const token = String(headers["authorization"] ?? headers["Authorization"] ?? "").replace(
+    /^Bearer\s+/i,
+    "",
+  );
   if (!token) {
     set.status = STATUS_BY_CODE.unauthorized;
     return null;
@@ -127,7 +134,11 @@ export function createModelCatalogRoutes(app: DecoratedApp) {
   const m1 = app.get("/api/custom/model-library", async (ctx) => {
     const actor = await requireApprovedActor(ctx);
     if (!actor) {
-      return { success: false, error: "Authentication required or account not approved", models: [] };
+      return {
+        success: false,
+        error: "Authentication required or account not approved",
+        models: [],
+      };
     }
 
     const wantsAll = String((ctx.query as { all?: string })?.all ?? "") === "1";
@@ -144,7 +155,10 @@ export function createModelCatalogRoutes(app: DecoratedApp) {
     }
 
     const models: unknown[] = Array.isArray(res.body.models) ? res.body.models : [];
-    const selected = wantsAll && isOwner ? models : models.filter((m) => (m as { present?: unknown })?.present === true);
+    const selected =
+      wantsAll && isOwner
+        ? models
+        : models.filter((m) => (m as { present?: unknown })?.present === true);
 
     return {
       success: true,
@@ -169,7 +183,7 @@ export function createModelCatalogRoutes(app: DecoratedApp) {
       ctx.set.status = res.ok ? 200 : res.status;
       return res.body;
     },
-    { params: t.Object({ key: t.String() }) }
+    { params: t.Object({ key: t.String() }) },
   );
 
   // ── POST /api/custom/model-library/:key/download ────────────────────────
@@ -187,11 +201,13 @@ export function createModelCatalogRoutes(app: DecoratedApp) {
         return { success: false, error: guard.body?.message ?? "OWNER role required" };
       }
 
-      const res = await proxy(`/catalog/${encodeURIComponent(ctx.params.key)}/download`, { method: "POST" });
+      const res = await proxy(`/catalog/${encodeURIComponent(ctx.params.key)}/download`, {
+        method: "POST",
+      });
       ctx.set.status = res.ok ? 202 : res.status;
       return { success: res.ok, ...res.body };
     },
-    { params: t.Object({ key: t.String() }) }
+    { params: t.Object({ key: t.String() }) },
   );
 
   // ── DELETE /api/custom/model-library/:key ───────────────────────────────
@@ -209,11 +225,13 @@ export function createModelCatalogRoutes(app: DecoratedApp) {
         return { success: false, error: guard.body?.message ?? "OWNER role required" };
       }
 
-      const res = await proxy(`/catalog/${encodeURIComponent(ctx.params.key)}`, { method: "DELETE" });
+      const res = await proxy(`/catalog/${encodeURIComponent(ctx.params.key)}`, {
+        method: "DELETE",
+      });
       ctx.set.status = res.ok ? 200 : res.status;
       return { success: res.ok, ...res.body };
     },
-    { params: t.Object({ key: t.String() }) }
+    { params: t.Object({ key: t.String() }) },
   );
 
   return m4;

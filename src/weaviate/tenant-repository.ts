@@ -74,7 +74,7 @@ export class TenantRepository {
     id: string,
     tenantId: string,
     name: string,
-    permissions: string[]
+    permissions: string[],
   ): Promise<void> {
     const collection = (await this.port.v3()).collections.get<Row>("Role");
     await collection.data.insert({
@@ -92,11 +92,7 @@ export class TenantRepository {
    * Assign user to tenant with role
    */
 
-  async assignUserToTenant(
-    userId: string,
-    tenantId: string,
-    roleId: string
-  ): Promise<void> {
+  async assignUserToTenant(userId: string, tenantId: string, roleId: string): Promise<void> {
     const collection = (await this.port.v3()).collections.get<Row>("UserTenantRole");
     await collection.data.insert({
       properties: {

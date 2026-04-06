@@ -61,7 +61,7 @@ export interface SpawnOutcome {
 export async function callRouterControl(
   url: string,
   path: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
 ): Promise<Record<string, unknown> | null> {
   try {
     const res = await fetch(`${url}${path}`, {
@@ -93,7 +93,7 @@ export async function callRouterControl(
  */
 export function spawnStackRestart(
   mode: string,
-  envOverrides: Record<string, string>
+  envOverrides: Record<string, string>,
 ): SpawnOutcome {
   const { agentsScript, sshAgentsCmd } = stackControlConfig();
   const spawnEnv = { ...process.env, ...envOverrides };
@@ -206,14 +206,21 @@ export async function probeSsh(sshAgentsCmd: string | undefined): Promise<SshPro
       resolve(probe);
     };
 
-    const child = spawn(sshBin, ["-o", "ConnectTimeout=3", "-o", "BatchMode=yes", sshHost, "echo ok"], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawn(
+      sshBin,
+      ["-o", "ConnectTimeout=3", "-o", "BatchMode=yes", sshHost, "echo ok"],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     const out: string[] = [];
 
     const timer = setTimeout(() => {
       child.kill();
-      settle({ reachable: false, error: "SSH test timed out after 3 s — check c01-ts in ~/.ssh/config" });
+      settle({
+        reachable: false,
+        error: "SSH test timed out after 3 s — check c01-ts in ~/.ssh/config",
+      });
     }, 3000);
 
     child.stdout?.on("data", (d: Buffer) => out.push(d.toString()));
@@ -222,7 +229,7 @@ export async function probeSsh(sshAgentsCmd: string | undefined): Promise<SshPro
       settle(
         code === 0 && out.join("").includes("ok")
           ? { reachable: true, error: null }
-          : { reachable: false, error: `SSH test exited with code ${code}` }
+          : { reachable: false, error: `SSH test exited with code ${code}` },
       );
     });
     child.on("error", (err: Error) => {
@@ -279,14 +286,14 @@ export async function writeEnvLocal(vars: Record<string, string>): Promise<void>
         ([k, v]) =>
           `grep -q "^${k}=" "${remoteFile}" 2>/dev/null ` +
           `&& sed -i "s|^${k}=.*|${k}=${v}|" "${remoteFile}" ` +
-          `|| echo "${k}=${v}" >> "${remoteFile}"`
+          `|| echo "${k}=${v}" >> "${remoteFile}"`,
       )
       .join(" && ");
 
     await new Promise<void>((resolve, reject) => {
       const child = spawn(sshBin, [sshHost, cmds], { stdio: "ignore" });
       child.on("close", (code) =>
-        code === 0 ? resolve() : reject(new Error(`writeEnvLocal SSH exit ${code}`))
+        code === 0 ? resolve() : reject(new Error(`writeEnvLocal SSH exit ${code}`)),
       );
       child.on("error", reject);
     });
@@ -294,6 +301,6 @@ export async function writeEnvLocal(vars: Record<string, string>): Promise<void>
   }
 
   console.warn(
-    "⚠️  writeEnvLocal: no AGENTS_ENV_FILE / AGENTS_SCRIPT / SSH_AGENTS_CMD configured — env.local not updated"
+    "⚠️  writeEnvLocal: no AGENTS_ENV_FILE / AGENTS_SCRIPT / SSH_AGENTS_CMD configured — env.local not updated",
   );
 }

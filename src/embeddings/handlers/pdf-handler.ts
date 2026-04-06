@@ -40,7 +40,7 @@ export class PdfHandler implements EmbeddingHandler {
       console.error("❌ PDF parsing error:", error);
       throw new Error(
         `Failed to parse PDF: ${error instanceof Error ? error.message : "unknown error"}`,
-        { cause: error }
+        { cause: error },
       );
     } finally {
       // The parser owns a pdf.js worker; leaving it alive leaks one per upload.

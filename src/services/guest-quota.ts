@@ -89,7 +89,7 @@ async function bump(
   store: QuotaStore | undefined,
   fallback: MemoryQuotaFallback,
   bucket: string,
-  day: string
+  day: string,
 ): Promise<number> {
   if (store) {
     try {
@@ -107,7 +107,9 @@ async function prune(store: QuotaStore | undefined, day: string): Promise<void> 
   if (!store) return;
   try {
     await store.deleteOtherDays(day);
-  } catch { /* non-fatal */ }
+  } catch {
+    /* non-fatal */
+  }
 }
 
 function clientIpFrom(headers: Headers | undefined | null): string {
@@ -179,7 +181,12 @@ export function clientIp(headers: unknown): string {
     const maybe = headers as { get?: (key: string) => string | null };
     if (typeof maybe.get === "function") return clientIpFrom(headers as Headers);
     const h = headers as Record<string, string | undefined>;
-    return (h["cf-connecting-ip"] || h["x-real-ip"] || (h["x-forwarded-for"] || "").split(",")[0] || "").trim();
+    return (
+      h["cf-connecting-ip"] ||
+      h["x-real-ip"] ||
+      (h["x-forwarded-for"] || "").split(",")[0] ||
+      ""
+    ).trim();
   } catch {
     return "";
   }

@@ -15,9 +15,10 @@ export interface ServiceCalls {
   saved: unknown[][];
 }
 
-export function makeService(
-  overrides: Partial<ChatTurnService> = {},
-): { service: ChatTurnService; calls: ServiceCalls } {
+export function makeService(overrides: Partial<ChatTurnService> = {}): {
+  service: ChatTurnService;
+  calls: ServiceCalls;
+} {
   const calls: ServiceCalls = { paginated: [], semantic: [], saved: [] };
   const service: ChatTurnService = {
     resolveTenantForUser: async () => "tenant-1",
@@ -69,7 +70,9 @@ export function sseBody(pieces: string[]): ReadableStream<Uint8Array> {
         );
       }
       controller.enqueue(
-        encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`),
+        encoder.encode(
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`,
+        ),
       );
       controller.enqueue(encoder.encode("data: [DONE]\n\n"));
       controller.close();
@@ -126,19 +129,32 @@ export function stubModel(
       headers: { "content-type": "text/event-stream" },
     });
   }) as typeof fetch;
-  return { urls, bodies, restore: () => { globalThis.fetch = original; } };
+  return {
+    urls,
+    bodies,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
 }
 
 /** Collect frames and expose the order they arrived in. */
-export function frameRecorder(): { frames: Record<string, unknown>[]; send: (msg: object) => void; types: () => string[] } {
+export function frameRecorder(): {
+  frames: Record<string, unknown>[];
+  send: (msg: object) => void;
+  types: () => string[];
+} {
   const frames: Record<string, unknown>[] = [];
   return {
     frames,
-    send: (msg: object) => { frames.push(msg as Record<string, unknown>); },
-    types: () => frames.map((f) => {
-      const t = String(f.type);
-      return f.stream_end === true ? `${t}/end` : t;
-    }),
+    send: (msg: object) => {
+      frames.push(msg as Record<string, unknown>);
+    },
+    types: () =>
+      frames.map((f) => {
+        const t = String(f.type);
+        return f.stream_end === true ? `${t}/end` : t;
+      }),
   };
 }
 
@@ -147,7 +163,11 @@ export function muteLogs(): () => void {
   const out = spyOn(console, "log").mockImplementation(() => {});
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   const err = spyOn(console, "error").mockImplementation(() => {});
-  return () => { out.mockRestore(); warn.mockRestore(); err.mockRestore(); };
+  return () => {
+    out.mockRestore();
+    warn.mockRestore();
+    err.mockRestore();
+  };
 }
 
 export const noop = mock(() => {});
@@ -163,6 +183,8 @@ export function chunkText(frame: Record<string, unknown>): string {
   const objects = payloadOf(frame).objects;
   if (!Array.isArray(objects)) return "";
   return objects
-    .map((o) => (typeof o === "object" && o !== null ? String((o as { text?: string }).text ?? "") : ""))
+    .map((o) =>
+      typeof o === "object" && o !== null ? String((o as { text?: string }).text ?? "") : "",
+    )
     .join("");
 }

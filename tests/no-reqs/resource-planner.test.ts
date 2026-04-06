@@ -51,7 +51,7 @@ describe("ResourcePlanner", () => {
       const result = plan({
         flash: { model: "flash-0.8b", ctx: 4096 },
         brain: { model: "brain", ctx: 4096 },
-        ocr:   { model: "vl-30b", ctx: 4096 },
+        ocr: { model: "vl-30b", ctx: 4096 },
         gpuGb: 24,
         safetyPct: 0, // No margin to test raw fit: 0.7 + 5.5 + 18 = 24.2 > 24
       });
@@ -66,7 +66,7 @@ describe("ResourcePlanner", () => {
       const result = plan({
         flash: { model: "flash", ctx: 32768 },
         brain: { model: "brain", ctx: 131072 },
-        ocr:   { model: "vl-8b-think", ctx: 32768 },
+        ocr: { model: "vl-8b-think", ctx: 32768 },
         gpuGb: 24,
         safetyPct: 15,
       });
@@ -124,7 +124,7 @@ describe("ResourcePlanner", () => {
       const result = plan({
         flash: { model: "flash", ctx: 32768 },
         brain: { model: "brain", ctx: 131072 },
-        ocr:   { model: "vl-8b-think", ctx: 32768 },
+        ocr: { model: "vl-8b-think", ctx: 32768 },
         gpuGb: 16,
         safetyPct: 15,
       });
@@ -133,8 +133,8 @@ describe("ResourcePlanner", () => {
       expect(result.remediations.length).toBeGreaterThan(0);
 
       // All reduce_ctx remediations should come before unload_slot
-      const ctxIdx = result.remediations.findIndex(r => r.action === "reduce_ctx");
-      const unloadIdx = result.remediations.findIndex(r => r.action === "unload_slot");
+      const ctxIdx = result.remediations.findIndex((r) => r.action === "reduce_ctx");
+      const unloadIdx = result.remediations.findIndex((r) => r.action === "unload_slot");
 
       if (ctxIdx >= 0 && unloadIdx >= 0) {
         expect(ctxIdx).toBeLessThan(unloadIdx);
@@ -142,4 +142,3 @@ describe("ResourcePlanner", () => {
     });
   });
 });
-

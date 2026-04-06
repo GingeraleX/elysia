@@ -52,14 +52,18 @@ describe("readChoice", () => {
     // The defect this replaces: a thinking model that ran out of max_tokens
     // mid-thought has an empty content and the JSON already in reasoning_content.
     // Reading only content turned those files into zero records.
-    const choice = readChoice(completion({ content: "   ", reasoning_content: '[{"content":"x"}]' }));
+    const choice = readChoice(
+      completion({ content: "   ", reasoning_content: '[{"content":"x"}]' }),
+    );
 
     expect(choice.text).toBe('[{"content":"x"}]');
     expect(choice.usedReasoning).toBe(true);
   });
 
   it("does not prefer reasoning when content has anything in it", () => {
-    const choice = readChoice(completion({ content: "partial", reasoning_content: "longer thought" }));
+    const choice = readChoice(
+      completion({ content: "partial", reasoning_content: "longer thought" }),
+    );
 
     expect(choice.text).toBe("partial");
     expect(choice.usedReasoning).toBe(false);
@@ -110,7 +114,10 @@ describe("parseCompletion", () => {
   });
 
   it("parses a completion whose content was empty and whose reasoning holds the JSON", () => {
-    const body = completion({ content: "", reasoning_content: JSON.stringify([record("salvaged")]) });
+    const body = completion({
+      content: "",
+      reasoning_content: JSON.stringify([record("salvaged")]),
+    });
 
     expect(recordsFromBody(body, "a.txt").map((r) => r.content)).toEqual(["salvaged"]);
   });
@@ -121,11 +128,15 @@ describe("parseCompletion", () => {
     // The windowed path has always filtered out fragments; the full-document
     // paths keep whatever the model produced.
     expect(recordsFromBody(body, "a.txt")).toHaveLength(2);
-    expect(recordsFromBody(body, "a.txt", { minLength: 61 }).map((r) => r.content.length)).toEqual([61]);
+    expect(recordsFromBody(body, "a.txt", { minLength: 61 }).map((r) => r.content.length)).toEqual([
+      61,
+    ]);
   });
 
   it("returns no records for prose, truncation or an empty answer", () => {
-    expect(recordsFromBody(completion({ content: "I could not find any records." }), "a.txt")).toEqual([]);
+    expect(
+      recordsFromBody(completion({ content: "I could not find any records." }), "a.txt"),
+    ).toEqual([]);
     expect(recordsFromBody(completion({ content: "" }), "a.txt")).toEqual([]);
     expect(recordsFromBody(null, "a.txt")).toEqual([]);
   });
@@ -133,9 +144,9 @@ describe("parseCompletion", () => {
   it("keeps the complete records of a truncated array", () => {
     const truncated = `[${JSON.stringify(record("complete"))}, {"content": "cut off midway`;
 
-    expect(recordsFromBody(completion({ content: truncated }), "a.txt").map((r) => r.content)).toEqual([
-      "complete",
-    ]);
+    expect(
+      recordsFromBody(completion({ content: truncated }), "a.txt").map((r) => r.content),
+    ).toEqual(["complete"]);
   });
 });
 

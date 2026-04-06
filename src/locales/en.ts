@@ -13,7 +13,8 @@ const en: Messages = {
     userHasNoTenants: "User has no tenants",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
     accountPending: "This account is awaiting super-admin approval.",
-    accountRejected: "This account was not approved. Contact the administrator if you believe this is a mistake.",
+    accountRejected:
+      "This account was not approved. Contact the administrator if you believe this is a mistake.",
   },
   validation: {
     missingRequiredFields: "Missing required fields",
@@ -52,7 +53,7 @@ const en: Messages = {
     userIdQueryRequired: "user_id and query are required",
     missingApiKey:
       "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
-    searchFailed: "⚠ Search failed for collection \"{collection}\": {error}",
+    searchFailed: '⚠ Search failed for collection "{collection}": {error}',
     reasoningAggregated: "Aggregated {records} record(s).",
     reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
     reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
@@ -67,8 +68,10 @@ const en: Messages = {
     suggestionOverview: "Can you show me an overview of the available data?",
     suggestionAnalysis: "What kind of analysis can you perform?",
     respondInLanguage: "Respond in {language}.",
-    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
-    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    guestLimitReached:
+      "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked:
+      "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "The model did not respond in time. Please try again.",
     streamCutShort: "The model stopped responding in time, so this answer may be incomplete.",
   },
@@ -108,7 +111,8 @@ const en: Messages = {
     noTenant: "This account is not attached to a tenant.",
     tenantMismatch: "Forbidden — raw audit is scoped to your own tenant.",
     disabled: "Raw audit is disabled for this tenant.",
-    expired: "No raw audit is available for this turn. Raw audits expire 30 minutes after the turn.",
+    expired:
+      "No raw audit is available for this turn. Raw audits expire 30 minutes after the turn.",
   },
   presets: {
     canonicalName: "Default (all tools)",
@@ -138,4 +142,3 @@ const en: Messages = {
 };
 
 export default en;
-

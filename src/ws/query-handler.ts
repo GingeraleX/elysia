@@ -36,20 +36,35 @@ export function createQuerySocketRoutes(
       // Heartbeat every 55s — mirrors help_websocket() in remote/elysia/api/utils/websocket.py
       // Prevents browser WS timeout on long LLM calls (browser default is ~60s idle)
       const hb = setInterval(() => {
-        try { ws.send(JSON.stringify({ type: "heartbeat" })); } catch { clearInterval(hb); }
+        try {
+          ws.send(JSON.stringify({ type: "heartbeat" }));
+        } catch {
+          clearInterval(hb);
+        }
       }, 55_000);
       (ws as { _hb?: ReturnType<typeof setInterval> })._hb = hb;
     },
     async message(ws, message) {
       const send = (msg: object) => {
-        try { ws.send(JSON.stringify(msg)); } catch { /* client disconnected */ }
+        try {
+          ws.send(JSON.stringify(msg));
+        } catch {
+          /* client disconnected */
+        }
       };
 
       let data: WsInbound;
       try {
         data = (typeof message === "string" ? JSON.parse(message) : message) as WsInbound;
       } catch {
-        send({ type: "error", id: "", user_id: "", conversation_id: "", query_id: "", payload: { text: "Invalid JSON" } });
+        send({
+          type: "error",
+          id: "",
+          user_id: "",
+          conversation_id: "",
+          query_id: "",
+          payload: { text: "Invalid JSON" },
+        });
         return;
       }
 

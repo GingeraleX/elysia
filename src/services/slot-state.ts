@@ -15,4 +15,3 @@ export let ingestionActive = false;
 export function setIngestionActive(value: boolean): void {
   ingestionActive = value;
 }
-

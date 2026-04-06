@@ -21,9 +21,7 @@ const MODEL_CONFIGS: Record<string, ModelConfig> = {
   },
 };
 
-export function getBestModelForRole(
-  role: "text" | "csv" | "pdf"
-): ModelConfig {
+export function getBestModelForRole(role: "text" | "csv" | "pdf"): ModelConfig {
   if (role === "csv") {
     return MODEL_CONFIGS["csv-gte"];
   }
@@ -33,12 +31,9 @@ export function getBestModelForRole(
   return MODEL_CONFIGS["text-minilm"];
 }
 
-export async function getModelProvider(
-  config: ModelConfig
-): Promise<ModelProvider> {
+export async function getModelProvider(config: ModelConfig): Promise<ModelProvider> {
   if (config.provider === "huggingface") {
     return new HuggingFaceProvider(config.modelName);
   }
   throw new Error(`Unsupported provider: ${config.provider}`);
 }
-

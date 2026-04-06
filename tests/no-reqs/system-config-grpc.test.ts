@@ -37,7 +37,7 @@ const patch = async (path: string, body: unknown): Promise<Response> =>
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    })
+    }),
   );
 
 const saved = { ...process.env };

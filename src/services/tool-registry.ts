@@ -17,12 +17,7 @@
  */
 
 export type ToolName =
-  | "text_response"
-  | "query"
-  | "aggregate"
-  | "visualize"
-  | "retrieve_structured"
-  | "web_search";
+  "text_response" | "query" | "aggregate" | "visualize" | "retrieve_structured" | "web_search";
 
 export interface ToolSpec {
   id: ToolName;
@@ -134,7 +129,7 @@ export const TOOL_SPECS: Record<ToolName, ToolSpec> = {
 
 /** Tool name → docstring, for the decision prompt. */
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = Object.fromEntries(
-  Object.values(TOOL_SPECS).map((spec) => [spec.id, spec.description])
+  Object.values(TOOL_SPECS).map((spec) => [spec.id, spec.description]),
 ) as Record<ToolName, string>;
 
 export interface RegistryOptions {

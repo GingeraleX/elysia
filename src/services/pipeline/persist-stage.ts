@@ -86,7 +86,7 @@ export async function persistTurn(input: PersistTurnInput): Promise<void> {
       input.userId,
       tenantId,
       input.title,
-      updatedTree
+      updatedTree,
     );
   } catch {
     // Non-fatal: the answer already reached the client.

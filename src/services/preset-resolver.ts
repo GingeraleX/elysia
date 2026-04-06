@@ -25,11 +25,7 @@ import {
   type PresetDataPort,
 } from "./graph-preset-service";
 import { localizePresetGraph } from "./graph-model";
-import {
-  authorizePresetAction,
-  type PresetDenialReason,
-  type PresetViewer,
-} from "./preset-auth";
+import { authorizePresetAction, type PresetDenialReason, type PresetViewer } from "./preset-auth";
 import {
   CANONICAL_PRESET_ID,
   canonicalPreset,
@@ -40,10 +36,7 @@ import { TOOL_SPECS, type ToolName } from "./tool-registry";
 
 /** Why a requested preset was not used, and the canonical one ran instead. */
 export type PresetFallbackReason =
-  | PresetDenialReason
-  | "not_found"
-  | "invalid_graph"
-  | "empty_graph";
+  PresetDenialReason | "not_found" | "invalid_graph" | "empty_graph";
 
 /** What the turn will emit and persist. */
 export interface TurnPreset {

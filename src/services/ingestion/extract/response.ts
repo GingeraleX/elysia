@@ -97,13 +97,14 @@ export interface ParsedCompletion {
 export function parseCompletion(
   body: unknown,
   filename: string,
-  options: ParseOptions = {}
+  options: ParseOptions = {},
 ): ParsedCompletion {
   const choice = readChoice(body);
   const stripped = stripThinkingBlocks(choice.text);
   const parsed = parseExtractionJson(stripped);
   const minLength = options.minLength ?? 0;
-  const records = minLength > 0 ? parsed.filter((record) => record.content.length >= minLength) : parsed;
+  const records =
+    minLength > 0 ? parsed.filter((record) => record.content.length >= minLength) : parsed;
   for (const record of records) record.source_filename = filename;
   return { records, choice, strippedLength: stripped.length };
 }
@@ -112,7 +113,7 @@ export function parseCompletion(
 export function recordsFromBody(
   body: unknown,
   filename: string,
-  options: ParseOptions = {}
+  options: ParseOptions = {},
 ): ExtractedRecord[] {
   return parseCompletion(body, filename, options).records;
 }

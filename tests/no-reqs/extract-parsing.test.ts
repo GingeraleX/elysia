@@ -47,7 +47,7 @@ describe("parseExtractionJson", () => {
 
   it("tolerates code fences, trailing commas and newlines inside strings", () => {
     const records = parseExtractionJson(
-      '```json\n[{"content":"line one\nline two","keywords":["x"],},]\n```'
+      '```json\n[{"content":"line one\nline two","keywords":["x"],},]\n```',
     );
     expect(records).toHaveLength(1);
     expect(records[0].content).toBe("line one\nline two");
@@ -55,7 +55,7 @@ describe("parseExtractionJson", () => {
 
   it("normalises Italian money and defaults a missing category", () => {
     const [record] = parseExtractionJson(
-      '[{"content":"a","primary_value":"€ 1.254.780,50","chart_values":["3","x"]}]'
+      '[{"content":"a","primary_value":"€ 1.254.780,50","chart_values":["3","x"]}]',
     );
     expect(record.primary_value).toBe(1254780.5);
     expect(record.chart_values).toEqual([3, 0]);

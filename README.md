@@ -35,8 +35,8 @@ variable is documented in [`../docs/configuration.md`](../docs/configuration.md)
 
 ## Scripts
 
-| Script                  | Command                                                     |
-| ----------------------- | ----------------------------------------------------------- |
+| Script                  | Command                                                      |
+| ----------------------- | ------------------------------------------------------------ |
 | `bun run dev`           | watch-mode dev server (`src/index.ts`)                       |
 | `bun run build`         | bundle to `dist/` (native deps kept external)                |
 | `bun run start`         | run `src/index.ts`                                           |

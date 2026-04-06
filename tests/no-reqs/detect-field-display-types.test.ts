@@ -15,7 +15,7 @@ import { describe, it, expect } from "bun:test";
 
 function detectFieldDisplayTypes(
   fields: string[],
-  sampleRecords: Record<string, unknown>[]
+  sampleRecords: Record<string, unknown>[],
 ): Record<string, string> {
   const result: Record<string, string> = {};
 
@@ -24,51 +24,144 @@ function detectFieldDisplayTypes(
     // Split on underscores, hyphens, spaces and dots so compound names like
     // "image_url", "source-link", "created at" are matched segment-by-segment.
     const segments = lower.split(/[_\-\s.]+/).filter(Boolean);
-    const hasSeg = (keywords: string[]) => segments.some(s => keywords.includes(s));
+    const hasSeg = (keywords: string[]) => segments.some((s) => keywords.includes(s));
 
     const sampleValues = sampleRecords
-      .map(r => r[field])
-      .filter(v => v != null && v !== "")
+      .map((r) => r[field])
+      .filter((v) => v != null && v !== "")
       .slice(0, 10)
       .map(String);
 
     // ── Image
-    if (hasSeg(["image","img","photo","picture","thumbnail","avatar","banner","cover","portrait"])) {
-      result[field] = "image"; continue;
+    if (
+      hasSeg([
+        "image",
+        "img",
+        "photo",
+        "picture",
+        "thumbnail",
+        "avatar",
+        "banner",
+        "cover",
+        "portrait",
+      ])
+    ) {
+      result[field] = "image";
+      continue;
     }
     // ── URL / link
-    if (hasSeg(["url","href","link","website","webpage","source","uri"])) {
-      result[field] = "link"; continue;
+    if (hasSeg(["url", "href", "link", "website", "webpage", "source", "uri"])) {
+      result[field] = "link";
+      continue;
     }
     // ── Person / contact
-    if (hasSeg(["email","phone","mobile","tel","contact","address","nombre","person","user","customer","client","employee","staff","member"])) {
-      result[field] = "person"; continue;
+    if (
+      hasSeg([
+        "email",
+        "phone",
+        "mobile",
+        "tel",
+        "contact",
+        "address",
+        "nombre",
+        "person",
+        "user",
+        "customer",
+        "client",
+        "employee",
+        "staff",
+        "member",
+      ])
+    ) {
+      result[field] = "person";
+      continue;
     }
     // ── Event / temporal
-    if (hasSeg(["date","time","timestamp","start","end","deadline","schedule","due"]) ||
-        lower === "created_at" || lower === "updated_at") {
-      result[field] = "event"; continue;
+    if (
+      hasSeg(["date", "time", "timestamp", "start", "end", "deadline", "schedule", "due"]) ||
+      lower === "created_at" ||
+      lower === "updated_at"
+    ) {
+      result[field] = "event";
+      continue;
     }
     // ── Product
-    if (hasSeg(["product","item","sku","barcode","catalog","price","cost","amount","euro","usd","gbp","currency","revenue","total","salary","budget"])) {
-      result[field] = "product"; continue;
+    if (
+      hasSeg([
+        "product",
+        "item",
+        "sku",
+        "barcode",
+        "catalog",
+        "price",
+        "cost",
+        "amount",
+        "euro",
+        "usd",
+        "gbp",
+        "currency",
+        "revenue",
+        "total",
+        "salary",
+        "budget",
+      ])
+    ) {
+      result[field] = "product";
+      continue;
     }
     // ── Document
-    if (hasSeg(["document","doc","file","attachment","pdf","article","wiki","page","chapter","section","report"])) {
-      result[field] = "document"; continue;
+    if (
+      hasSeg([
+        "document",
+        "doc",
+        "file",
+        "attachment",
+        "pdf",
+        "article",
+        "wiki",
+        "page",
+        "chapter",
+        "section",
+        "report",
+      ])
+    ) {
+      result[field] = "document";
+      continue;
     }
     // ── Numeric → chart_bar (keyword or all-numeric sample values)
-    const allNumeric = sampleValues.length > 0 && sampleValues.every(v => !isNaN(Number(v)));
-    if (allNumeric || hasSeg(["count","qty","quantity","score","rating","rank","index","num","number","percentage","percent","avg","average","sum","volume"])) {
-      result[field] = "chart_bar"; continue;
+    const allNumeric = sampleValues.length > 0 && sampleValues.every((v) => !isNaN(Number(v)));
+    if (
+      allNumeric ||
+      hasSeg([
+        "count",
+        "qty",
+        "quantity",
+        "score",
+        "rating",
+        "rank",
+        "index",
+        "num",
+        "number",
+        "percentage",
+        "percent",
+        "avg",
+        "average",
+        "sum",
+        "volume",
+      ])
+    ) {
+      result[field] = "chart_bar";
+      continue;
     }
     // ── Image URL from sample values
-    if (sampleValues.some(v => /^https?:\/\/.+\.(png|jpe?g|gif|webp|svg|bmp)/i.test(v))) {
-      result[field] = "image"; continue;
+    if (sampleValues.some((v) => /^https?:\/\/.+\.(png|jpe?g|gif|webp|svg|bmp)/i.test(v))) {
+      result[field] = "image";
+      continue;
     }
     // ── URL from sample values
-    if (sampleValues.some(v => /^https?:\/\//i.test(v))) {
-      result[field] = "link"; continue;
+    if (sampleValues.some((v) => /^https?:\/\//i.test(v))) {
+      result[field] = "link";
+      continue;
     }
     // ── Default
     result[field] = "text";
@@ -80,54 +173,86 @@ function detectFieldDisplayTypes(
 // ─── Helper ──────────────────────────────────────────────────────────────────
 
 function rows(field: string, values: unknown[]): Record<string, unknown>[] {
-  return values.map(v => ({ [field]: v }));
+  return values.map((v) => ({ [field]: v }));
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe("detectFieldDisplayTypes()", () => {
-
   // ── Happy-path keyword detection ─────────────────────────────────────────
 
   describe("happy path — field-name keyword detection", () => {
     it("should detect image fields by keyword", () => {
-      expect(detectFieldDisplayTypes(["image_url", "thumbnail", "avatar"], []))
-        .toEqual({ image_url: "image", thumbnail: "image", avatar: "image" });
+      expect(detectFieldDisplayTypes(["image_url", "thumbnail", "avatar"], [])).toEqual({
+        image_url: "image",
+        thumbnail: "image",
+        avatar: "image",
+      });
     });
 
     it("should detect link fields by keyword", () => {
-      expect(detectFieldDisplayTypes(["url", "href", "website", "source_link"], []))
-        .toEqual({ url: "link", href: "link", website: "link", source_link: "link" });
+      expect(detectFieldDisplayTypes(["url", "href", "website", "source_link"], [])).toEqual({
+        url: "link",
+        href: "link",
+        website: "link",
+        source_link: "link",
+      });
     });
 
     it("should detect person/contact fields by keyword", () => {
-      expect(detectFieldDisplayTypes(["email", "phone", "customer_name", "employee_id"], []))
-        .toEqual({ email: "person", phone: "person", customer_name: "person", employee_id: "person" });
+      expect(
+        detectFieldDisplayTypes(["email", "phone", "customer_name", "employee_id"], []),
+      ).toEqual({
+        email: "person",
+        phone: "person",
+        customer_name: "person",
+        employee_id: "person",
+      });
     });
 
     it("should detect event/temporal fields by keyword", () => {
-      expect(detectFieldDisplayTypes(["created_at", "due_date", "timestamp", "start_time"], []))
-        .toEqual({ created_at: "event", due_date: "event", timestamp: "event", start_time: "event" });
+      expect(
+        detectFieldDisplayTypes(["created_at", "due_date", "timestamp", "start_time"], []),
+      ).toEqual({
+        created_at: "event",
+        due_date: "event",
+        timestamp: "event",
+        start_time: "event",
+      });
     });
 
     it("should detect product fields by keyword", () => {
-      expect(detectFieldDisplayTypes(["price", "sku", "product_id", "salary"], []))
-        .toEqual({ price: "product", sku: "product", product_id: "product", salary: "product" });
+      expect(detectFieldDisplayTypes(["price", "sku", "product_id", "salary"], [])).toEqual({
+        price: "product",
+        sku: "product",
+        product_id: "product",
+        salary: "product",
+      });
     });
 
     it("should detect document fields by keyword", () => {
-      expect(detectFieldDisplayTypes(["document_name", "pdf_path", "article_text"], []))
-        .toEqual({ document_name: "document", pdf_path: "document", article_text: "document" });
+      expect(detectFieldDisplayTypes(["document_name", "pdf_path", "article_text"], [])).toEqual({
+        document_name: "document",
+        pdf_path: "document",
+        article_text: "document",
+      });
     });
 
     it("should detect numeric metric fields by keyword", () => {
-      expect(detectFieldDisplayTypes(["score", "rating", "quantity", "visit_count"], []))
-        .toEqual({ score: "chart_bar", rating: "chart_bar", quantity: "chart_bar", visit_count: "chart_bar" });
+      expect(detectFieldDisplayTypes(["score", "rating", "quantity", "visit_count"], [])).toEqual({
+        score: "chart_bar",
+        rating: "chart_bar",
+        quantity: "chart_bar",
+        visit_count: "chart_bar",
+      });
     });
 
     it("should return text for unrecognised field names with no sample values", () => {
-      expect(detectFieldDisplayTypes(["foo", "bar", "baz"], []))
-        .toEqual({ foo: "text", bar: "text", baz: "text" });
+      expect(detectFieldDisplayTypes(["foo", "bar", "baz"], [])).toEqual({
+        foo: "text",
+        bar: "text",
+        baz: "text",
+      });
     });
 
     it("should handle an empty fields array without errors", () => {
@@ -146,7 +271,10 @@ describe("detectFieldDisplayTypes()", () => {
 
   describe("all-numeric sample-value detection", () => {
     it("should detect chart_bar when all sample values are numeric integers", () => {
-      const result = detectFieldDisplayTypes(["mystery_col"], rows("mystery_col", [10, 20, 30, 40]));
+      const result = detectFieldDisplayTypes(
+        ["mystery_col"],
+        rows("mystery_col", [10, 20, 30, 40]),
+      );
       expect(result["mystery_col"]).toBe("chart_bar");
     });
 
@@ -171,7 +299,7 @@ describe("detectFieldDisplayTypes()", () => {
       // 3 real numbers + nulls → allNumeric should be true
       const result = detectFieldDisplayTypes(
         ["qty"],
-        [{ qty: 5 }, { qty: null }, { qty: "" }, { qty: 10 }]
+        [{ qty: 5 }, { qty: null }, { qty: "" }, { qty: 10 }],
       );
       expect(result["qty"]).toBe("chart_bar");
     });
@@ -183,16 +311,13 @@ describe("detectFieldDisplayTypes()", () => {
     it("should detect image when sample values contain image URLs (png)", () => {
       const result = detectFieldDisplayTypes(
         ["resource"],
-        rows("resource", ["https://cdn.example.com/photo.png"])
+        rows("resource", ["https://cdn.example.com/photo.png"]),
       );
       expect(result["resource"]).toBe("image");
     });
 
     it("should detect image when sample values contain image URLs (jpg)", () => {
-      const result = detectFieldDisplayTypes(
-        ["src"],
-        rows("src", ["http://img.host/banner.jpg"])
-      );
+      const result = detectFieldDisplayTypes(["src"], rows("src", ["http://img.host/banner.jpg"]));
       expect(result["src"]).toBe("image");
     });
 
@@ -200,7 +325,7 @@ describe("detectFieldDisplayTypes()", () => {
       for (const ext of ["webp", "gif", "svg", "bmp"]) {
         const result = detectFieldDisplayTypes(
           ["asset"],
-          rows("asset", [`https://cdn.test/file.${ext}`])
+          rows("asset", [`https://cdn.test/file.${ext}`]),
         );
         expect(result["asset"]).toBe("image");
       }
@@ -209,7 +334,7 @@ describe("detectFieldDisplayTypes()", () => {
     it("should detect link when sample values are plain https URLs (non-image)", () => {
       const result = detectFieldDisplayTypes(
         ["profile"],
-        rows("profile", ["https://linkedin.com/in/jsmith", "https://twitter.com/jsmith"])
+        rows("profile", ["https://linkedin.com/in/jsmith", "https://twitter.com/jsmith"]),
       );
       expect(result["profile"]).toBe("link");
     });
@@ -217,7 +342,7 @@ describe("detectFieldDisplayTypes()", () => {
     it("should detect link when sample values are plain http URLs", () => {
       const result = detectFieldDisplayTypes(
         ["raw_value"],
-        rows("raw_value", ["http://legacy.example.com/page"])
+        rows("raw_value", ["http://legacy.example.com/page"]),
       );
       expect(result["raw_value"]).toBe("link");
     });
@@ -225,17 +350,14 @@ describe("detectFieldDisplayTypes()", () => {
     it("should fallback to text when sample values are not URLs", () => {
       const result = detectFieldDisplayTypes(
         ["description"],
-        rows("description", ["A long description string", "Another value"])
+        rows("description", ["A long description string", "Another value"]),
       );
       expect(result["description"]).toBe("text");
     });
 
     it("should prioritise keyword detection over value-based URL detection", () => {
       // field name says 'email' → person wins before URL check
-      const result = detectFieldDisplayTypes(
-        ["email"],
-        rows("email", ["https://example.com"])
-      );
+      const result = detectFieldDisplayTypes(["email"], rows("email", ["https://example.com"]));
       expect(result["email"]).toBe("person");
     });
   });
@@ -244,7 +366,16 @@ describe("detectFieldDisplayTypes()", () => {
 
   describe("multi-field mixed dataset", () => {
     it("should correctly classify every field in a representative e-commerce dataset", () => {
-      const fields = ["product_name", "price", "image_url", "category", "created_at", "seller_email", "product_page_url", "description"];
+      const fields = [
+        "product_name",
+        "price",
+        "image_url",
+        "category",
+        "created_at",
+        "seller_email",
+        "product_page_url",
+        "description",
+      ];
       const sample: Record<string, unknown>[] = [
         {
           product_name: "Widget A",
@@ -259,14 +390,14 @@ describe("detectFieldDisplayTypes()", () => {
       ];
 
       const result = detectFieldDisplayTypes(fields, sample);
-      expect(result["product_name"]).toBe("product");   // "product" keyword
-      expect(result["price"]).toBe("product");           // "price" keyword
-      expect(result["image_url"]).toBe("image");         // "image" keyword
-      expect(result["category"]).toBe("text");           // no match
-      expect(result["created_at"]).toBe("event");        // "created_at" keyword
-      expect(result["seller_email"]).toBe("person");     // "email" keyword
-      expect(result["product_page_url"]).toBe("link");   // "url" keyword
-      expect(result["description"]).toBe("text");        // no match
+      expect(result["product_name"]).toBe("product"); // "product" keyword
+      expect(result["price"]).toBe("product"); // "price" keyword
+      expect(result["image_url"]).toBe("image"); // "image" keyword
+      expect(result["category"]).toBe("text"); // no match
+      expect(result["created_at"]).toBe("event"); // "created_at" keyword
+      expect(result["seller_email"]).toBe("person"); // "email" keyword
+      expect(result["product_page_url"]).toBe("link"); // "url" keyword
+      expect(result["description"]).toBe("text"); // no match
     });
   });
 });
@@ -284,7 +415,7 @@ describe("updateCollectionMetadata() — field_display_types merge", () => {
 
   function simulateMerge(
     existing: Record<string, string> | null | undefined,
-    incoming: Record<string, string> | undefined
+    incoming: Record<string, string> | undefined,
   ): Record<string, string> {
     const base = existing ?? {};
     if (!incoming) return base;
@@ -294,16 +425,13 @@ describe("updateCollectionMetadata() — field_display_types merge", () => {
   it("should merge incoming field_display_types on top of existing ones", () => {
     const result = simulateMerge(
       { name: "text", price: "product", image: "image" },
-      { price: "chart_bar", image: "image" }
+      { price: "chart_bar", image: "image" },
     );
     expect(result).toEqual({ name: "text", price: "chart_bar", image: "image" });
   });
 
   it("should add new fields that did not exist previously", () => {
-    const result = simulateMerge(
-      { name: "text" },
-      { email: "person", thumbnail: "image" }
-    );
+    const result = simulateMerge({ name: "text" }, { email: "person", thumbnail: "image" });
     expect(result).toEqual({ name: "text", email: "person", thumbnail: "image" });
   });
 
@@ -334,11 +462,10 @@ describe("updateCollectionMetadata() — field_display_types merge", () => {
     const _tenantAExisting = { revenue: "chart_bar", email: "person" };
     const tenantBUpdate = { product_image: "image", due_date: "event" };
 
-    const result = simulateMerge({}, tenantBUpdate);  // tenant B starts fresh
+    const result = simulateMerge({}, tenantBUpdate); // tenant B starts fresh
     // Tenant B result must not contain tenant A fields
     expect(result).not.toHaveProperty("revenue");
     expect(result).not.toHaveProperty("email");
     expect(result).toEqual(tenantBUpdate);
   });
 });
-

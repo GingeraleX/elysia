@@ -77,7 +77,9 @@ function toCollectionRow(row: GraphQLRow): CollectionRow {
 
 /** Oldest first, so a duplicated registry row resolves to the original. */
 function oldestFirst(rows: CollectionRow[]): CollectionRow[] {
-  return [...rows].sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
+  return [...rows].sort((a, b) =>
+    String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")),
+  );
 }
 
 /**
@@ -184,7 +186,7 @@ export class CollectionRepository {
 
   async findCollectionMetadata(
     weaviateCollectionName: string,
-    tenantId: string
+    tenantId: string,
   ): Promise<CollectionRow | null> {
     return this.port.retry(async () => {
       const collection = (await this.port.v3()).collections.get<Row>("Collection");
@@ -214,7 +216,9 @@ export class CollectionRepository {
     return this.port.retry(async () => {
       const collection = (await this.port.v3()).collections.get<Row>("Collection");
       const { objects } = await collection.query.fetchObjects({
-        filters: collection.filter.byProperty("weaviate_collection_name").equal(weaviateCollectionName),
+        filters: collection.filter
+          .byProperty("weaviate_collection_name")
+          .equal(weaviateCollectionName),
       });
 
       const rows = objects.map((object) => toCollectionRow(object.properties));
@@ -245,7 +249,7 @@ export class CollectionRepository {
       logInfo(`      Tenant: ${collection.tenant_id}`);
       logInfo(`      Owner: ${collection.owner_user_id}`);
       logInfo(`      Embedder: ${collection.embedder_provider}/${collection.embedder_model}`);
-      
+
       const result = await (await this.port.v3()).collections.get<Row>("Collection").data.insert({
         properties: {
           uuid: collection.id,
@@ -293,7 +297,9 @@ export class CollectionRepository {
         });
       }
     } catch (error) {
-      console.warn(`Failed to update collection record count: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      console.warn(
+        `Failed to update collection record count: ${error instanceof Error ? error.message : "Unknown error"}`,
+      );
     }
   }
 
@@ -317,7 +323,9 @@ export class CollectionRepository {
         });
       }
     } catch (error) {
-      console.warn(`Failed to update collection status: ${error instanceof Error ? error.message : error}`);
+      console.warn(
+        `Failed to update collection status: ${error instanceof Error ? error.message : error}`,
+      );
     }
   }
 
@@ -339,11 +347,14 @@ export class CollectionRepository {
       logInfo(`   [Weaviate] Query result: ${collections.length} collections found`);
 
       if (collections.length > 0) {
-        logInfo(`   [Weaviate] Collections:`, collections.map((c) => ({
-          name: c.name,
-          tenant_id: c.tenant_id,
-          uuid: c.uuid
-        })));
+        logInfo(
+          `   [Weaviate] Collections:`,
+          collections.map((c) => ({
+            name: c.name,
+            tenant_id: c.tenant_id,
+            uuid: c.uuid,
+          })),
+        );
       }
 
       // Enrich each collection with a live object count from the actual data class.
@@ -375,7 +386,10 @@ export class CollectionRepository {
                   },
                 })
                 .catch((e: unknown) =>
-                  console.warn(`[getTenantCollections] Failed to patch record_count for ${dataClassName}:`, e)
+                  console.warn(
+                    `[getTenantCollections] Failed to patch record_count for ${dataClassName}:`,
+                    e,
+                  ),
                 );
             }
 
@@ -384,7 +398,7 @@ export class CollectionRepository {
             // Data class not found or aggregate failed — keep stored count
             return col;
           }
-        })
+        }),
       );
 
       return enriched;
@@ -442,14 +456,15 @@ export class CollectionRepository {
       // Weaviate's default order every time. Weaviate sorts indexed properties
       // only, so an unknown or nested name is ignored instead of failing the
       // whole query.
-      const sortProp =
-        opts.sort_on && schemaProps.includes(opts.sort_on) ? opts.sort_on : null;
+      const sortProp = opts.sort_on && schemaProps.includes(opts.sort_on) ? opts.sort_on : null;
 
       const search = {
         limit: page_size,
         offset,
         ...(filters ? { filters } : {}),
-        ...(sortProp ? { sort: new Sorting<Row>().byProperty(sortProp, opts.ascending !== false) } : {}),
+        ...(sortProp
+          ? { sort: new Sorting<Row>().byProperty(sortProp, opts.ascending !== false) }
+          : {}),
       };
 
       const bm25Props = query && query.trim() ? textOnlyProps.filter((p) => p !== "uuid") : [];
@@ -518,14 +533,27 @@ export class CollectionRepository {
    * Get a single object by UUID from any Weaviate collection
    */
 
-  async getObjectById(collectionName: string, uuid: string): Promise<{ properties: { name: string; dataType: string }[]; item: Record<string, unknown> } | null> {
+  async getObjectById(
+    collectionName: string,
+    uuid: string,
+  ): Promise<{
+    properties: { name: string; dataType: string }[];
+    item: Record<string, unknown>;
+  } | null> {
     return this.port.retry(async () => {
       try {
-        const object = await (await this.port.v3()).collections.get<Row>(collectionName).query.fetchObjectById(uuid);
+        const object = await (
+          await this.port.v3()
+        ).collections
+          .get<Row>(collectionName)
+          .query.fetchObjectById(uuid);
 
         if (!object) return null;
 
-        const properties = Object.keys(object.properties).map((name) => ({ name, dataType: "text" }));
+        const properties = Object.keys(object.properties).map((name) => ({
+          name,
+          dataType: "text",
+        }));
         return { properties, item: { ...object.properties, _uuid: object.uuid } };
       } catch {
         return null;
@@ -582,7 +610,10 @@ export class CollectionRepository {
    * Update collection metadata
    */
 
-  async updateCollectionMetadata(collectionName: string, updates: object): Promise<CollectionMetadata | null> {
+  async updateCollectionMetadata(
+    collectionName: string,
+    updates: object,
+  ): Promise<CollectionMetadata | null> {
     return this.port.retry(async () => {
       const existing = await this.getCollectionMetadata(collectionName);
       if (!existing) return null;
@@ -602,11 +633,17 @@ export class CollectionRepository {
       const updatedSummary = (patch.summary as string) ?? existing.summary;
       let updatedFieldDisplayTypes = existing.field_display_types ?? {};
       if (patch.field_display_types) {
-        updatedFieldDisplayTypes = { ...updatedFieldDisplayTypes, ...(patch.field_display_types as Record<string, string>) };
+        updatedFieldDisplayTypes = {
+          ...updatedFieldDisplayTypes,
+          ...(patch.field_display_types as Record<string, string>),
+        };
       }
       // Also accept `mappings` (AnalysisResult shape) as field_display_types
       if (patch.mappings && typeof patch.mappings === "object") {
-        updatedFieldDisplayTypes = { ...updatedFieldDisplayTypes, ...(patch.mappings as Record<string, string>) };
+        updatedFieldDisplayTypes = {
+          ...updatedFieldDisplayTypes,
+          ...(patch.mappings as Record<string, string>),
+        };
       }
 
       await collection.data.update({
@@ -618,7 +655,12 @@ export class CollectionRepository {
         },
       });
 
-      return { ...existing, fields: updatedFields, summary: updatedSummary, field_display_types: updatedFieldDisplayTypes };
+      return {
+        ...existing,
+        fields: updatedFields,
+        summary: updatedSummary,
+        field_display_types: updatedFieldDisplayTypes,
+      };
     });
   }
 
@@ -683,7 +725,10 @@ export class CollectionRepository {
    * Used after file-level delete to update source_files and record_count.
    */
 
-  async updateCollectionMetadataJson(collectionName: string, newMetadataJson: string): Promise<void> {
+  async updateCollectionMetadataJson(
+    collectionName: string,
+    newMetadataJson: string,
+  ): Promise<void> {
     return this.port.retry(async () => {
       const collection = (await this.port.v3()).collections.get<Row>("Collection");
       const { objects } = await collection.query.fetchObjects({
@@ -693,7 +738,9 @@ export class CollectionRepository {
 
       const row = objects[0];
       if (!row) {
-        console.warn(`[WeaviateService] updateCollectionMetadataJson: no Collection found for "${collectionName}"`);
+        console.warn(
+          `[WeaviateService] updateCollectionMetadataJson: no Collection found for "${collectionName}"`,
+        );
         return;
       }
 
@@ -713,7 +760,7 @@ export class CollectionRepository {
   async createDocument(
     config: DocumentConfig,
     tenantId: string,
-    documentData: Record<string, unknown>
+    documentData: Record<string, unknown>,
   ): Promise<unknown> {
     // Use the collection name from config or from the document's intended collection
     const collectionName = config.weaviateCollectionName || "Documents";
@@ -776,7 +823,8 @@ export class CollectionRepository {
         if (comparable === null) return null;
         if (op === "greater_than") return byProperty.greaterThan(comparable);
         if (op === "less_than") return byProperty.lessThan(comparable);
-        if (op === "greater_or_equal" || op === "greater_than_or_equal") return byProperty.greaterOrEqual(comparable);
+        if (op === "greater_or_equal" || op === "greater_than_or_equal")
+          return byProperty.greaterOrEqual(comparable);
         return byProperty.lessOrEqual(comparable);
       }
       case "contains":
@@ -790,7 +838,7 @@ export class CollectionRepository {
         // key 'negate'"), so this operator has never filtered anything. Failing
         // loudly beats returning unfiltered rows that look filtered.
         throw new Error(
-          `Unsupported filter operator "not_contains" on "${property}": the Weaviate client cannot express a negated Like.`
+          `Unsupported filter operator "not_contains" on "${property}": the Weaviate client cannot express a negated Like.`,
         );
       case "is_empty":
       case "is_not_empty":

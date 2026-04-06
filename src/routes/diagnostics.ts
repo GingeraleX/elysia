@@ -79,7 +79,9 @@ function isValidToolName(tool: unknown): tool is ToolName {
 
 /** Structural check + problem list for one stored transcript. */
 function auditConversation(row: ConversationRow): AuditedConversation {
-  const rebuild: TranscriptTurn[] = Array.isArray(row.tree_data) ? row.tree_data : safeParse(row.tree_data);
+  const rebuild: TranscriptTurn[] = Array.isArray(row.tree_data)
+    ? row.tree_data
+    : safeParse(row.tree_data);
   const issues: AuditIssue[] = [];
 
   const assistantTurns = rebuild.filter((t) => t?.role === "assistant");
@@ -103,18 +105,30 @@ function auditConversation(row: ConversationRow): AuditedConversation {
 
   for (const turn of assistantTurns) {
     if (!isValidToolName(turn.tool)) {
-      issues.push({ kind: "missing_tool", detail: `turn ${String(turn.query_id ?? "?").slice(0, 8)} has tool=${JSON.stringify(turn.tool)}` });
+      issues.push({
+        kind: "missing_tool",
+        detail: `turn ${String(turn.query_id ?? "?").slice(0, 8)} has tool=${JSON.stringify(turn.tool)}`,
+      });
       continue;
     }
     const expected = primaryOutcome(turn.tool);
     const node = typeof turn.tool_node === "string" ? turn.tool_node : "";
     if (!node) {
-      issues.push({ kind: "missing_tool_node", detail: `turn ${String(turn.query_id ?? "?").slice(0, 8)} has no tool_node` });
+      issues.push({
+        kind: "missing_tool_node",
+        detail: `turn ${String(turn.query_id ?? "?").slice(0, 8)} has no tool_node`,
+      });
     } else if (!TOOL_SPECS[turn.tool as ToolName].outcomes.includes(node)) {
-      issues.push({ kind: "bad_tool_node", detail: `${node} is not an outcome of ${turn.tool} (expected ${expected})` });
+      issues.push({
+        kind: "bad_tool_node",
+        detail: `${node} is not an outcome of ${turn.tool} (expected ${expected})`,
+      });
     }
     if (typeof turn.tool_message !== "string" || !turn.tool_message) {
-      issues.push({ kind: "missing_tool_message", detail: `turn ${String(turn.query_id ?? "?").slice(0, 8)} has no tool_message` });
+      issues.push({
+        kind: "missing_tool_message",
+        detail: `turn ${String(turn.query_id ?? "?").slice(0, 8)} has no tool_message`,
+      });
     }
   }
 
@@ -126,7 +140,9 @@ function auditConversation(row: ConversationRow): AuditedConversation {
     issues.push({ kind: "bad_title", detail: `stored title ${JSON.stringify(row.title ?? "")}` });
   }
 
-  const fatal = issues.some((i) => i.kind === "empty" || i.kind === "corrupt" || i.kind === "no_answers");
+  const fatal = issues.some(
+    (i) => i.kind === "empty" || i.kind === "corrupt" || i.kind === "no_answers",
+  );
   return {
     conversation_id: row.uuid,
     user_id: row.user_id,
@@ -152,7 +168,11 @@ function safeParse(raw: unknown): TranscriptTurn[] {
 }
 
 /** Rewrite a transcript so the flow view can rebuild every turn. */
-function repairTranscript(rebuild: TranscriptTurn[], conversationTitle: string, firstQuestion?: string) {
+function repairTranscript(
+  rebuild: TranscriptTurn[],
+  conversationTitle: string,
+  firstQuestion?: string,
+) {
   const repaired = rebuild.map((turn) => {
     if (turn?.role !== "assistant") return turn;
 
@@ -164,9 +184,10 @@ function repairTranscript(rebuild: TranscriptTurn[], conversationTitle: string, 
 
     const tool: ToolName = turn.tool;
     const expected = TOOL_SPECS[tool].outcomes;
-    const node = typeof turn.tool_node === "string" && expected.includes(turn.tool_node)
-      ? turn.tool_node
-      : primaryOutcome(tool);
+    const node =
+      typeof turn.tool_node === "string" && expected.includes(turn.tool_node)
+        ? turn.tool_node
+        : primaryOutcome(tool);
 
     return {
       ...turn,
@@ -193,16 +214,16 @@ function repairTranscript(rebuild: TranscriptTurn[], conversationTitle: string, 
   };
 }
 
-export function createDiagnosticsRoutes(
-  app: DecoratedApp,
-  weaviateService: ConversationPort
-) {
+export function createDiagnosticsRoutes(app: DecoratedApp, weaviateService: ConversationPort) {
   /** Resolve the OWNER caller, mirroring /admin/users. */
   const guardOwner = async (ctx: DiagContext) => {
     const guard = await requireOwner(ctx);
     if (!guard) {
       ctx.set.status = STATUS_BY_CODE.unauthorized;
-      return { ok: false as const, response: { success: false, message: "Authentication required" } };
+      return {
+        ok: false as const,
+        response: { success: false, message: "Authentication required" },
+      };
     }
     if (guard.denied) return { ok: false as const, response: guard.body };
     return { ok: true as const, actor: guard.actor };
@@ -260,9 +281,9 @@ export function createDiagnosticsRoutes(
     let rows: ConversationRow[];
     try {
       rows = body.conversation_ids?.length
-        ? await weaviateService.listConversations({ limit: 1000 }).then((all) =>
-            all.filter((r) => body.conversation_ids!.includes(r.uuid))
-          )
+        ? await weaviateService
+            .listConversations({ limit: 1000 })
+            .then((all) => all.filter((r) => body.conversation_ids!.includes(r.uuid)))
         : await weaviateService.listConversations({ tenantId: body.tenant_id, limit: 1000 });
     } catch (err) {
       ctx.set.status = STATUS_BY_CODE.internal;
@@ -276,11 +297,17 @@ export function createDiagnosticsRoutes(
       const audit = auditConversation(row);
       if (audit.issues.length === 0) continue;
       if (!audit.repairable) {
-        skipped.push({ conversation_id: audit.conversation_id, reason: "unrepairable", issues: audit.issues });
+        skipped.push({
+          conversation_id: audit.conversation_id,
+          reason: "unrepairable",
+          issues: audit.issues,
+        });
         continue;
       }
 
-      const rebuild: TranscriptTurn[] = Array.isArray(row.tree_data) ? row.tree_data : safeParse(row.tree_data);
+      const rebuild: TranscriptTurn[] = Array.isArray(row.tree_data)
+        ? row.tree_data
+        : safeParse(row.tree_data);
       const fixed = repairTranscript(rebuild, row.title ?? "", audit.first_question);
 
       if (!dryRun) {
@@ -290,7 +317,7 @@ export function createDiagnosticsRoutes(
             row.user_id,
             row.tenant_id ?? "",
             fixed.title,
-            fixed.rebuild
+            fixed.rebuild,
           );
         } catch (err) {
           skipped.push({ conversation_id: audit.conversation_id, reason: (err as Error).message });

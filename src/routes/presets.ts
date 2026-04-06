@@ -104,7 +104,7 @@ const summarise = (row: GraphPresetRow, editable: boolean): PresetSummary => ({
 /** Who is calling, as PostgreSQL sees them plus the tenancy Weaviate knows. */
 async function resolveViewer(
   authorization: string | undefined,
-  weaviateService: ScopeTenantPort
+  weaviateService: ScopeTenantPort,
 ): Promise<PresetViewer | null> {
   const token = extractToken(authorization);
   const payload = token ? await verifyToken(token) : null;
@@ -127,7 +127,7 @@ async function resolveViewer(
 function deny(reason: PresetDenialReason, messages: Messages): Response {
   return Response.json(
     { success: false, error: reason, message: MESSAGE[reason](messages) },
-    { status: STATUS[reason], headers: { "Cache-Control": "no-store" } }
+    { status: STATUS[reason], headers: { "Cache-Control": "no-store" } },
   );
 }
 
@@ -139,20 +139,20 @@ function invalidGraph(issues: PresetValidationIssue[], messages: Messages): Resp
       message: messages.presets.invalid,
       issues,
     },
-    { status: 400, headers: { "Cache-Control": "no-store" } }
+    { status: 400, headers: { "Cache-Control": "no-store" } },
   );
 }
 
 function ok(body: Record<string, unknown>, status = 200): Response {
   return Response.json(
     { success: true, error: "", ...body },
-    { status, headers: { "Cache-Control": "no-store" } }
+    { status, headers: { "Cache-Control": "no-store" } },
   );
 }
 
 export default function createPresetRoutes(
   app: DecoratedApp,
-  weaviateService: TenantPort & ClientPort
+  weaviateService: TenantPort & ClientPort,
 ) {
   const presets = new GraphPresetService(weaviateService);
 
@@ -160,7 +160,11 @@ export default function createPresetRoutes(
   const gate = async (
     ctx: { headers: Record<string, string | undefined> },
     action: PresetAction,
-    extra: { requestedTenantId?: string | null; presetIsDefault?: boolean; guestTenantId?: string | null } = {}
+    extra: {
+      requestedTenantId?: string | null;
+      presetIsDefault?: boolean;
+      guestTenantId?: string | null;
+    } = {},
   ) => {
     const messages = getMessages(detectLocale(ctx.headers["accept-language"]));
     const viewer = await resolveViewer(ctx.headers.authorization, weaviateService);
@@ -200,7 +204,7 @@ export default function createPresetRoutes(
 
         const webSearch = isWebSearchConfigured();
         const registered = new Set(
-          registeredTools({ hasCollections: true, webSearch }).map((t) => t.id)
+          registeredTools({ hasCollections: true, webSearch }).map((t) => t.id),
         );
 
         return ok({
@@ -232,7 +236,8 @@ export default function createPresetRoutes(
 
         const locale = detectLocale(ctx.headers["accept-language"]);
         const canonical = canonicalPreset(locale);
-        const authored = decision.scope === "full" ? await presets.listPresets(decision.tenantId) : [];
+        const authored =
+          decision.scope === "full" ? await presets.listPresets(decision.tenantId) : [];
 
         const canonicalSummary: PresetSummary = {
           id: canonical.id,
@@ -249,7 +254,7 @@ export default function createPresetRoutes(
 
         const list = filterForScope(
           [canonicalSummary, ...authored.map((r) => summarise(r, decision.scope === "full"))],
-          decision.scope
+          decision.scope,
         );
 
         return ok({
@@ -327,7 +332,7 @@ export default function createPresetRoutes(
         if (!name) {
           return Response.json(
             { success: false, error: "name_required", message: messages.presets.nameRequired },
-            { status: 400, headers: { "Cache-Control": "no-store" } }
+            { status: 400, headers: { "Cache-Control": "no-store" } },
           );
         }
 
@@ -353,7 +358,7 @@ export default function createPresetRoutes(
           const messages = getMessages(detectLocale(ctx.headers["accept-language"]));
           return Response.json(
             { success: false, error: "read_only", message: messages.presets.readOnly },
-            { status: 400, headers: { "Cache-Control": "no-store" } }
+            { status: 400, headers: { "Cache-Control": "no-store" } },
           );
         }
 
@@ -380,7 +385,7 @@ export default function createPresetRoutes(
         if (name !== undefined && !name) {
           return Response.json(
             { success: false, error: "name_required", message: messages.presets.nameRequired },
-            { status: 400, headers: { "Cache-Control": "no-store" } }
+            { status: 400, headers: { "Cache-Control": "no-store" } },
           );
         }
 
@@ -392,7 +397,7 @@ export default function createPresetRoutes(
             graph,
             isDefault: typeof body.is_default === "boolean" ? body.is_default : undefined,
           },
-          viewer?.userId ?? ""
+          viewer?.userId ?? "",
         );
         if (!updated) return deny("not_found", messages);
 
@@ -406,7 +411,7 @@ export default function createPresetRoutes(
           const messages = getMessages(detectLocale(ctx.headers["accept-language"]));
           return Response.json(
             { success: false, error: "read_only", message: messages.presets.readOnly },
-            { status: 400, headers: { "Cache-Control": "no-store" } }
+            { status: 400, headers: { "Cache-Control": "no-store" } },
           );
         }
 
@@ -425,7 +430,7 @@ export default function createPresetRoutes(
           const messages = getMessages(detectLocale(ctx.headers["accept-language"]));
           return Response.json(
             { success: false, error: "read_only", message: messages.presets.readOnly },
-            { status: 400, headers: { "Cache-Control": "no-store" } }
+            { status: 400, headers: { "Cache-Control": "no-store" } },
           );
         }
 
@@ -435,6 +440,6 @@ export default function createPresetRoutes(
         const updated = await presets.setDefaultPreset(decision.tenantId, id);
         if (!updated) return deny("not_found", messages);
         return ok({ preset: summarise(updated, true), default_preset_id: updated.id });
-      })
+      }),
   );
 }

@@ -7,7 +7,11 @@
  * tests are fakes and nothing else: no network, no model, no database.
  */
 import { describe, expect, it, mock } from "bun:test";
-import { chunk, EMBED_BATCH_SIZE, UPSERT_BATCH_SIZE } from "../../src/services/ingestion/pipeline/chunk";
+import {
+  chunk,
+  EMBED_BATCH_SIZE,
+  UPSERT_BATCH_SIZE,
+} from "../../src/services/ingestion/pipeline/chunk";
 import { embedRecords } from "../../src/services/ingestion/pipeline/embed-stage";
 import { upsertObjects } from "../../src/services/ingestion/pipeline/upsert-stage";
 
@@ -80,7 +84,10 @@ describe("embedRecords", () => {
       fallbackDimensions: 3,
     });
 
-    expect(outcome.vectors).toEqual([[0, 0, 0], [0, 0, 0]]);
+    expect(outcome.vectors).toEqual([
+      [0, 0, 0],
+      [0, 0, 0],
+    ]);
     expect(outcome.provider).toBe("none");
     expect(outcome.model).toBe("zero-vector-fallback");
     expect(outcome.error).toBe("model offline");
@@ -94,7 +101,10 @@ describe("embedRecords", () => {
       fallbackDimensions: 2,
     });
 
-    expect(outcome.vectors).toEqual([[0, 0], [0, 0]]);
+    expect(outcome.vectors).toEqual([
+      [0, 0],
+      [0, 0],
+    ]);
     expect(outcome.error).toContain("1 vectors for 2 texts");
   });
 
@@ -109,12 +119,20 @@ describe("embedRecords", () => {
       onProgress: progress,
     });
 
-    expect(progress.mock.calls).toEqual([[2, 3], [3, 3]]);
+    expect(progress.mock.calls).toEqual([
+      [2, 3],
+      [3, 3],
+    ]);
   });
 
   it("does not call the vectorizer when there is nothing to embed", async () => {
     const embed = mock(async (_texts: string[]) => []);
-    const outcome = await embedRecords([], { embed, provider: "fake", model: "fake-1", fallbackDimensions: 2 });
+    const outcome = await embedRecords([], {
+      embed,
+      provider: "fake",
+      model: "fake-1",
+      fallbackDimensions: 2,
+    });
 
     expect(outcome.vectors).toEqual([]);
     expect(embed).not.toHaveBeenCalled();
@@ -179,7 +197,7 @@ describe("upsertObjects", () => {
         persist: async () => {
           throw new Error("weaviate down");
         },
-      })
+      }),
     ).rejects.toThrow("weaviate down");
   });
 });

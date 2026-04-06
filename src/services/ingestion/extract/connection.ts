@@ -56,7 +56,9 @@ export function localRouterBase(settings?: Record<string, unknown>): string {
     (settings?.LOCAL_MODEL_API_BASE as string) ||
     process.env.LOCAL_MODEL_API_BASE ||
     "http://localhost:8090/v1"
-  ).replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+  )
+    .replace(/\/+$/, "")
+    .replace(/\/chat\/completions$/, "");
   return raw.endsWith("/v1") ? raw : `${raw}/v1`;
 }
 
@@ -100,7 +102,9 @@ export function getVisionUrl(settings?: Record<string, unknown>, visionModel?: s
     return `${u.origin}/v1/chat/completions`;
   } catch {
     // URL ctor unavailable — string-replace the port
-    return base.replace(/(https?:\/\/[^/:]+)(:\d+)?(\/v1)?$/, `$1:${port}/v1`) + "/chat/completions";
+    return (
+      base.replace(/(https?:\/\/[^/:]+)(:\d+)?(\/v1)?$/, `$1:${port}/v1`) + "/chat/completions"
+    );
   }
 }
 
@@ -120,7 +124,7 @@ export function getVisionUrl(settings?: Record<string, unknown>, visionModel?: s
 export async function checkSlotHealth(
   port: number,
   settings?: Record<string, unknown>,
-  timeoutMs = 2000
+  timeoutMs = 2000,
 ): Promise<boolean> {
   // Primary: ask the router (port 8090) about slot health via /health.
   // The router runs on the same host as llama-server and probes localhost:{port}.
@@ -134,11 +138,15 @@ export async function checkSlotHealth(
     u.pathname = "/health";
     const res = await fetch(u.toString(), { signal: AbortSignal.timeout(timeoutMs) });
     if (res.ok) {
-      const data = await res.json() as Record<string, unknown>;
+      const data = (await res.json()) as Record<string, unknown>;
       const portKey =
-        port === 8081 ? "brain_8081" :
-        port === 8082 ? "flash_8082" :
-        port === 8083 ? "ocr_8083"   : null;
+        port === 8081
+          ? "brain_8081"
+          : port === 8082
+            ? "flash_8082"
+            : port === 8083
+              ? "ocr_8083"
+              : null;
       if (portKey && typeof data[portKey] === "boolean") {
         return data[portKey] as boolean;
       }
@@ -200,27 +208,33 @@ export class RouterConnectionError extends Error {
     if (detail) {
       // Map technical error details to user-friendly messages
       if (detail.includes("Big Brain") || (stackMode === "big_brain" && detail.includes("Brain"))) {
-        msg = "🧠 Big Brain model is not ready yet. Please wait for it to finish loading (this can take 1–2 minutes) then try again.";
+        msg =
+          "🧠 Big Brain model is not ready yet. Please wait for it to finish loading (this can take 1–2 minutes) then try again.";
       } else if (detail.includes("OCR Vision") || detail.includes("8083")) {
-        msg = "📄 The image reader (OCR) is not running. Switch to Ingestion mode in the stack slider to process images and PDFs.";
+        msg =
+          "📄 The image reader (OCR) is not running. Switch to Ingestion mode in the stack slider to process images and PDFs.";
       } else if (detail.includes("Flash") || detail.includes("8082")) {
         if (stackMode === "big_brain") {
-          msg = "🧠 Big Brain model is not ready yet. Please wait for it to finish loading then try again.";
+          msg =
+            "🧠 Big Brain model is not ready yet. Please wait for it to finish loading then try again.";
         } else if (stackMode === "conversation" || stackMode === "ingestion-full") {
           // In conversation mode Flash+Brain run together. If Flash is down but Brain is up,
           // we already fell back; reaching here means BOTH are down.
-          msg = "⚡ The AI models are not running. Check GPU Stack Status in Settings — make sure Flash and Brain slots are ready, then try again.";
+          msg =
+            "⚡ The AI models are not running. Check GPU Stack Status in Settings — make sure Flash and Brain slots are ready, then try again.";
         } else {
           // ingestion mode: Flash + OCR
-          msg = "⚡ Flash model is not running. Switch to Ingestion mode in the stack slider, wait for the stack to load, then try again.";
+          msg =
+            "⚡ Flash model is not running. Switch to Ingestion mode in the stack slider, wait for the stack to load, then try again.";
         }
       } else {
         msg = `AI model not reachable — ${detail}`;
       }
     } else {
-      msg = stackMode === "big_brain"
-        ? "🧠 Big Brain model is not running. Switch to Big Brain mode and wait for it to finish loading (1–2 minutes)."
-        : "The local AI stack is not running. Check the GPU Stack Status in Settings and wait for all required slots to show Ready.";
+      msg =
+        stackMode === "big_brain"
+          ? "🧠 Big Brain model is not running. Switch to Big Brain mode and wait for it to finish loading (1–2 minutes)."
+          : "The local AI stack is not running. Check the GPU Stack Status in Settings and wait for all required slots to show Ready.";
     }
     super(msg);
     this.name = "RouterConnectionError";

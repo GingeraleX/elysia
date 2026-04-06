@@ -10,11 +10,38 @@ import { describe, it, expect } from "bun:test";
 // ─── Inline NER test (no imports needed — logic is pure) ─────────────────────
 
 const STOP_WORDS = new Set([
-  "a","an","the","and","or","but","in","on","at","to","for","of","with","by",
-  "from","is","are","was","were","i","you","he","she","it","we","they",
+  "a",
+  "an",
+  "the",
+  "and",
+  "or",
+  "but",
+  "in",
+  "on",
+  "at",
+  "to",
+  "for",
+  "of",
+  "with",
+  "by",
+  "from",
+  "is",
+  "are",
+  "was",
+  "were",
+  "i",
+  "you",
+  "he",
+  "she",
+  "it",
+  "we",
+  "they",
 ]);
 
-function runNer(text: string): { entity_spans: [number, number][]; noun_spans: [number, number][] } {
+function runNer(text: string): {
+  entity_spans: [number, number][];
+  noun_spans: [number, number][];
+} {
   const entity_spans: [number, number][] = [];
   const noun_spans: [number, number][] = [];
   const entityRe = /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+|[A-Z]{2,})\b/g;
@@ -115,7 +142,7 @@ describe("CollectionAnalysisService — analyseCollection", () => {
 
   describe("tryParseJson (LLM response parser)", () => {
     it("should extract JSON from markdown code fence", () => {
-      const raw = "```json\n{\"field\": \"text\"}\n```";
+      const raw = '```json\n{"field": "text"}\n```';
       const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
       const jsonStr = fenceMatch ? fenceMatch[1].trim() : raw.trim();
       const parsed = JSON.parse(jsonStr);
@@ -130,7 +157,11 @@ describe("CollectionAnalysisService — analyseCollection", () => {
 
     it("should handle invalid JSON gracefully", () => {
       const tryParse = (raw: string) => {
-        try { return JSON.parse(raw); } catch { return null; }
+        try {
+          return JSON.parse(raw);
+        } catch {
+          return null;
+        }
       };
       expect(tryParse("not json")).toBeNull();
       expect(tryParse("")).toBeNull();
@@ -225,7 +256,10 @@ describe("WS /ws/process_collection message routing", () => {
   });
 
   it("should route to collection analysis when files array is absent", () => {
-    const data: { type: string; collection_name?: string; files?: unknown[] } = { type: "start", collection_name: "MyCollection" };
+    const data: { type: string; collection_name?: string; files?: unknown[] } = {
+      type: "start",
+      collection_name: "MyCollection",
+    };
     const isFilePath = data.type === "start" && Array.isArray(data.files) && data.files.length > 0;
     expect(isFilePath).toBe(false);
     expect(data.collection_name).toBe("MyCollection");
@@ -253,9 +287,16 @@ describe("🔒 CRITICAL: WS /ws/query tenant isolation", () => {
     };
     // The handler only uses maliciousMsg.user_id for tenant lookup
     // maliciousMsg.tenant_id is not read — verify it doesn't exist in the handler contract
-    const allowedFields = ["type", "user_id", "conversation_id", "query_id", "query", "collection_names", "route"];
+    const allowedFields = [
+      "type",
+      "user_id",
+      "conversation_id",
+      "query_id",
+      "query",
+      "collection_names",
+      "route",
+    ];
     const usedFields = Object.keys(maliciousMsg).filter((k) => allowedFields.includes(k));
     expect(usedFields).not.toContain("tenant_id");
   });
 });
-

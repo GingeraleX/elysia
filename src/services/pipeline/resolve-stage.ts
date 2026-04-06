@@ -56,13 +56,18 @@ export async function resolveTurn(input: ResolveStageInput): Promise<ResolveStag
     const scopeTenant = await service.resolveTenantForUser(userId);
     if (scopeTenant) {
       const visible: string[] = (await service.getTenantCollections(scopeTenant))
-        .map((c: { weaviate_collection_name?: string; name?: string }) => c.weaviate_collection_name || c.name || "")
+        .map(
+          (c: { weaviate_collection_name?: string; name?: string }) =>
+            c.weaviate_collection_name || c.name || "",
+        )
         .filter(Boolean);
       const visibleSet = new Set(visible);
       const kept = collectionNames.filter((n) => visibleSet.has(n));
       const dropped = collectionNames.filter((n) => !visibleSet.has(n));
       if (dropped.length > 0) {
-        console.warn(`[query] dropping ${dropped.length} collection(s) not visible to ${userId}: ${dropped.join(", ")}`);
+        console.warn(
+          `[query] dropping ${dropped.length} collection(s) not visible to ${userId}: ${dropped.join(", ")}`,
+        );
       }
       if (kept.length === 0 && visible.length > 0) {
         collectionNames = visible;
@@ -85,10 +90,17 @@ export async function resolveTurn(input: ResolveStageInput): Promise<ResolveStag
   // (revoked after login, still holding an unexpired JWT) is capped the same way.
   try {
     const knownUser = await input.accountStatus(userId);
-    const approved = !!knownUser && String(knownUser.status || "APPROVED").toUpperCase() === "APPROVED";
+    const approved =
+      !!knownUser && String(knownUser.status || "APPROVED").toUpperCase() === "APPROVED";
     if (!approved) {
-      const ip = clientIp((input.ws as { data?: { request?: { headers?: unknown } } })?.data?.request?.headers);
-      const quota = await consumeGuestMessage({ quotaStore: input.quotaStore, fingerprint: userId, ip });
+      const ip = clientIp(
+        (input.ws as { data?: { request?: { headers?: unknown } } })?.data?.request?.headers,
+      );
+      const quota = await consumeGuestMessage({
+        quotaStore: input.quotaStore,
+        fingerprint: userId,
+        ip,
+      });
       if (!quota.allowed) {
         emit({
           type: "error",
@@ -122,15 +134,37 @@ export async function resolveTurn(input: ResolveStageInput): Promise<ResolveStag
 
   // ── NER pre-response (immediate, no LLM needed) ────────────────────────
   // Simple regex NER — same logic as POST /util/ner.
-  const NER_STOP = new Set(["a","an","the","and","or","but","in","on","at","to","for","of","with","by","from","is","are","was","were"]);
+  const NER_STOP = new Set([
+    "a",
+    "an",
+    "the",
+    "and",
+    "or",
+    "but",
+    "in",
+    "on",
+    "at",
+    "to",
+    "for",
+    "of",
+    "with",
+    "by",
+    "from",
+    "is",
+    "are",
+    "was",
+    "were",
+  ]);
   const nerEntityRe = /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+|[A-Z]{2,})\b/g;
   const nerNounRe = /\b([a-zA-Z]{3,})\b/g;
   const entitySpans: [number, number][] = [];
   const nounSpans: [number, number][] = [];
   let match: RegExpExecArray | null;
-  while ((match = nerEntityRe.exec(query)) !== null) entitySpans.push([match.index, match.index + match[0].length]);
+  while ((match = nerEntityRe.exec(query)) !== null)
+    entitySpans.push([match.index, match.index + match[0].length]);
   while ((match = nerNounRe.exec(query)) !== null) {
-    if (!NER_STOP.has(match[1].toLowerCase())) nounSpans.push([match.index, match.index + match[1].length]);
+    if (!NER_STOP.has(match[1].toLowerCase()))
+      nounSpans.push([match.index, match.index + match[1].length]);
   }
   emit({
     type: "ner",

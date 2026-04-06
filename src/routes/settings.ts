@@ -9,12 +9,11 @@ import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 
 export const createSettingsRoutes = (app: DecoratedApp) => {
-  
   // ============================================
   // USER SETTINGS - Personal preferences
   // ============================================
 
-/**
+  /**
    * Get user settings
    * GET /settings/user/:userId
    */
@@ -106,7 +105,7 @@ export const createSettingsRoutes = (app: DecoratedApp) => {
         highContrast: t.Optional(t.Boolean()),
         fontSize: t.Optional(t.String()),
       }),
-    }
+    },
   );
 
   // ============================================
@@ -211,7 +210,7 @@ export const createSettingsRoutes = (app: DecoratedApp) => {
         retentionDays: t.Optional(t.Number()),
         gdprCompliant: t.Optional(t.Boolean()),
       }),
-    }
+    },
   );
 
   // ============================================
@@ -312,9 +311,8 @@ export const createSettingsRoutes = (app: DecoratedApp) => {
         autoUpdate: t.Optional(t.Boolean()),
         updateChannel: t.Optional(t.String()),
       }),
-    }
+    },
   );
 
   return s6;
 };
-

@@ -46,7 +46,7 @@ function deps(
     users?: ScopeUserRow[];
     memberships?: Record<string, string | null>;
     showcaseThrows?: boolean;
-  } = {}
+  } = {},
 ): ScopeDeps {
   const users = options.users ?? [USER_A, USER_B, OWNER];
   return {
@@ -73,10 +73,7 @@ function deps(
 
 describe("resolveCallerScope — unauthenticated callers", () => {
   it("scopes to the showcase tenant and keeps the named fingerprint as a row scope", async () => {
-    const result = await resolveCallerScope(
-      { claimedUserId: "guest-fingerprint" },
-      deps()
-    );
+    const result = await resolveCallerScope({ claimedUserId: "guest-fingerprint" }, deps());
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.scope.guest).toBe(true);
@@ -94,17 +91,14 @@ describe("resolveCallerScope — unauthenticated callers", () => {
   });
 
   it("refuses a guest naming an account even for a read", async () => {
-    const result = await resolveCallerScope(
-      { claimedUserId: "user-b", action: "read" },
-      deps()
-    );
+    const result = await resolveCallerScope({ claimedUserId: "user-b", action: "read" }, deps());
     expect(result).toMatchObject({ ok: false, denial: "tenant_mismatch" });
   });
 
   it("reports an unresolvable tenant as null rather than defaulting to a wider scope", async () => {
     const result = await resolveCallerScope(
       { claimedUserId: "guest" },
-      deps({ showcaseThrows: true })
+      deps({ showcaseThrows: true }),
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -112,10 +106,7 @@ describe("resolveCallerScope — unauthenticated callers", () => {
   });
 
   it("lets a guest write, but only inside the guest scope", async () => {
-    const result = await resolveCallerScope(
-      { claimedUserId: "guest", action: "write" },
-      deps()
-    );
+    const result = await resolveCallerScope({ claimedUserId: "guest", action: "write" }, deps());
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.scope.tenantId).toBe(SHOWCASE);
@@ -126,7 +117,7 @@ describe("resolveCallerScope — authentication", () => {
   it("rejects a token that does not verify instead of downgrading it to guest", async () => {
     const result = await resolveCallerScope(
       { authorization: "Bearer forged", claimedUserId: "user-a" },
-      deps({ tokenPayload: () => null })
+      deps({ tokenPayload: () => null }),
     );
     expect(result).toMatchObject({ ok: false, status: 401, denial: "unauthenticated" });
   });
@@ -134,7 +125,7 @@ describe("resolveCallerScope — authentication", () => {
   it("rejects a valid token whose account no longer exists", async () => {
     const result = await resolveCallerScope(
       { authorization: "Bearer gone" },
-      deps({ tokenPayload: () => ({ userId: "deleted-user" }) })
+      deps({ tokenPayload: () => ({ userId: "deleted-user" }) }),
     );
     expect(result).toMatchObject({ ok: false, status: 401, denial: "unauthenticated" });
   });
@@ -142,7 +133,7 @@ describe("resolveCallerScope — authentication", () => {
   it("resolves the caller's own tenant", async () => {
     const result = await resolveCallerScope(
       { authorization: "Bearer user-a", claimedUserId: "user-a" },
-      deps()
+      deps(),
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -154,7 +145,7 @@ describe("resolveCallerScope — authentication", () => {
   it("falls back to the PostgreSQL tenant when membership does not resolve", async () => {
     const result = await resolveCallerScope(
       { authorization: "Bearer user-a", claimedUserId: "user-a" },
-      deps({ memberships: { "user-a": null } })
+      deps({ memberships: { "user-a": null } }),
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -174,7 +165,7 @@ describe("resolveCallerScope — cross-tenant attempts", () => {
   it("refuses a member naming another user", async () => {
     const result = await resolveCallerScope(
       { authorization: "Bearer user-a", claimedUserId: "user-b" },
-      deps()
+      deps(),
     );
     expect(result).toMatchObject({ ok: false, status: 403, denial: "tenant_mismatch" });
   });
@@ -183,7 +174,7 @@ describe("resolveCallerScope — cross-tenant attempts", () => {
     // Signing a token with role OWNER proves nothing: the row decides.
     const result = await resolveCallerScope(
       { authorization: "Bearer user-a", claimedUserId: "user-b" },
-      deps({ tokenPayload: () => ({ userId: "user-a", role: "OWNER" }) })
+      deps({ tokenPayload: () => ({ userId: "user-a", role: "OWNER" }) }),
     );
     expect(result).toMatchObject({ ok: false, status: 403, denial: "tenant_mismatch" });
   });
@@ -191,7 +182,7 @@ describe("resolveCallerScope — cross-tenant attempts", () => {
   it("lets a real OWNER act on another user, in that user's tenant", async () => {
     const result = await resolveCallerScope(
       { authorization: "Bearer owner", claimedUserId: "user-b" },
-      deps({ tokenPayload: () => ({ userId: "owner", role: "OWNER" }) })
+      deps({ tokenPayload: () => ({ userId: "owner", role: "OWNER" }) }),
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -203,7 +194,7 @@ describe("resolveCallerScope — cross-tenant attempts", () => {
   it("gives an OWNER naming nobody their own resolved tenant", async () => {
     const result = await resolveCallerScope(
       { authorization: "Bearer owner" },
-      deps({ memberships: { owner: SHOWCASE } })
+      deps({ memberships: { owner: SHOWCASE } }),
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -216,7 +207,7 @@ describe("resolveCallerScope — write approval", () => {
     const pending: ScopeUserRow = { ...USER_A, status: "PENDING" };
     const result = await resolveCallerScope(
       { authorization: "Bearer user-a", action: "write" },
-      deps({ users: [pending] })
+      deps({ users: [pending] }),
     );
     expect(result).toMatchObject({ ok: false, status: 403, denial: "forbidden" });
   });
@@ -225,7 +216,7 @@ describe("resolveCallerScope — write approval", () => {
     const pending: ScopeUserRow = { ...USER_A, status: "PENDING" };
     const result = await resolveCallerScope(
       { authorization: "Bearer user-a", action: "read" },
-      deps({ users: [pending] })
+      deps({ users: [pending] }),
     );
     expect(result.ok).toBe(true);
   });
@@ -234,7 +225,7 @@ describe("resolveCallerScope — write approval", () => {
     const pending: ScopeUserRow = { ...USER_A, status: "PENDING" };
     const result = await resolveCallerScope(
       { authorization: "Bearer user-a", claimedUserId: "user-b", action: "write" },
-      deps({ users: [pending, USER_B] })
+      deps({ users: [pending, USER_B] }),
     );
     expect(result).toMatchObject({ ok: false, denial: "tenant_mismatch" });
   });

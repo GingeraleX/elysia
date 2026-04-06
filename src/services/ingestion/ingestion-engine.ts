@@ -32,11 +32,7 @@ export {
 } from "./extract/response";
 export { windowText } from "./extract/window";
 export { parseExtractionJson, stripThinkingBlocks } from "./extract/parsing";
-export {
-  RouterConnectionError,
-  checkSlotHealth,
-  sleep,
-} from "./extract/connection";
+export { RouterConnectionError, checkSlotHealth, sleep } from "./extract/connection";
 export { detectGlobalContext, detectLocalContext } from "./extract/context";
 export { extractCloud } from "./extract/cloud";
 export { extractLocal } from "./extract/local";

@@ -11,9 +11,11 @@ const it: Messages = {
     invalidEmailOrPassword: "Email o password non validi",
     loginFailed: "Accesso fallito. Riprova.",
     userHasNoTenants: "L'utente non ha tenant associati",
-    registrationPending: "Account creato. Un super-admin deve approvarlo prima che tu possa accedere.",
+    registrationPending:
+      "Account creato. Un super-admin deve approvarlo prima che tu possa accedere.",
     accountPending: "Questo account è in attesa di approvazione da parte di un super-admin.",
-    accountRejected: "Questo account non è stato approvato. Contatta l'amministratore se ritieni che sia un errore.",
+    accountRejected:
+      "Questo account non è stato approvato. Contatta l'amministratore se ritieni che sia un errore.",
   },
   validation: {
     missingRequiredFields: "Campi obbligatori mancanti",
@@ -52,7 +54,7 @@ const it: Messages = {
     userIdQueryRequired: "user_id e query sono obbligatori",
     missingApiKey:
       "Nessuna API key configurata per il provider **{provider}**.\n\nVai in **Impostazioni → Configurazione AI** per aggiungere la tua API key, poi riprova.",
-    searchFailed: "⚠ Ricerca fallita nella collezione \"{collection}\": {error}",
+    searchFailed: '⚠ Ricerca fallita nella collezione "{collection}": {error}',
     reasoningAggregated: "Aggregati {records} record.",
     reasoningVisualized: "Visualizzati {records} record da {collections} collezioni.",
     reasoningRetrievedAs: "Recuperati {records} record come {type}.",
@@ -67,10 +69,13 @@ const it: Messages = {
     suggestionOverview: "Puoi mostrarmi una panoramica dei dati disponibili?",
     suggestionAnalysis: "Che tipo di analisi puoi eseguire?",
     respondInLanguage: "Rispondi in {language}.",
-    guestLimitReached: "Hai esaurito i {limit} messaggi guest di oggi. Si azzera alle {resets} (UTC). Crea un account per continuare.",
-    guestIngestionBlocked: "L'importazione di documenti richiede un account approvato. Puoi comunque chattare come guest.",
+    guestLimitReached:
+      "Hai esaurito i {limit} messaggi guest di oggi. Si azzera alle {resets} (UTC). Crea un account per continuare.",
+    guestIngestionBlocked:
+      "L'importazione di documenti richiede un account approvato. Puoi comunque chattare come guest.",
     modelTimedOut: "Il modello non ha risposto in tempo. Riprova.",
-    streamCutShort: "Il modello ha smesso di rispondere in tempo, quindi questa risposta potrebbe essere incompleta.",
+    streamCutShort:
+      "Il modello ha smesso di rispondere in tempo, quindi questa risposta potrebbe essere incompleta.",
   },
   graph: {
     root: "Radice",
@@ -98,7 +103,8 @@ const it: Messages = {
       explicitWeb: "Richiesta esplicita di ricerca su internet.",
       internalBusinessData: "Domanda sui dati aziendali — ricerca nella knowledge base.",
       recoveredNonJson: "Recuperato da una risposta di routing non JSON.",
-      fallbackDocuments: "Fallback — modello di routing non disponibile; ricerca nella knowledge base.",
+      fallbackDocuments:
+        "Fallback — modello di routing non disponibile; ricerca nella knowledge base.",
       fallbackDefault: "Fallback — modello di routing non disponibile.",
     },
   },
@@ -108,7 +114,8 @@ const it: Messages = {
     noTenant: "Questo account non è associato a un tenant.",
     tenantMismatch: "Accesso negato — l'audit grezzo è limitato al tuo tenant.",
     disabled: "L'audit grezzo è disattivato per questo tenant.",
-    expired: "Nessun audit grezzo disponibile per questo turno. Gli audit grezzi scadono 30 minuti dopo il turno.",
+    expired:
+      "Nessun audit grezzo disponibile per questo turno. Gli audit grezzi scadono 30 minuti dopo il turno.",
   },
   presets: {
     canonicalName: "Predefinito (tutti gli strumenti)",
@@ -138,4 +145,3 @@ const it: Messages = {
 };
 
 export default it;
-

@@ -16,7 +16,7 @@ import { STATUS_BY_CODE } from "../http/errors";
 
 export default function createDbRoutes(
   app: DecoratedApp,
-  weaviateService: ConversationPort & TenantPort
+  weaviateService: ConversationPort & TenantPort,
 ) {
   /**
    * Conversation rows are addressed by `:user_id` in the path, which used to be
@@ -27,11 +27,11 @@ export default function createDbRoutes(
   const callerScope = async (
     headers: { authorization?: string } | undefined,
     claimedUserId?: string,
-    action: "read" | "write" = "read"
+    action: "read" | "write" = "read",
   ) =>
     resolveCallerScope(
       { authorization: headers?.authorization, claimedUserId, action },
-      scopeDepsFor(weaviateService)
+      scopeDepsFor(weaviateService),
     );
 
   return app.group("/db", (app) =>
@@ -94,54 +94,60 @@ export default function createDbRoutes(
       })
 
       // ── POST /:user_id/save_tree/:conversation_id ─────────────────────────
-      .post("/:user_id/save_tree/:conversation_id", async ({ params, body, headers: reqHeaders, set }) => {
-        const { user_id, conversation_id } = params;
-        const { title = "Untitled", rebuild = [] } = (body as { title?: string; rebuild?: unknown[] }) ?? {};
+      .post(
+        "/:user_id/save_tree/:conversation_id",
+        async ({ params, body, headers: reqHeaders, set }) => {
+          const { user_id, conversation_id } = params;
+          const { title = "Untitled", rebuild = [] } =
+            (body as { title?: string; rebuild?: unknown[] }) ?? {};
 
-        try {
-          // Guests persist under the showcase tenant, keyed by their device
-          // fingerprint, so history stays isolated per visitor instead of
-          // landing in a "default" tenant no reader ever queries.
-          const scoped = await callerScope(reqHeaders, user_id, "write");
-          if (!scoped.ok) return denialResponse(scoped.denial);
-          const tenantId = scoped.scope.tenantId;
-          if (!tenantId) {
-            set.status = STATUS_BY_CODE.invalid_input;
-            return { error: "User has no associated tenants" };
+          try {
+            // Guests persist under the showcase tenant, keyed by their device
+            // fingerprint, so history stays isolated per visitor instead of
+            // landing in a "default" tenant no reader ever queries.
+            const scoped = await callerScope(reqHeaders, user_id, "write");
+            if (!scoped.ok) return denialResponse(scoped.denial);
+            const tenantId = scoped.scope.tenantId;
+            if (!tenantId) {
+              set.status = STATUS_BY_CODE.invalid_input;
+              return { error: "User has no associated tenants" };
+            }
+
+            await weaviateService.saveTree(
+              conversation_id,
+              scoped.scope.userId,
+              tenantId,
+              title,
+              rebuild,
+            );
+            return { error: "" };
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            console.error("❌ /db save_tree:", msg);
+            set.status = STATUS_BY_CODE.internal;
+            return { error: msg };
           }
-
-          await weaviateService.saveTree(
-            conversation_id,
-            scoped.scope.userId,
-            tenantId,
-            title,
-            rebuild
-          );
-          return { error: "" };
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          console.error("❌ /db save_tree:", msg);
-          set.status = STATUS_BY_CODE.internal;
-          return { error: msg };
-        }
-      })
+        },
+      )
 
       // ── DELETE /:user_id/delete_tree/:conversation_id ─────────────────────
-      .delete("/:user_id/delete_tree/:conversation_id", async ({ params, headers: reqHeaders, set }) => {
-        const { user_id, conversation_id } = params;
+      .delete(
+        "/:user_id/delete_tree/:conversation_id",
+        async ({ params, headers: reqHeaders, set }) => {
+          const { user_id, conversation_id } = params;
 
-        try {
-          const scoped = await callerScope(reqHeaders, user_id, "write");
-          if (!scoped.ok) return denialResponse(scoped.denial);
-          await weaviateService.deleteTree(scoped.scope.userId, conversation_id);
-          return { error: "" };
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          console.error("❌ /db delete_tree:", msg);
-          set.status = STATUS_BY_CODE.internal;
-          return { error: msg };
-        }
-      })
+          try {
+            const scoped = await callerScope(reqHeaders, user_id, "write");
+            if (!scoped.ok) return denialResponse(scoped.denial);
+            await weaviateService.deleteTree(scoped.scope.userId, conversation_id);
+            return { error: "" };
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            console.error("❌ /db delete_tree:", msg);
+            set.status = STATUS_BY_CODE.internal;
+            return { error: msg };
+          }
+        },
+      ),
   );
 }
-

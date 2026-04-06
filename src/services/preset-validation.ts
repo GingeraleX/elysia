@@ -58,8 +58,7 @@ export interface PresetValidationIssue {
 }
 
 export type PresetParseResult =
-  | { ok: true; graph: PresetGraph; issues: [] }
-  | { ok: false; issues: PresetValidationIssue[] };
+  { ok: true; graph: PresetGraph; issues: [] } | { ok: false; issues: PresetValidationIssue[] };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -193,7 +192,7 @@ export function parsePresetGraph(input: unknown): PresetParseResult {
     if (parentOf.has(to)) {
       return fail(
         "multiple_parents",
-        `node "${to}" has more than one parent ("${parentOf.get(to)}" and "${from}")`
+        `node "${to}" has more than one parent ("${parentOf.get(to)}" and "${from}")`,
       );
     }
     parentOf.set(to, from);

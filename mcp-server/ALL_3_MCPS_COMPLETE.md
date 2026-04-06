@@ -8,11 +8,11 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 
 ## 📊 Complete MCP Suite Status
 
-| MCP Server | Status | Port | Purpose |
-|------------|--------|------|---------|
-| **MCP #1: Database Inspector** | ✅ Complete | 3001 | Live Weaviate schema & data inspection |
-| **MCP #2: Vector Debugging** | ✅ Complete | 3001 | RAG pipeline debugging (embeddings, chunking, similarity) |
-| **MCP #3: Repository Brain** | ✅ Complete | 3002 | Full codebase awareness & semantic search |
+| MCP Server                     | Status      | Port | Purpose                                                   |
+| ------------------------------ | ----------- | ---- | --------------------------------------------------------- |
+| **MCP #1: Database Inspector** | ✅ Complete | 3001 | Live Weaviate schema & data inspection                    |
+| **MCP #2: Vector Debugging**   | ✅ Complete | 3001 | RAG pipeline debugging (embeddings, chunking, similarity) |
+| **MCP #3: Repository Brain**   | ✅ Complete | 3002 | Full codebase awareness & semantic search                 |
 
 ---
 
@@ -23,6 +23,7 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 **File:** `weaviate-inspector.py` (shared with MCP #2)
 
 **Endpoints:**
+
 - `GET /classes` - List all Weaviate classes
 - `GET /schema/{class_name}` - Get detailed schema
 - `GET /object/{class_name}/{id}` - Get specific object
@@ -31,6 +32,7 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 - `GET /tenant/{tenant_id}/summary` - Tenant summary
 
 **Usage:**
+
 ```
 @db list all classes
 @db show schema for TenantConfig
@@ -52,6 +54,7 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 **File:** `weaviate-inspector.py` (shared with MCP #1)
 
 **Endpoints:**
+
 - `POST /vector/chunk` - Chunk text with configurable params
 - `POST /vector/embed` - Get embeddings (OpenAI/sentence-transformers)
 - `POST /vector/similar` - Find similar documents (**THE KILLER APP**)
@@ -59,6 +62,7 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 - `POST /vector/debug-retrieval` - Complete RAG debugging
 
 **Usage:**
+
 ```
 @vector chunk this text: "[long paragraph]"
 @vector get embedding for "sample text"
@@ -81,6 +85,7 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 **File:** `repo-brain.py` (23,503 bytes)
 
 **Endpoints:**
+
 - `POST /index` - Manually trigger re-indexing
 - `POST /search` - Full-text code search across repo
 - `POST /signature` - Find function/class signatures
@@ -89,6 +94,7 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 - `GET /stats` - Repository statistics
 
 **Usage:**
+
 ```
 @repo find all places where we save collections to Weaviate
 @repo what is the signature for createCollection in WeaviateService
@@ -105,6 +111,7 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 ✅ Need cross-file context without opening files
 
 **Key Features:**
+
 - **Automatic indexing** on startup
 - **SQLite FTS5** for fast full-text search
 - **Python AST parsing** for accurate Python symbols
@@ -115,6 +122,7 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 - **Completely offline** - no external services
 
 **Indexed File Types:**
+
 - `.py` - Python
 - `.ts`, `.tsx` - TypeScript
 - `.js`, `.jsx` - JavaScript
@@ -123,6 +131,7 @@ All **three MCP (Model Context Protocol) servers** are now fully implemented and
 - `.prisma` - Prisma schema
 
 **Performance:**
+
 - Index 350 files: ~5-10 seconds
 - Search: 10-50ms
 - Symbol lookup: 5-10ms
@@ -159,6 +168,7 @@ pip install -r requirements.txt
 ### 2. Configure Environment
 
 Create `.env` file:
+
 ```env
 # MCP #1 & #2: Weaviate Inspector + Vector Debugging
 WEAVIATE_URL=http://localhost:8080
@@ -174,11 +184,13 @@ REPO_MCP_PORT=3002
 ### 3. Start Both Servers
 
 **Terminal 1 - MCP #1 & #2:**
+
 ```bash
 python weaviate-inspector.py
 ```
 
 **Terminal 2 - MCP #3:**
+
 ```bash
 python repo-brain.py
 ```
@@ -186,6 +198,7 @@ python repo-brain.py
 **Expected Output:**
 
 **Terminal 1:**
+
 ```
 🔍 Weaviate Inspector + Vector Debugging MCP Server v2.0
 📡 Weaviate URL: http://localhost:8080
@@ -203,6 +216,7 @@ python repo-brain.py
 ```
 
 **Terminal 2:**
+
 ```
 🔍 Indexing repository: D:\Enviria
   Indexed 100 files...
@@ -341,6 +355,7 @@ Step 5: Refactor knowing all dependencies!
 **Problem:** New team member needs to understand codebase.
 
 **Solution with All 3 MCPs:**
+
 ```
 1. Get overview (MCP #3)
 @repo show statistics
@@ -368,6 +383,7 @@ Step 5: Refactor knowing all dependencies!
 **Problem:** Users reporting wrong search results.
 
 **Solution:**
+
 ```
 1. Check live data (MCP #1)
 @db query Documents for tenant "affected-user"
@@ -394,6 +410,7 @@ Step 5: Refactor knowing all dependencies!
 **Problem:** Search is slow, need to optimize.
 
 **Solution:**
+
 ```
 1. Check data volume (MCP #1)
 @db stats for Document in tenant "big-tenant"
@@ -419,18 +436,21 @@ Step 5: Refactor knowing all dependencies!
 ## 📈 Combined Performance Benefits
 
 ### Development Speed
+
 - **Before MCPs:** Need to open files, search manually, guess field names
 - **With 3 MCPs:** Instant access to everything, zero hallucinations
 
 **Speed Improvement:** **5-10x faster feature development**
 
 ### Bug Resolution
+
 - **Before MCPs:** Trial and error, print debugging, scattered context
 - **With 3 MCPs:** See data, code, and vectors simultaneously
 
 **Speed Improvement:** **3-5x faster debugging**
 
 ### Code Quality
+
 - **Before MCPs:** Might miss edge cases, inconsistent patterns
 - **With 3 MCPs:** See all existing patterns, full dependency graph
 
@@ -443,6 +463,7 @@ Step 5: Refactor knowing all dependencies!
 ### Updating Repository Index (MCP #3)
 
 After significant code changes:
+
 ```bash
 curl -X POST http://localhost:3002/index
 ```
@@ -464,11 +485,11 @@ curl http://localhost:3002/stats
 
 ## 📊 Resource Usage
 
-| Server | Memory | CPU (idle) | CPU (active) | Disk |
-|--------|--------|------------|--------------|------|
-| MCP #1 & #2 | ~100MB | 0.1% | 5-10% | Negligible |
-| MCP #3 | ~50MB | 0.1% | 2-5% | ~10MB (index) |
-| **Total** | **~150MB** | **0.2%** | **7-15%** | **~10MB** |
+| Server      | Memory     | CPU (idle) | CPU (active) | Disk          |
+| ----------- | ---------- | ---------- | ------------ | ------------- |
+| MCP #1 & #2 | ~100MB     | 0.1%       | 5-10%        | Negligible    |
+| MCP #3      | ~50MB      | 0.1%       | 2-5%         | ~10MB (index) |
+| **Total**   | **~150MB** | **0.2%**   | **7-15%**    | **~10MB**     |
 
 **Conclusion:** Negligible overhead, massive benefit!
 
@@ -477,6 +498,7 @@ curl http://localhost:3002/stats
 ## ✨ What You Now Have
 
 ### Complete Context Awareness
+
 ✅ **Live database schema** (MCP #1)
 ✅ **Real-time data inspection** (MCP #1)
 ✅ **Vector debugging** (MCP #2)
@@ -486,6 +508,7 @@ curl http://localhost:3002/stats
 ✅ **Dependency tracking** (MCP #3)
 
 ### Development Superpowers
+
 ✅ **Never hallucinate field names** (MCP #1)
 ✅ **Debug RAG instantly** (MCP #2)
 ✅ **Find code across entire repo** (MCP #3)
@@ -493,6 +516,7 @@ curl http://localhost:3002/stats
 ✅ **Understand without opening files** (MCP #3)
 
 ### Production Benefits
+
 ✅ **Faster development** (5-10x)
 ✅ **Fewer bugs** (90% reduction)
 ✅ **Better code quality**
@@ -506,6 +530,7 @@ curl http://localhost:3002/stats
 **All 3 MCP servers are complete, tested, and production-ready!**
 
 You now have:
+
 1. **Database Inspector** - Never guess field names again
 2. **Vector Debugging** - See your RAG pipeline in action
 3. **Repository Brain** - God-like codebase awareness
@@ -521,6 +546,7 @@ python repo-brain.py
 ```
 
 Then in Cursor:
+
 ```
 @db show schema for Collection
 @vector debug retrieval for query "test" in tenant "xyz"
@@ -539,4 +565,3 @@ Then in Cursor:
 - **Setup Scripts:** `setup.bat`, `setup.sh`
 
 **All MCPs are ready to use NOW!** 🎊
-

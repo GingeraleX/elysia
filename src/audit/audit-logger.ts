@@ -15,14 +15,12 @@ export interface AuditRecord {
 }
 
 export class AuditLogger {
-  constructor(
-    private sink: (record: AuditRecord) => Promise<void> = async () => {}
-  ) {}
+  constructor(private sink: (record: AuditRecord) => Promise<void> = async () => {}) {}
 
   async logIngestionStart(
     userId: string,
     organizationId: string,
-    fileCount: number
+    fileCount: number,
   ): Promise<void> {
     await this.log({
       event: "ingestion_start",
@@ -38,7 +36,7 @@ export class AuditLogger {
     organizationId: string,
     fileName: string,
     fileId: string,
-    chunkCount: number
+    chunkCount: number,
   ): Promise<void> {
     await this.log({
       event: "file_parsed",
@@ -57,7 +55,7 @@ export class AuditLogger {
     fileId: string,
     fileName: string,
     chunkCount: number,
-    modelName: string
+    modelName: string,
   ): Promise<void> {
     await this.log({
       event: "embedding_processed",
@@ -74,7 +72,7 @@ export class AuditLogger {
     userId: string,
     organizationId: string,
     totalChunks: number,
-    duration: number
+    duration: number,
   ): Promise<void> {
     await this.log({
       event: "ingestion_complete",
@@ -90,7 +88,7 @@ export class AuditLogger {
     userId: string,
     organizationId: string,
     error: string,
-    details?: Record<string, unknown>
+    details?: Record<string, unknown>,
   ): Promise<void> {
     await this.log({
       event: `${event}_error`,
@@ -113,4 +111,3 @@ export class AuditLogger {
     }
   }
 }
-

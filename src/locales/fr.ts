@@ -4,7 +4,8 @@ const fr: Messages = {
   auth: {
     emailPasswordRequired: "L'e-mail et le mot de passe sont requis",
     passwordTooShort: "Le mot de passe doit comporter au moins 6 caractères",
-    passwordMustContainLettersAndNumbers: "Le mot de passe doit contenir des lettres et des chiffres",
+    passwordMustContainLettersAndNumbers:
+      "Le mot de passe doit contenir des lettres et des chiffres",
     userAlreadyExists: "Un utilisateur existe déjà avec cet e-mail",
     registrationSuccessful: "Utilisateur enregistré avec succès",
     registrationFailed: "Échec de l'inscription. Veuillez réessayer.",
@@ -13,7 +14,8 @@ const fr: Messages = {
     userHasNoTenants: "L'utilisateur n'a pas de locataires",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
     accountPending: "This account is awaiting super-admin approval.",
-    accountRejected: "Ce compte n'a pas été approuvé. Contactez l'administrateur si vous pensez qu'il s'agit d'une erreur.",
+    accountRejected:
+      "Ce compte n'a pas été approuvé. Contactez l'administrateur si vous pensez qu'il s'agit d'une erreur.",
   },
   validation: {
     missingRequiredFields: "Champs obligatoires manquants",
@@ -52,11 +54,13 @@ const fr: Messages = {
     userIdQueryRequired: "user_id et query sont obligatoires",
     missingApiKey:
       "Aucune clé API configurée pour le fournisseur **{provider}**.\n\nAjoute ta clé API dans **Paramètres → Configuration IA**, puis réessaie.",
-    searchFailed: "⚠ Échec de la recherche dans la collection \"{collection}\" : {error}",
+    searchFailed: '⚠ Échec de la recherche dans la collection "{collection}" : {error}',
     reasoningAggregated: "{records} enregistrement(s) agrégé(s).",
-    reasoningVisualized: "{records} enregistrement(s) visualisé(s) depuis {collections} collection(s).",
+    reasoningVisualized:
+      "{records} enregistrement(s) visualisé(s) depuis {collections} collection(s).",
     reasoningRetrievedAs: "{records} enregistrement(s) récupéré(s) en tant que {type}.",
-    reasoningRetrieved: "{records} enregistrement(s) récupéré(s) depuis {collections} collection(s).",
+    reasoningRetrieved:
+      "{records} enregistrement(s) récupéré(s) depuis {collections} collection(s).",
     reasoningWebSearched: "Recherche web pour « {query} » — {results} résultat(s).",
     reasoningWebNone: "Recherche web pour « {query} » — aucun résultat.",
     webSearchFailed: "⚠ Échec de la recherche web : {error}",
@@ -67,10 +71,13 @@ const fr: Messages = {
     suggestionOverview: "Peux-tu me montrer un aperçu des données disponibles ?",
     suggestionAnalysis: "Quel type d'analyse peux-tu effectuer ?",
     respondInLanguage: "Réponds en {language}.",
-    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
-    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    guestLimitReached:
+      "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked:
+      "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "Le modèle n'a pas répondu à temps. Veuillez réessayer.",
-    streamCutShort: "Le modèle a cessé de répondre à temps, cette réponse est peut-être incomplète.",
+    streamCutShort:
+      "Le modèle a cessé de répondre à temps, cette réponse est peut-être incomplète.",
   },
   graph: {
     root: "Racine",
@@ -96,9 +103,11 @@ const fr: Messages = {
       identityGreeting: "Identité ou salutation — aucune récupération nécessaire.",
       conversationalMeta: "Demande conversationnelle ou méta — aucune récupération nécessaire.",
       explicitWeb: "Demande explicite de recherche sur internet.",
-      internalBusinessData: "Question sur les données métier — recherche dans la base de connaissances.",
+      internalBusinessData:
+        "Question sur les données métier — recherche dans la base de connaissances.",
       recoveredNonJson: "Récupéré à partir d'une réponse de routage non JSON.",
-      fallbackDocuments: "Repli — modèle de routage indisponible ; recherche dans la base de connaissances.",
+      fallbackDocuments:
+        "Repli — modèle de routage indisponible ; recherche dans la base de connaissances.",
       fallbackDefault: "Repli — modèle de routage indisponible.",
     },
   },
@@ -108,7 +117,8 @@ const fr: Messages = {
     noTenant: "Ce compte n'est rattaché à aucun tenant.",
     tenantMismatch: "Accès refusé — l'audit brut est limité à votre propre tenant.",
     disabled: "L'audit brut est désactivé pour ce tenant.",
-    expired: "Aucun audit brut disponible pour ce tour. Les audits bruts expirent 30 minutes après le tour.",
+    expired:
+      "Aucun audit brut disponible pour ce tour. Les audits bruts expirent 30 minutes après le tour.",
   },
   presets: {
     canonicalName: "Par défaut (tous les outils)",
@@ -138,4 +148,3 @@ const fr: Messages = {
 };
 
 export default fr;
-

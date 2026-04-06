@@ -52,11 +52,7 @@ export function getMessage(locale: Locale, key: string): string {
     return typeof current === "string" ? current : undefined;
   };
 
-  return (
-    resolve(translations[locale] ?? translations.en) ??
-    resolve(translations.en) ??
-    key
-  );
+  return resolve(translations[locale] ?? translations.en) ?? resolve(translations.en) ?? key;
 }
 
 /** Return the full Messages object for a locale (falls back to English). */
@@ -82,4 +78,3 @@ export function detectLocale(acceptLanguage?: string): Locale {
   if (lower.includes("it")) return "it";
   return "en";
 }
-

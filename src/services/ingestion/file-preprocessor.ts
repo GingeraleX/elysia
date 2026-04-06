@@ -23,29 +23,29 @@ import { join } from "node:path";
 import { plog, fmtBytes, b64Bytes, logInfo } from "../pipeline-logger";
 
 export interface RawFilePayload {
-  filename:    string;
+  filename: string;
   content_b64: string;
-  mime_type:   string;
+  mime_type: string;
 }
 
 // ─── MIME type guesser (backend) ────────────────────────────────────────────
 // Used when the frontend sends an unknown or empty MIME type.
 
 const EXT_TO_MIME: Record<string, string> = {
-  pdf:  "application/pdf",
+  pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  doc:  "application/msword",
+  doc: "application/msword",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  xls:  "application/vnd.ms-excel",
-  csv:  "text/csv",
-  txt:  "text/plain",
-  md:   "text/markdown",
+  xls: "application/vnd.ms-excel",
+  csv: "text/csv",
+  txt: "text/plain",
+  md: "text/markdown",
   json: "application/json",
-  png:  "image/png",
-  jpg:  "image/jpeg",
+  png: "image/png",
+  jpg: "image/jpeg",
   jpeg: "image/jpeg",
   webp: "image/webp",
-  gif:  "image/gif",
+  gif: "image/gif",
 };
 
 export function normalizeMime(mime: string, filename: string): string {
@@ -66,9 +66,9 @@ export function normalizeMime(mime: string, filename: string): string {
  */
 export async function preprocessFile(
   file: RawFilePayload,
-  mode: "cloud" | "local" = "local"
+  mode: "cloud" | "local" = "local",
 ): Promise<RawFilePayload[]> {
-  const mime  = normalizeMime(file.mime_type, file.filename);
+  const mime = normalizeMime(file.mime_type, file.filename);
   const lower = file.filename.toLowerCase();
   const normalized = { ...file, mime_type: mime };
   const sizeHint = fmtBytes(b64Bytes(file.content_b64));
@@ -88,7 +88,7 @@ export async function preprocessFile(
       file: file.filename,
       path: "pdf→local",
       pages: result.length,
-      outputMimes: [...new Set(result.map(r => r.mime_type))].join("+"),
+      outputMimes: [...new Set(result.map((r) => r.mime_type))].join("+"),
     });
     return result;
   }
@@ -134,8 +134,14 @@ export async function preprocessFile(
 // PDFParse ends up as undefined. createRequire bypasses this and returns
 // the raw CJS exports { PDFParse, VerbosityLevel, … } directly.
 
-interface PdfPageText { text?: string }
-interface PdfTextResult { text?: string; total?: number; pages?: PdfPageText[] }
+interface PdfPageText {
+  text?: string;
+}
+interface PdfTextResult {
+  text?: string;
+  total?: number;
+  pages?: PdfPageText[];
+}
 interface PdfParserInstance {
   getText(opts: { pageJoiner: string }): Promise<PdfTextResult>;
   destroy(): Promise<void>;
@@ -146,7 +152,10 @@ type PdfParserCtor = new (opts: {
   disableFontFace: boolean;
 }) => PdfParserInstance;
 
-async function loadPdfParseV2(): Promise<{ PDFParse: PdfParserCtor; VerbosityLevel: { ERRORS?: number } } | null> {
+async function loadPdfParseV2(): Promise<{
+  PDFParse: PdfParserCtor;
+  VerbosityLevel: { ERRORS?: number };
+} | null> {
   try {
     const { createRequire } = await import("module");
     const _require = createRequire(import.meta.url);
@@ -162,11 +171,20 @@ async function loadPdfParseV2(): Promise<{ PDFParse: PdfParserCtor; VerbosityLev
   }
 }
 
-async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local"): Promise<RawFilePayload[]> {
+async function extractPdf(
+  file: RawFilePayload,
+  mode: "cloud" | "local" = "local",
+): Promise<RawFilePayload[]> {
   const pdfLib = await loadPdfParseV2();
   if (!pdfLib) {
-    console.warn(`[FilePreprocessor] pdf-parse not available — sending raw PDF for ${file.filename}`);
-    plog("PDF_DECISION", { file: file.filename, path: "raw_fallback", reason: "pdf-parse unavailable" }, "warn");
+    console.warn(
+      `[FilePreprocessor] pdf-parse not available — sending raw PDF for ${file.filename}`,
+    );
+    plog(
+      "PDF_DECISION",
+      { file: file.filename, path: "raw_fallback", reason: "pdf-parse unavailable" },
+      "warn",
+    );
     return [file];
   }
 
@@ -177,8 +195,8 @@ async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local
 
     // v2: data is passed to the constructor, not to a separate call
     const parser = new PDFParse({
-      data:            buffer,
-      verbosity:       VerbosityLevel.ERRORS ?? 0,
+      data: buffer,
+      verbosity: VerbosityLevel.ERRORS ?? 0,
       disableFontFace: true,
     });
 
@@ -227,11 +245,17 @@ async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local
             const reason = isLowDensity
               ? `low text density (${charDensity.toFixed(0)} chars/page)`
               : "no text layer";
-            logInfo(`[FilePreprocessor] ${file.filename}: ${reason} — converted to ${images.length} image(s) via pdftoppm`);
+            logInfo(
+              `[FilePreprocessor] ${file.filename}: ${reason} — converted to ${images.length} image(s) via pdftoppm`,
+            );
             plog("PDF_IMAGES", { file: file.filename, images: images.length, reason });
             return images;
           }
-          plog("PDF_IMAGES", { file: file.filename, images: 0, reason: "pdftoppm returned 0 pages" }, "warn");
+          plog(
+            "PDF_IMAGES",
+            { file: file.filename, images: 0, reason: "pdftoppm returned 0 pages" },
+            "warn",
+          );
         } else {
           // OCR slot :8083 is down — cannot convert to images.
           // If we have ANY text (even low density), send it to the text LLM.
@@ -239,28 +263,45 @@ async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local
           if (fullText && fullText.length >= 10) {
             console.warn(
               `[FilePreprocessor] ${file.filename}: OCR down, using low-density text ` +
-              `(${charDensity.toFixed(0)} chars/page) as best available fallback`
+                `(${charDensity.toFixed(0)} chars/page) as best available fallback`,
             );
             const chunks = chunkText(fullText, 4000);
             const total = chunks.length;
-            plog("OCR_FALLBACK", { file: file.filename, reason: "ocr_slot_down_but_text_exists", chunks: total, charDensity: charDensity.toFixed(0) }, "warn");
+            plog(
+              "OCR_FALLBACK",
+              {
+                file: file.filename,
+                reason: "ocr_slot_down_but_text_exists",
+                chunks: total,
+                charDensity: charDensity.toFixed(0),
+              },
+              "warn",
+            );
             return chunks.map((chunk, i) => ({
-              filename:    total > 1 ? `${file.filename} (Page ${i + 1}/${total})` : file.filename,
+              filename: total > 1 ? `${file.filename} (Page ${i + 1}/${total})` : file.filename,
               content_b64: Buffer.from(chunk.trim()).toString("base64"),
-              mime_type:   "text/plain",
+              mime_type: "text/plain",
             }));
           }
           // Truly no text layer AND OCR down → raw PDF is last resort (expect 0 records)
           console.warn(
             `[FilePreprocessor] ${file.filename}: no text layer + OCR down — ` +
-            `raw fallback (expect 0 records; start Ingest mode to fix)`
+              `raw fallback (expect 0 records; start Ingest mode to fix)`,
           );
-          plog("OCR_FALLBACK", { file: file.filename, reason: "no_text_and_ocr_down_raw_fallback" }, "warn");
+          plog(
+            "OCR_FALLBACK",
+            { file: file.filename, reason: "no_text_and_ocr_down_raw_fallback" },
+            "warn",
+          );
           return [file];
         }
       }
       console.warn(`[FilePreprocessor] ${file.filename}: no text layer — falling back to raw PDF`);
-      plog("PDF_DECISION", { file: file.filename, path: "raw_fallback", reason: "no_text_layer_cloud_mode" }, "warn");
+      plog(
+        "PDF_DECISION",
+        { file: file.filename, path: "raw_fallback", reason: "no_text_layer_cloud_mode" },
+        "warn",
+      );
       return [file];
     }
 
@@ -273,9 +314,9 @@ async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local
       const total = pageTexts.length;
       plog("PDF_TEXT", { file: file.filename, path: "per_page", pages: total });
       return pageTexts.map((text: string, i: number) => ({
-        filename:    total > 1 ? `${file.filename} (Page ${i + 1}/${total})` : file.filename,
+        filename: total > 1 ? `${file.filename} (Page ${i + 1}/${total})` : file.filename,
         content_b64: Buffer.from(text).toString("base64"),
-        mime_type:   "text/plain",
+        mime_type: "text/plain",
       }));
     }
 
@@ -283,18 +324,26 @@ async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local
     const pageSplit = fullText.split(/\f/).filter((t) => t.trim().length > 0);
     const chunks = pageSplit.length > 1 ? pageSplit : chunkText(fullText, 4000);
     const total2 = chunks.length;
-    plog("PDF_TEXT", { file: file.filename, path: "chunked", chunks: total2, fullTextLen: fullText.length });
+    plog("PDF_TEXT", {
+      file: file.filename,
+      path: "chunked",
+      chunks: total2,
+      fullTextLen: fullText.length,
+    });
     return chunks.map((chunk, i) => ({
-      filename:    total2 > 1 ? `${file.filename} (Page ${i + 1}/${total2})` : file.filename,
+      filename: total2 > 1 ? `${file.filename} (Page ${i + 1}/${total2})` : file.filename,
       content_b64: Buffer.from(chunk.trim()).toString("base64"),
-      mime_type:   "text/plain",
+      mime_type: "text/plain",
     }));
-
   } catch (e: unknown) {
     console.warn(
-      `[FilePreprocessor] PDF extraction failed for ${file.filename}: ${(e as Error).message} — sending raw`
+      `[FilePreprocessor] PDF extraction failed for ${file.filename}: ${(e as Error).message} — sending raw`,
     );
-    plog("PDF_DECISION", { file: file.filename, path: "exception_raw_fallback", error: (e as Error).message }, "error");
+    plog(
+      "PDF_DECISION",
+      { file: file.filename, path: "exception_raw_fallback", error: (e as Error).message },
+      "error",
+    );
     // On exception, try image conversion as fallback for local mode
     if (mode === "local") {
       const images = convertPdfToImages(file);
@@ -316,33 +365,37 @@ async function extractPdf(file: RawFilePayload, mode: "cloud" | "local" = "local
 
 function convertPdfToImages(file: RawFilePayload): RawFilePayload[] {
   try {
-    const dir    = tmpdir();
-    const ts     = Date.now();
-    const inPdf  = join(dir, `ea_pdf_${ts}.pdf`);
+    const dir = tmpdir();
+    const ts = Date.now();
+    const inPdf = join(dir, `ea_pdf_${ts}.pdf`);
     const outPfx = join(dir, `ea_img_${ts}`);
 
     writeFileSync(inPdf, Buffer.from(file.content_b64, "base64"));
 
     // -jpeg: output JPEG | -r 120: 120 DPI (readable + manageable size)
     const result = spawnSync("pdftoppm", ["-jpeg", "-r", "120", inPdf, outPfx], {
-      timeout: 60_000,   // 60s hard cap — even huge PDFs should render within this
-      stdio:   "ignore",
+      timeout: 60_000, // 60s hard cap — even huge PDFs should render within this
+      stdio: "ignore",
     });
 
     // Clean up input regardless of result
-    try { unlinkSync(inPdf); } catch { /* ok */ }
+    try {
+      unlinkSync(inPdf);
+    } catch {
+      /* ok */
+    }
 
-    if (result.status !== 0) return [];  // pdftoppm not available or failed
+    if (result.status !== 0) return []; // pdftoppm not available or failed
 
     // Collect JPEG files named <outPfx>-NN.jpg (sorted = page order)
     const prefix = `ea_img_${ts}`;
     const pageFiles = readdirSync(dir)
-      .filter(f => f.startsWith(prefix) && f.endsWith(".jpg"))
+      .filter((f) => f.startsWith(prefix) && f.endsWith(".jpg"))
       .sort();
 
     if (pageFiles.length === 0) return [];
 
-    const total  = pageFiles.length;
+    const total = pageFiles.length;
     const pages: RawFilePayload[] = [];
 
     for (let i = 0; i < pageFiles.length; i++) {
@@ -350,22 +403,25 @@ function convertPdfToImages(file: RawFilePayload): RawFilePayload[] {
       try {
         const data = readFileSync(p);
         pages.push({
-          filename:    total > 1
-            ? `${file.filename} (Page ${i + 1}/${total})`
-            : file.filename,
+          filename: total > 1 ? `${file.filename} (Page ${i + 1}/${total})` : file.filename,
           content_b64: data.toString("base64"),
-          mime_type:   "image/jpeg",
+          mime_type: "image/jpeg",
         });
-        try { unlinkSync(p); } catch { /* ok */ }
-      } catch { /* skip unreadable page */ }
+        try {
+          unlinkSync(p);
+        } catch {
+          /* ok */
+        }
+      } catch {
+        /* skip unreadable page */
+      }
     }
 
     return pages;
   } catch {
-    return [];  // pdftoppm not installed or any other error
+    return []; // pdftoppm not installed or any other error
   }
 }
-
 
 // ─── DOCX via mammoth ────────────────────────────────────────────────────────
 
@@ -373,32 +429,37 @@ async function extractDocx(file: RawFilePayload): Promise<RawFilePayload[]> {
   plog("DOCX_START", { file: file.filename, size: fmtBytes(b64Bytes(file.content_b64)) });
   try {
     const mammoth = await import("mammoth");
-    const buffer  = Buffer.from(file.content_b64, "base64");
-    const result  = await mammoth.extractRawText({ buffer });
-    const text    = result.value?.trim() ?? "";
+    const buffer = Buffer.from(file.content_b64, "base64");
+    const result = await mammoth.extractRawText({ buffer });
+    const text = result.value?.trim() ?? "";
 
     if (!text || text.length < 10) {
       console.warn(`[FilePreprocessor] DOCX ${file.filename}: empty text extraction`);
-      plog("DOCX_DONE", { file: file.filename, path: "raw_fallback", textLen: text.length }, "warn");
+      plog(
+        "DOCX_DONE",
+        { file: file.filename, path: "raw_fallback", textLen: text.length },
+        "warn",
+      );
       return [file];
     }
 
     const chunks = chunkText(text, 6000);
-    const total  = chunks.length;
+    const total = chunks.length;
     plog("DOCX_DONE", { file: file.filename, textLen: text.length, chunks: total });
     return chunks.map((chunk, i) => ({
-      filename:    total > 1
-        ? `${file.filename} (part ${i + 1}/${total})`
-        : file.filename,
+      filename: total > 1 ? `${file.filename} (part ${i + 1}/${total})` : file.filename,
       content_b64: Buffer.from(chunk.trim()).toString("base64"),
-      mime_type:   "text/plain",
+      mime_type: "text/plain",
     }));
-
   } catch (e: unknown) {
     console.warn(
-      `[FilePreprocessor] DOCX extraction failed for ${file.filename}: ${(e as Error).message} — sending raw`
+      `[FilePreprocessor] DOCX extraction failed for ${file.filename}: ${(e as Error).message} — sending raw`,
     );
-    plog("DOCX_DONE", { file: file.filename, path: "exception_raw_fallback", error: (e as Error).message }, "error");
+    plog(
+      "DOCX_DONE",
+      { file: file.filename, path: "exception_raw_fallback", error: (e as Error).message },
+      "error",
+    );
     return [file];
   }
 }
@@ -408,8 +469,8 @@ async function extractDocx(file: RawFilePayload): Promise<RawFilePayload[]> {
 async function extractXlsx(file: RawFilePayload): Promise<RawFilePayload[]> {
   plog("XLSX_START", { file: file.filename, size: fmtBytes(b64Bytes(file.content_b64)) });
   try {
-    const XLSX     = await import("xlsx");
-    const buffer   = Buffer.from(file.content_b64, "base64");
+    const XLSX = await import("xlsx");
+    const buffer = Buffer.from(file.content_b64, "base64");
     const workbook = XLSX.read(buffer, { type: "buffer" });
 
     const results: RawFilePayload[] = [];
@@ -419,20 +480,27 @@ async function extractXlsx(file: RawFilePayload): Promise<RawFilePayload[]> {
       const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false });
       if (!csv.trim()) continue;
       results.push({
-        filename:    `${file.filename} — Sheet: ${sheetName}`,
+        filename: `${file.filename} — Sheet: ${sheetName}`,
         content_b64: Buffer.from(csv).toString("base64"),
-        mime_type:   "text/csv",
+        mime_type: "text/csv",
       });
     }
 
-    plog("XLSX_DONE", { file: file.filename, sheets: workbook.SheetNames.length, outputSheets: results.length });
+    plog("XLSX_DONE", {
+      file: file.filename,
+      sheets: workbook.SheetNames.length,
+      outputSheets: results.length,
+    });
     return results.length > 0 ? results : [file];
-
   } catch (e: unknown) {
     console.warn(
-      `[FilePreprocessor] XLSX extraction failed for ${file.filename}: ${(e as Error).message} — sending raw`
+      `[FilePreprocessor] XLSX extraction failed for ${file.filename}: ${(e as Error).message} — sending raw`,
     );
-    plog("XLSX_DONE", { file: file.filename, path: "exception_raw_fallback", error: (e as Error).message }, "error");
+    plog(
+      "XLSX_DONE",
+      { file: file.filename, path: "exception_raw_fallback", error: (e as Error).message },
+      "error",
+    );
     return [file];
   }
 }
@@ -441,9 +509,9 @@ async function extractXlsx(file: RawFilePayload): Promise<RawFilePayload[]> {
 // Prefer paragraph boundaries; fall back to hard-split at maxChars.
 
 function chunkText(text: string, maxChars: number): string[] {
-  const paras   = text.split(/\n\n+/);
+  const paras = text.split(/\n\n+/);
   const chunks: string[] = [];
-  let current   = "";
+  let current = "";
 
   for (const para of paras) {
     if (current.length + para.length + 2 > maxChars && current.length > 0) {
@@ -456,4 +524,3 @@ function chunkText(text: string, maxChars: number): string[] {
   if (current.trim()) chunks.push(current.trim());
   return chunks.filter((c) => c.length > 0);
 }
-

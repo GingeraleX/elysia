@@ -31,8 +31,7 @@ const USERS = [
   { id: "pending", role: "MEMBER", status: "PENDING", tenantId: TENANT_A },
 ];
 
-const findUser = (id: string) =>
-  USERS.find((u) => u.id === id) ?? null;
+const findUser = (id: string) => USERS.find((u) => u.id === id) ?? null;
 
 // ── prisma mock (routes and the scope guard both read the user row) ──────────
 void mock.module("../../src/services/prisma", () => ({
@@ -132,12 +131,7 @@ function fakeService(options: FakeOptions = {}) {
       record("loadTree", [userId, conversationId]);
       return [{ role: "user", content: "hi" }];
     },
-    saveTree: async (
-      conversationId: string,
-      userId: string,
-      tenantId: string,
-      title: string
-    ) => {
+    saveTree: async (conversationId: string, userId: string, tenantId: string, title: string) => {
       record("saveTree", [conversationId, userId, tenantId, title]);
       return true;
     },
@@ -239,14 +233,14 @@ const post = (
   app: DecoratedApp,
   path: string,
   body: unknown,
-  headers: Record<string, string> = {}
+  headers: Record<string, string> = {},
 ) =>
   app.handle(
     new Request(`http://test.local${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(body),
-    })
+    }),
   );
 
 const drop = (app: DecoratedApp, path: string, headers: Record<string, string> = {}) =>
@@ -302,7 +296,7 @@ describe("GET /collections/:user_id/get_object/:collection_name/:uuid", () => {
     const res = await get(
       app,
       "/collections/user-a/get_object/Secrets/abc",
-      bearer(await token("user-a"))
+      bearer(await token("user-a")),
     );
     expect(res.status).toBe(404);
     expect(calls.some((c) => c.method === "getObjectById")).toBe(false);
@@ -314,7 +308,7 @@ describe("GET /collections/:user_id/get_object/:collection_name/:uuid", () => {
     const res = await get(
       app,
       "/collections/user-a/get_object/Invoices/abc",
-      bearer(await token("user-a"))
+      bearer(await token("user-a")),
     );
     expect(res.status).toBe(200);
     expect(calls.some((c) => c.method === "getObjectById")).toBe(true);
@@ -329,7 +323,7 @@ describe("POST /collections/:user_id/view/:collection_name", () => {
       app,
       "/collections/user-a/view/Secrets",
       { page_size: 5 },
-      bearer(await token("user-a"))
+      bearer(await token("user-a")),
     );
     expect(res.status).toBe(404);
   });
@@ -349,7 +343,7 @@ describe("metadata routes", () => {
     const res = await get(
       app,
       "/collections/user-a/metadata/Secrets",
-      bearer(await token("user-a"))
+      bearer(await token("user-a")),
     );
     expect(res.status).toBe(404);
     expect(calls.some((c) => c.method === "getCollectionMetadata")).toBe(false);
@@ -363,7 +357,7 @@ describe("metadata routes", () => {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...bearer(await token("user-a")) },
         body: JSON.stringify({ summary: "hijacked" }),
-      })
+      }),
     );
     expect(res.status).toBe(404);
     expect(calls.some((c) => c.method === "updateCollectionMetadata")).toBe(false);
@@ -377,7 +371,7 @@ describe("metadata routes", () => {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...bearer(await token("user-a")) },
         body: JSON.stringify({ summary: "ok" }),
-      })
+      }),
     );
     expect(res.status).toBe(200);
     expect(calls.some((c) => c.method === "updateCollectionMetadata")).toBe(true);
@@ -391,7 +385,7 @@ describe("metadata routes", () => {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...bearer(await token("pending")) },
         body: JSON.stringify({ summary: "x" }),
-      })
+      }),
     );
     expect(res.status).toBe(403);
   });
@@ -417,11 +411,7 @@ describe("/db conversation routes", () => {
   it("🔒 CRITICAL: a member cannot read another user's conversation", async () => {
     const { service, calls } = fakeService();
     const app = appWith(dbRoutes, service);
-    const res = await get(
-      app,
-      "/db/user-b/load_tree/conv-1",
-      bearer(await token("user-a"))
-    );
+    const res = await get(app, "/db/user-b/load_tree/conv-1", bearer(await token("user-a")));
     expect(res.status).toBe(403);
     expect(calls.some((c) => c.method === "loadTree")).toBe(false);
   });
@@ -439,10 +429,7 @@ describe("/db conversation routes", () => {
     const app = appWith(dbRoutes, service);
     const res = await get(app, "/db/guest-fp/saved_trees");
     expect(res.status).toBe(200);
-    expect(calls.find((c) => c.method === "getSavedTrees")?.args).toEqual([
-      "guest-fp",
-      SHOWCASE,
-    ]);
+    expect(calls.find((c) => c.method === "getSavedTrees")?.args).toEqual(["guest-fp", SHOWCASE]);
   });
 
   it("saves under the caller's tenant, ignoring a body that names another user", async () => {
@@ -452,7 +439,7 @@ describe("/db conversation routes", () => {
       app,
       "/db/user-a/save_tree/conv-2",
       { title: "T", rebuild: [] },
-      bearer(await token("user-a"))
+      bearer(await token("user-a")),
     );
     expect(res.status).toBe(200);
     expect(calls.find((c) => c.method === "saveTree")?.args).toEqual([
@@ -494,7 +481,7 @@ describe("feedback writes", () => {
       app,
       "/feedback/add",
       { user_id: "user-b", conversation_id: "c", query_id: "q", feedback: 1 },
-      bearer(await token("user-a"))
+      bearer(await token("user-a")),
     );
     expect(res.status).toBe(403);
     expect(calls.some((c) => c.method === "saveFeedback")).toBe(false);
@@ -511,7 +498,7 @@ describe("feedback writes", () => {
     });
     expect(res.status).toBe(200);
     expect(
-      (calls.find((c) => c.method === "saveFeedback")?.args[0] as { user_id: string }).user_id
+      (calls.find((c) => c.method === "saveFeedback")?.args[0] as { user_id: string }).user_id,
     ).toBe("guest-fp");
   });
 });
@@ -528,11 +515,7 @@ describe("presets", () => {
   it("🔒 CRITICAL: a member cannot ask for another tenant's presets", async () => {
     const { service, calls } = fakeService();
     const app = appWith(presetsRoutes, service);
-    const res = await get(
-      app,
-      `/presets/?tenant_id=${TENANT_B}`,
-      bearer(await token("user-a"))
-    );
+    const res = await get(app, `/presets/?tenant_id=${TENANT_B}`, bearer(await token("user-a")));
     expect(res.status).toBe(403);
     const body = (await res.json()) as { error: string };
     expect(body.error).toBe("tenant_mismatch");
@@ -552,9 +535,7 @@ describe("/audit/raw", () => {
   });
 
   it("🔒 CRITICAL: another tenant's audit reads as expired, not as content", async () => {
-    const { recordRawAudit, resetRawAuditBuffer } = await import(
-      "../../src/services/raw-audit"
-    );
+    const { recordRawAudit, resetRawAuditBuffer } = await import("../../src/services/raw-audit");
     resetRawAuditBuffer();
     recordRawAudit({
       tenantId: TENANT_A,
@@ -582,7 +563,7 @@ describe("/audit/raw", () => {
     const forgedOwner = await get(
       app,
       `/audit/raw/q-a?tenant_id=${TENANT_A}`,
-      bearer(await token("user-b", "OWNER"))
+      bearer(await token("user-b", "OWNER")),
     );
     // The claim says OWNER; the PostgreSQL row says MEMBER.
     expect([403, 404]).toContain(forgedOwner.status);
@@ -590,9 +571,7 @@ describe("/audit/raw", () => {
   });
 
   it("lets a real OWNER read another tenant explicitly", async () => {
-    const { recordRawAudit, resetRawAuditBuffer } = await import(
-      "../../src/services/raw-audit"
-    );
+    const { recordRawAudit, resetRawAuditBuffer } = await import("../../src/services/raw-audit");
     resetRawAuditBuffer();
     recordRawAudit({
       tenantId: TENANT_A,
@@ -612,7 +591,7 @@ describe("/audit/raw", () => {
     const res = await get(
       app,
       `/audit/raw/q-owner?tenant_id=${TENANT_A}`,
-      bearer(await token("owner", "OWNER"))
+      bearer(await token("owner", "OWNER")),
     );
     expect(res.status).toBe(200);
     resetRawAuditBuffer();
@@ -631,11 +610,8 @@ describe("/audit/raw", () => {
 // purpose: reaching that 400 means the guard let the caller through, and it
 // keeps the ingestion pipeline — and the embedding model — out of the test.
 describe("POST /api/import/start", () => {
-  const start = (
-    app: DecoratedApp,
-    body: unknown,
-    headers: Record<string, string> = {}
-  ) => post(app, "/api/import/start", body, headers);
+  const start = (app: DecoratedApp, body: unknown, headers: Record<string, string> = {}) =>
+    post(app, "/api/import/start", body, headers);
 
   it("🔒 CRITICAL: refuses a guest who names an account", async () => {
     const { service, calls } = fakeService();
@@ -658,7 +634,7 @@ describe("POST /api/import/start", () => {
     const res = await start(
       app,
       { user_id: "user-b", collection_name: "Probe", data_records: [] },
-      bearer(await token("user-a"))
+      bearer(await token("user-a")),
     );
     expect(res.status).toBe(403);
     expect(calls.some((c) => c.method === "createCollectionMetadata")).toBe(false);
@@ -670,7 +646,7 @@ describe("POST /api/import/start", () => {
     const res = await start(
       app,
       { tenant_id: TENANT_B, collection_name: "Probe", data_records: [] },
-      bearer(await token("user-a"))
+      bearer(await token("user-a")),
     );
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe("tenant_mismatch");
@@ -683,7 +659,7 @@ describe("POST /api/import/start", () => {
     const res = await start(
       app,
       { tenant_id: TENANT_A, collection_name: "Probe", data_records: [] },
-      bearer(await token("pending"))
+      bearer(await token("pending")),
     );
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe("forbidden");
@@ -695,7 +671,7 @@ describe("POST /api/import/start", () => {
     const res = await start(
       app,
       { user_id: "user-a", tenant_id: TENANT_A, collection_name: "Probe", data_records: [] },
-      bearer(await token("user-a"))
+      bearer(await token("user-a")),
     );
     // Past the guard, stopped by validation: the guard's answer was "allowed".
     expect(res.status).toBe(400);
@@ -723,7 +699,7 @@ describe("POST /api/import/start", () => {
     const res = await start(
       app,
       { user_id: "user-b", tenant_id: TENANT_B, collection_name: "Probe", data_records: [] },
-      bearer(await token("owner", "OWNER"))
+      bearer(await token("owner", "OWNER")),
     );
     expect(res.status).toBe(400);
   });

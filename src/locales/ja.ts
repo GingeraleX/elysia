@@ -13,7 +13,8 @@ const ja: Messages = {
     userHasNoTenants: "ユーザーにテナントがありません",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
     accountPending: "This account is awaiting super-admin approval.",
-    accountRejected: "このアカウントは承認されませんでした。誤りだと思われる場合は管理者に連絡してください。",
+    accountRejected:
+      "このアカウントは承認されませんでした。誤りだと思われる場合は管理者に連絡してください。",
   },
   validation: {
     missingRequiredFields: "必須フィールドが不足しています",
@@ -54,7 +55,7 @@ const ja: Messages = {
     userIdQueryRequired: "user_id and query are required",
     missingApiKey:
       "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
-    searchFailed: "⚠ Search failed for collection \"{collection}\": {error}",
+    searchFailed: '⚠ Search failed for collection "{collection}": {error}',
     reasoningAggregated: "Aggregated {records} record(s).",
     reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
     reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
@@ -69,8 +70,10 @@ const ja: Messages = {
     suggestionOverview: "Can you show me an overview of the available data?",
     suggestionAnalysis: "What kind of analysis can you perform?",
     respondInLanguage: "Respond in {language}.",
-    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
-    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    guestLimitReached:
+      "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked:
+      "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "モデルが時間内に応答しませんでした。もう一度お試しください。",
     streamCutShort: "モデルが時間内に応答を打ち切ったため、この回答は不完全な可能性があります。",
   },
@@ -100,7 +103,8 @@ const ja: Messages = {
       explicitWeb: "明示的なインターネット検索の要求です。",
       internalBusinessData: "業務データに関する質問のため、ナレッジベースを検索します。",
       recoveredNonJson: "JSON以外のルーティング回答から復元しました。",
-      fallbackDocuments: "フォールバック — ルーティングモデルを利用できないため、ナレッジベースを検索します。",
+      fallbackDocuments:
+        "フォールバック — ルーティングモデルを利用できないため、ナレッジベースを検索します。",
       fallbackDefault: "フォールバック — ルーティングモデルを利用できません。",
     },
   },
@@ -140,4 +144,3 @@ const ja: Messages = {
 };
 
 export default ja;
-

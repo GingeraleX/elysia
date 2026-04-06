@@ -20,12 +20,7 @@ import { logInfo } from "../pipeline-logger";
 
 /** Which GPU stack `start_agents.sh` was last asked to bring up. */
 export type StackMode =
-  | "conversation"
-  | "ingestion"
-  | "ingestion-full"
-  | "ocr-solo"
-  | "big_brain"
-  | "flash";
+  "conversation" | "ingestion" | "ingestion-full" | "ocr-solo" | "big_brain" | "flash";
 
 /** The three llama-server slots, each with a fixed port. */
 export type SlotKey = "flash" | "brain" | "ocr";
@@ -81,8 +76,7 @@ const DEFAULT_SLOTS: Record<SlotKey, string> = {
  */
 export function resolveEnvLocalPath(): string | null {
   if (process.env.AGENTS_ENV_FILE) return process.env.AGENTS_ENV_FILE;
-  if (process.env.AGENTS_SCRIPT)
-    return process.env.AGENTS_SCRIPT.replace(/\/[^/]+$/, "/env.local");
+  if (process.env.AGENTS_SCRIPT) return process.env.AGENTS_SCRIPT.replace(/\/[^/]+$/, "/env.local");
   return null;
 }
 
@@ -159,8 +153,7 @@ export class RuntimeState {
     if (!envFile || !existsSync(envFile)) return;
     try {
       const content = readFileSync(envFile, "utf8");
-      const parse = (key: string) =>
-        content.match(new RegExp(`^${key}=(.+)`, "m"))?.[1]?.trim();
+      const parse = (key: string) => content.match(new RegExp(`^${key}=(.+)`, "m"))?.[1]?.trim();
       const flash = parse("FLASH_MODEL");
       const brain = parse("BRAIN_MODEL");
       const ocr = parse("OCR_MODEL");
@@ -168,7 +161,7 @@ export class RuntimeState {
       if (brain) this.slots.brain = brain;
       if (ocr) this.slots.ocr = ocr;
       logInfo(
-        `📋  slotState initialised from env.local — flash=${this.slots.flash} brain=${this.slots.brain} ocr=${this.slots.ocr}`
+        `📋  slotState initialised from env.local — flash=${this.slots.flash} brain=${this.slots.brain} ocr=${this.slots.ocr}`,
       );
     } catch {
       /* ignore parse errors — fall back to the defaults */

@@ -51,7 +51,7 @@ type IngestionDouble = Pick<IngestionManager, "ingestFiles">;
 type DataImportFactory = (
   app: DecoratedApp,
   service: WeaviateService,
-  ingestion: IngestionDouble
+  ingestion: IngestionDouble,
 ) => unknown;
 
 let dataImportRoutes: DataImportFactory;
@@ -138,10 +138,7 @@ function fakeService() {
   return { service, metadata };
 }
 
-async function startImport(
-  app: DecoratedApp,
-  body: Record<string, unknown>
-): Promise<Response> {
+async function startImport(app: DecoratedApp, body: Record<string, unknown>): Promise<Response> {
   const token = await new SignJWT({
     userId: ACCOUNT.id,
     email: "user-a@example.test",
@@ -160,7 +157,7 @@ async function startImport(
         authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(body),
-    })
+    }),
   );
 }
 
@@ -186,7 +183,9 @@ function mount(app: DecoratedApp, service: unknown, ingestion: IngestionDouble):
   dataImportRoutes(app, service as WeaviateService, ingestion);
 }
 
-function metadataJson(record: Record<string, unknown>): { display_mappings?: Record<string, string> } {
+function metadataJson(record: Record<string, unknown>): {
+  display_mappings?: Record<string, string>;
+} {
   return JSON.parse(String(record.metadata_json)) as { display_mappings?: Record<string, string> };
 }
 
@@ -223,7 +222,11 @@ describe("POST /api/import/start — display mappings reach the collection metad
       tenant_id: TENANT_A,
       collection_name: "Invoices",
       data_records: [{ price: 12 }],
-      embedder_config: { provider: "local", model: "m", field_display_types: { price: "chart_line" } },
+      embedder_config: {
+        provider: "local",
+        model: "m",
+        field_display_types: { price: "chart_line" },
+      },
     });
 
     expect(res.status).toBe(200);

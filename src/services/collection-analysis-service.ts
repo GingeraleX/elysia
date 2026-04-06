@@ -15,7 +15,12 @@
  */
 
 import type { WeaviateService } from "../weaviate/service";
-import { resolveModelEndpoint, LOCAL_BRAIN_URL, LOCAL_VISION_URL, LOCAL_FLASH_URL } from "./model-registry";
+import {
+  resolveModelEndpoint,
+  LOCAL_BRAIN_URL,
+  LOCAL_VISION_URL,
+  LOCAL_FLASH_URL,
+} from "./model-registry";
 import { logInfo } from "../services/pipeline-logger";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -24,8 +29,18 @@ const MAX_SAMPLE = 500;
 const LLM_TIMEOUT_MS = 60_000;
 
 export const MAPPING_TYPE_NAMES = [
-  "text", "image", "table", "chart_bar", "chart_line", "chart_scatter",
-  "entity", "document", "product", "person", "event", "link",
+  "text",
+  "image",
+  "table",
+  "chart_bar",
+  "chart_line",
+  "chart_scatter",
+  "entity",
+  "document",
+  "product",
+  "person",
+  "event",
+  "link",
 ] as const;
 
 export type MappingType = (typeof MAPPING_TYPE_NAMES)[number];
@@ -152,9 +167,12 @@ async function probeLocalPort(baseUrl: string): Promise<boolean> {
  * brain (8081) → OCR (8083) → flash (8082).
  * Falls back to the configured endpoint URL if none respond (avoids silent heuristic).
  */
-async function resolveAvailableLocalEndpoint(
-  configuredEndpoint: { url: string; apiKey: string; model: string; provider: string }
-): Promise<{ url: string; apiKey: string; model: string; provider: string }> {
+async function resolveAvailableLocalEndpoint(configuredEndpoint: {
+  url: string;
+  apiKey: string;
+  model: string;
+  provider: string;
+}): Promise<{ url: string; apiKey: string; model: string; provider: string }> {
   // Local slot ordering: smartest to fastest (brain → OCR/VL → flash)
   const slots = [
     { url: LOCAL_BRAIN_URL, label: "brain:8081" },
@@ -164,20 +182,24 @@ async function resolveAvailableLocalEndpoint(
 
   for (const slot of slots) {
     if (await probeLocalPort(slot.url)) {
-      logInfo(`[CollectionAnalysis] resolveAvailableLocalEndpoint → ${slot.label} is live, using it`);
+      logInfo(
+        `[CollectionAnalysis] resolveAvailableLocalEndpoint → ${slot.label} is live, using it`,
+      );
       return { ...configuredEndpoint, url: slot.url };
     }
   }
 
   // None responded — use whatever was configured (will fail gracefully with LLM error)
-  console.warn("[CollectionAnalysis] resolveAvailableLocalEndpoint → no local slot responded, using configured endpoint");
+  console.warn(
+    "[CollectionAnalysis] resolveAvailableLocalEndpoint → no local slot responded, using configured endpoint",
+  );
   return configuredEndpoint;
 }
 
 async function callLLM(
   messages: { role: string; content: string }[],
   maxTokens = 512,
-  settings?: Record<string, unknown>
+  settings?: Record<string, unknown>,
 ): Promise<string> {
   // Merge env-level defaults so PROCESSING_MODE=local in .env is honoured even
   // when the caller passes undefined settings (e.g. tenant config fetch failed).
@@ -200,7 +222,9 @@ async function callLLM(
     endpoint = await resolveAvailableLocalEndpoint(endpoint);
   }
 
-  logInfo(`[CollectionAnalysis] callLLM → provider=${endpoint.provider} model=${endpoint.model} url=${endpoint.url} mode=${effectiveSettings.PROCESSING_MODE}`);
+  logInfo(
+    `[CollectionAnalysis] callLLM → provider=${endpoint.provider} model=${endpoint.model} url=${endpoint.url} mode=${effectiveSettings.PROCESSING_MODE}`,
+  );
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (endpoint.apiKey) headers["Authorization"] = `Bearer ${endpoint.apiKey}`;
@@ -209,7 +233,7 @@ async function callLLM(
   const messagesWithNoThink = messages.map((m, i) =>
     i === messages.length - 1 && m.role === "user"
       ? { ...m, content: `/no_think\n${m.content}` }
-      : m
+      : m,
   );
 
   const res = await fetch(endpoint.url, {
@@ -223,18 +247,22 @@ async function callLLM(
       // Disable thinking mode for local Qwen3/DeepSeek models (llama-server ≥ b4500)
       // This prevents the model from spending all tokens on <think>...</think> chains
       // and leaving content empty. Silently ignored by non-thinking models and cloud APIs.
-      ...(isLocalProvider ? {
-        enable_thinking: false,
-        chat_template_kwargs: { enable_thinking: false },
-        repetition_penalty: 1.15,
-        frequency_penalty: 0.1,
-      } : {}),
+      ...(isLocalProvider
+        ? {
+            enable_thinking: false,
+            chat_template_kwargs: { enable_thinking: false },
+            repetition_penalty: 1.15,
+            frequency_penalty: 0.1,
+          }
+        : {}),
     }),
     signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
   });
   if (!res.ok) {
     const errBody = await res.text().catch(() => "");
-    console.error(`[CollectionAnalysis] LLM HTTP ${res.status} from ${endpoint.provider}: ${errBody.slice(0, 200)}`);
+    console.error(
+      `[CollectionAnalysis] LLM HTTP ${res.status} from ${endpoint.provider}: ${errBody.slice(0, 200)}`,
+    );
     throw new Error(`LLM endpoint (${endpoint.provider}) returned HTTP ${res.status}`);
   }
   const data = await res.json();
@@ -244,15 +272,21 @@ async function callLLM(
   // when /no_think is not honoured — fall back to that field if content is empty.
   if (!content && choice?.reasoning_content) {
     content = choice.reasoning_content.trim();
-    logInfo(`[CollectionAnalysis] callLLM — content empty, using reasoning_content (${content.length} chars)`);
+    logInfo(
+      `[CollectionAnalysis] callLLM — content empty, using reasoning_content (${content.length} chars)`,
+    );
   }
-  logInfo(`[CollectionAnalysis] callLLM — raw content (${content.length} chars): ${content.slice(0, 300).replace(/\n/g, "↵")}`);
+  logInfo(
+    `[CollectionAnalysis] callLLM — raw content (${content.length} chars): ${content.slice(0, 300).replace(/\n/g, "↵")}`,
+  );
   // Strip any residual thinking content (XML blocks + plain-text headings)
   const stripped = stripThinkingFromLLMText(content);
   // If stripping removed everything (entire response was a thinking chain),
   // try reasoning_content as a last resort before giving up.
   if (!stripped && !choice?.reasoning_content && content.length > 0) {
-    console.warn(`[CollectionAnalysis] callLLM — stripping removed all content (${content.length} chars), returning empty`);
+    console.warn(
+      `[CollectionAnalysis] callLLM — stripping removed all content (${content.length} chars), returning empty`,
+    );
   }
   content = stripped;
   logInfo(`[CollectionAnalysis] callLLM ← ${content.length} chars`);
@@ -284,8 +318,8 @@ function stripThinkingFromLLMText(text: string): string {
 
   // 2. Plain-text reasoning headings — covers all known Qwen3/DeepSeek variants.
   // Also catches prompt-echo patterns where the model repeats the system prompt structure.
-  // eslint-disable-next-line no-useless-escape
-  const THINK_HEADING_RE = /^[\s\*#]*(Thinking(?: Process)?:|Analyze the Request:|Analyze the Input(?: Data)?:|Chain of Thought:|Reasoning:|Observations?:|Step \d+:|Now,? let(?:'s| me)|Let(?:'s| me) (?:analyze|think|break)|Consider(?:ing)?:|Given the above|Based on the|Summary of [Tt]hinking:|Final [Aa]nswer:|Collection Name:|Fields?:|Sample Rows?:|Role:|Task:|Content Requirements?:|Constraints?:|Input Data:|Output Format:|Instructions?:)/im;
+  const THINK_HEADING_RE =
+    /^[\s*#]*(Thinking(?: Process)?:|Analyze the Request:|Analyze the Input(?: Data)?:|Chain of Thought:|Reasoning:|Observations?:|Step \d+:|Now,? let(?:'s| me)|Let(?:'s| me) (?:analyze|think|break)|Consider(?:ing)?:|Given the above|Based on the|Summary of [Tt]hinking:|Final [Aa]nswer:|Collection Name:|Fields?:|Sample Rows?:|Role:|Task:|Content Requirements?:|Constraints?:|Input Data:|Output Format:|Instructions?:)/im;
 
   // Quick-check: does the text start with (or primarily contain) thinking headings?
   const startsWithThinking = THINK_HEADING_RE.test(out.slice(0, 200));
@@ -310,13 +344,17 @@ function stripThinkingFromLLMText(text: string): string {
   // 3. If the response started with thinking headings and the remaining content
   //    looks like structured analysis data (not prose), fall back to last paragraph.
   //    Also handle the colon-heavy case.
-  const ANALYSIS_DATA_RE = /^[\s*]*(Collection Name:|Fields?:|[a-z_][\w]*:\s+[a-z]|\*\s|Role:|Task:|Content Requirements?:|Constraints?:)/im;
+  const ANALYSIS_DATA_RE =
+    /^[\s*]*(Collection Name:|Fields?:|[a-z_][\w]*:\s+[a-z]|\*\s|Role:|Task:|Content Requirements?:|Constraints?:)/im;
   const isStillAnalysisData = out.length > 0 && ANALYSIS_DATA_RE.test(out.slice(0, 300));
 
   if (startsWithThinking || isStillAnalysisData) {
     // Prefer the last substantial paragraph that ends like a complete sentence.
-    const paragraphs = out.split(/\n{2,}/).map(p => p.trim()).filter(p => p.length > 40);
-    const lastGoodPara = [...paragraphs].reverse().find(p => /[.!?]$/.test(p));
+    const paragraphs = out
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter((p) => p.length > 40);
+    const lastGoodPara = [...paragraphs].reverse().find((p) => /[.!?]$/.test(p));
     if (lastGoodPara && !THINK_HEADING_RE.test(lastGoodPara.slice(0, 100))) return lastGoodPara;
     // No prose paragraph found — signal caller to use heuristic fallback
     if (startsWithThinking) return "";
@@ -324,11 +362,14 @@ function stripThinkingFromLLMText(text: string): string {
 
   // 4. If output is still very long and heading-heavy, use last paragraph.
   if (out.length > 400) {
-    const colonLines = out.split("\n").filter(l => l.trim().endsWith(":")).length;
-    const totalLines = out.split("\n").filter(l => l.trim().length > 0).length;
+    const colonLines = out.split("\n").filter((l) => l.trim().endsWith(":")).length;
+    const totalLines = out.split("\n").filter((l) => l.trim().length > 0).length;
     if (colonLines / Math.max(totalLines, 1) > 0.2) {
-      const paragraphs = out.split(/\n{2,}/).map(p => p.trim()).filter(p => p.length > 40);
-      const lastGoodPara = [...paragraphs].reverse().find(p => /[.!?]$/.test(p));
+      const paragraphs = out
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter((p) => p.length > 40);
+      const lastGoodPara = [...paragraphs].reverse().find((p) => /[.!?]$/.test(p));
       if (lastGoodPara) return lastGoodPara;
     }
   }
@@ -336,10 +377,15 @@ function stripThinkingFromLLMText(text: string): string {
   // 5. Final guard: if remaining text still has a high density of "Label: value" lines
   //    (prompt-echo pattern), it's still thinking — return empty for heuristic fallback.
   {
-    const lines = out.split("\n").map(l => l.trim()).filter(Boolean);
-    const labelValueLines = lines.filter(l => /^[*\s]*[A-Za-z][^:]{0,40}:\s+\S/.test(l)).length;
+    const lines = out
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const labelValueLines = lines.filter((l) => /^[*\s]*[A-Za-z][^:]{0,40}:\s+\S/.test(l)).length;
     if (lines.length > 0 && labelValueLines / lines.length > 0.35) {
-      console.warn(`[CollectionAnalysis] stripThinkingFromLLMText — still looks like thinking (${labelValueLines}/${lines.length} label:value lines), returning empty`);
+      console.warn(
+        `[CollectionAnalysis] stripThinkingFromLLMText — still looks like thinking (${labelValueLines}/${lines.length} label:value lines), returning empty`,
+      );
       return "";
     }
   }
@@ -360,7 +406,8 @@ function tryParseJson(raw: string): unknown {
   // If the jsonStr doesn't start with { or [, try to find embedded JSON
   const jsonStart = jsonStr.search(/[{[]/);
   const jsonEnd = Math.max(jsonStr.lastIndexOf("}"), jsonStr.lastIndexOf("]"));
-  const candidate = jsonStart !== -1 && jsonEnd > jsonStart ? jsonStr.slice(jsonStart, jsonEnd + 1) : jsonStr;
+  const candidate =
+    jsonStart !== -1 && jsonEnd > jsonStart ? jsonStr.slice(jsonStart, jsonEnd + 1) : jsonStr;
   try {
     return JSON.parse(candidate);
   } catch {
@@ -405,7 +452,9 @@ export async function analyseCollection({
   send,
 }: AnalyseCollectionOptions): Promise<AnalysisResult> {
   const t0 = Date.now();
-  logInfo(`[CollectionAnalysis] ▶ START collection="${collectionName}" processingMode=${settings?.PROCESSING_MODE ?? process.env.PROCESSING_MODE ?? "cloud"}`);
+  logInfo(
+    `[CollectionAnalysis] ▶ START collection="${collectionName}" processingMode=${settings?.PROCESSING_MODE ?? process.env.PROCESSING_MODE ?? "cloud"}`,
+  );
   send({ type: "progress", percent: 2, label: "Fetching collection data…" });
 
   // ── 1. Fetch sample objects ──────────────────────────────────────────────
@@ -417,7 +466,7 @@ export async function analyseCollection({
       page_number: 1,
     });
     items = (result.items ?? []) as Record<string, unknown>[];
-    logInfo(`[CollectionAnalysis] fetched ${items.length} items in ${Date.now()-t0}ms`);
+    logInfo(`[CollectionAnalysis] fetched ${items.length} items in ${Date.now() - t0}ms`);
   } catch (err) {
     console.error(`[CollectionAnalysis] fetch error:`, (err as Error).message);
     send({ type: "error", message: `Failed to fetch data: ${(err as Error).message}` });
@@ -430,7 +479,11 @@ export async function analyseCollection({
     throw new Error("Collection is empty");
   }
 
-  send({ type: "progress", percent: 15, label: `Sampled ${items.length} records. Computing field statistics…` });
+  send({
+    type: "progress",
+    percent: 15,
+    label: `Sampled ${items.length} records. Computing field statistics…`,
+  });
 
   // ── 2. Compute field statistics ──────────────────────────────────────────
   const allKeys = new Set<string>();
@@ -446,7 +499,11 @@ export async function analyseCollection({
     fields.push(computeFieldStat(key, values));
   }
 
-  send({ type: "progress", percent: 35, label: `Computed stats for ${fields.length} fields. Generating summary…` });
+  send({
+    type: "progress",
+    percent: 35,
+    label: `Computed stats for ${fields.length} fields. Generating summary…`,
+  });
 
   // ── 3. LLM: natural-language summary ────────────────────────────────────
   let summary: string;
@@ -460,33 +517,43 @@ export async function analyseCollection({
       .map((r) => JSON.stringify(r))
       .join("\n");
 
-    summary = await callLLM([
-      {
-        role: "system",
-        content:
-          "You are a data analyst. Given a dataset schema, field statistics, and sample rows, " +
-          "write a detailed paragraph (4-6 sentences) describing what this dataset contains, " +
-          "its structure, key entities, relationships between fields, time ranges if applicable, " +
-          "and any data quality observations. Mention specific values and counts where relevant. " +
-          "Be factual and specific. Do not use markdown formatting. " +
-          "Output ONLY the final paragraph — no reasoning steps, no headers, no bullet points. " +
-          "Wrap your answer in <ANSWER> and </ANSWER> tags.",
-      },
-      {
-        role: "user",
-        content: `Collection: ${collectionName}\n\nFields:\n${fieldDescriptions}\n\nSample rows:\n${sampleRows}`,
-      },
-    ], 600, settings);
+    summary = await callLLM(
+      [
+        {
+          role: "system",
+          content:
+            "You are a data analyst. Given a dataset schema, field statistics, and sample rows, " +
+            "write a detailed paragraph (4-6 sentences) describing what this dataset contains, " +
+            "its structure, key entities, relationships between fields, time ranges if applicable, " +
+            "and any data quality observations. Mention specific values and counts where relevant. " +
+            "Be factual and specific. Do not use markdown formatting. " +
+            "Output ONLY the final paragraph — no reasoning steps, no headers, no bullet points. " +
+            "Wrap your answer in <ANSWER> and </ANSWER> tags.",
+        },
+        {
+          role: "user",
+          content: `Collection: ${collectionName}\n\nFields:\n${fieldDescriptions}\n\nSample rows:\n${sampleRows}`,
+        },
+      ],
+      600,
+      settings,
+    );
     // If LLM returned empty (thinking chain consumed all output), use heuristic fallback
     if (!summary) {
       const recordCount = items.length;
-      const topFields = fields.slice(0, 5).map(f => f.name).join(", ");
-      summary = `The "${collectionName}" dataset contains ${recordCount} records with ${fields.length} fields including ${topFields}. ${fields.filter(f=>f.inferred_type==="number").length} numeric fields and ${fields.filter(f=>f.inferred_type==="date").length} date fields were detected.`;
+      const topFields = fields
+        .slice(0, 5)
+        .map((f) => f.name)
+        .join(", ");
+      summary = `The "${collectionName}" dataset contains ${recordCount} records with ${fields.length} fields including ${topFields}. ${fields.filter((f) => f.inferred_type === "number").length} numeric fields and ${fields.filter((f) => f.inferred_type === "date").length} date fields were detected.`;
       logInfo(`[CollectionAnalysis] summary was empty after stripping — used heuristic fallback`);
     }
     logInfo(`[CollectionAnalysis] summary generated (${summary.length} chars)`);
   } catch (err) {
-    console.warn(`[CollectionAnalysis] summary LLM failed — using fallback:`, (err as Error).message);
+    console.warn(
+      `[CollectionAnalysis] summary LLM failed — using fallback:`,
+      (err as Error).message,
+    );
     summary = `Dataset containing ${items.length} records with ${fields.length} fields.`;
   }
 
@@ -496,27 +563,34 @@ export async function analyseCollection({
   try {
     const fieldDescList = fields
       .map((f) => {
-        const topVals = f.top_values.slice(0, 3).map((tv) => tv.value).join(", ");
+        const topVals = f.top_values
+          .slice(0, 3)
+          .map((tv) => tv.value)
+          .join(", ");
         return `- ${f.name} (${f.inferred_type}, ${f.unique_count} unique${topVals ? `, examples: ${topVals}` : ""})`;
       })
       .join("\n");
 
-    const descRaw = await callLLM([
-      {
-        role: "system",
-        content:
-          "You are a data analyst. Given a dataset's field list with types and sample values, " +
-          "write a brief 1-sentence description for each field explaining what it contains. " +
-          "Return ONLY a valid JSON object mapping field name to description string. " +
-          "No markdown fence, no explanation, no reasoning steps. " +
-          "Wrap your JSON in <ANSWER> and </ANSWER> tags. " +
-          "Example: <ANSWER>{\"field_name\": \"The invoice number.\", \"price\": \"The item price in EUR.\"}</ANSWER>",
-      },
-      {
-        role: "user",
-        content: `Collection: ${collectionName}\n\nFields:\n${fieldDescList}`,
-      },
-    ], 1200, settings);
+    const descRaw = await callLLM(
+      [
+        {
+          role: "system",
+          content:
+            "You are a data analyst. Given a dataset's field list with types and sample values, " +
+            "write a brief 1-sentence description for each field explaining what it contains. " +
+            "Return ONLY a valid JSON object mapping field name to description string. " +
+            "No markdown fence, no explanation, no reasoning steps. " +
+            "Wrap your JSON in <ANSWER> and </ANSWER> tags. " +
+            'Example: <ANSWER>{"field_name": "The invoice number.", "price": "The item price in EUR."}</ANSWER>',
+        },
+        {
+          role: "user",
+          content: `Collection: ${collectionName}\n\nFields:\n${fieldDescList}`,
+        },
+      ],
+      1200,
+      settings,
+    );
 
     const parsed = tryParseJson(descRaw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -524,9 +598,13 @@ export async function analyseCollection({
         const desc = (parsed as Record<string, unknown>)[f.name];
         if (typeof desc === "string") f.description = desc;
       }
-      logInfo(`[CollectionAnalysis] field descriptions applied to ${fields.filter(f=>f.description).length}/${fields.length} fields`);
+      logInfo(
+        `[CollectionAnalysis] field descriptions applied to ${fields.filter((f) => f.description).length}/${fields.length} fields`,
+      );
     } else {
-      console.warn(`[CollectionAnalysis] field description JSON parse failed — raw: ${descRaw.slice(0,200)}`);
+      console.warn(
+        `[CollectionAnalysis] field description JSON parse failed — raw: ${descRaw.slice(0, 200)}`,
+      );
     }
   } catch (err) {
     console.warn(`[CollectionAnalysis] field descriptions LLM failed:`, (err as Error).message);
@@ -547,13 +625,18 @@ export async function analyseCollection({
       `Return a JSON object mapping each field name to a mapping type. Example:\n` +
       `{"field_name": "text", "price": "chart_bar"}`;
 
-    const raw = await callLLM([
-      {
-        role: "system",
-        content: "You are a data visualisation expert. Return ONLY valid JSON wrapped in <ANSWER> and </ANSWER> tags, no explanation.",
-      },
-      { role: "user", content: prompt },
-    ], 600, settings);
+    const raw = await callLLM(
+      [
+        {
+          role: "system",
+          content:
+            "You are a data visualisation expert. Return ONLY valid JSON wrapped in <ANSWER> and </ANSWER> tags, no explanation.",
+        },
+        { role: "user", content: prompt },
+      ],
+      600,
+      settings,
+    );
 
     const parsed = tryParseJson(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -564,10 +647,13 @@ export async function analyseCollection({
       }
       logInfo(`[CollectionAnalysis] ${Object.keys(mappings).length} mapping types resolved`);
     } else {
-      console.warn(`[CollectionAnalysis] mappings JSON parse failed — raw: ${raw.slice(0,200)}`);
+      console.warn(`[CollectionAnalysis] mappings JSON parse failed — raw: ${raw.slice(0, 200)}`);
     }
   } catch (err) {
-    console.warn(`[CollectionAnalysis] mappings LLM failed — defaulting all to "text":`, (err as Error).message);
+    console.warn(
+      `[CollectionAnalysis] mappings LLM failed — defaulting all to "text":`,
+      (err as Error).message,
+    );
     // Best-effort — fallback: all fields mapped to "text"
     for (const f of fields) mappings[f.name] = "text";
   }
@@ -580,13 +666,17 @@ export async function analyseCollection({
     await weaviateService.updateCollectionMetadata(collectionName, result);
     logInfo(`[CollectionAnalysis] metadata persisted for "${collectionName}"`);
   } catch (err) {
-    console.warn(`[CollectionAnalysis] metadata persist failed (non-fatal):`, (err as Error).message);
+    console.warn(
+      `[CollectionAnalysis] metadata persist failed (non-fatal):`,
+      (err as Error).message,
+    );
     // Non-fatal — the result is still returned to the caller (sent over WS)
   }
 
   send({ type: "progress", percent: 99, label: "Analysis complete." });
-  logInfo(`[CollectionAnalysis] ✓ DONE collection="${collectionName}" fields=${fields.length} elapsed=${Date.now()-t0}ms`);
+  logInfo(
+    `[CollectionAnalysis] ✓ DONE collection="${collectionName}" fields=${fields.length} elapsed=${Date.now() - t0}ms`,
+  );
 
   return result;
 }
-

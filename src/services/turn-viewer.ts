@@ -11,7 +11,10 @@ import type { PresetViewer } from "./preset-auth";
  * `routes/presets.ts` uses; reading it from the request instead would let a
  * caller pick which tenant's presets they may select.
  */
-export async function loadTurnViewer(userId: string, tenantId: string | null): Promise<PresetViewer | null> {
+export async function loadTurnViewer(
+  userId: string,
+  tenantId: string | null,
+): Promise<PresetViewer | null> {
   try {
     const row = await accounts.findByIdentity(userId);
     if (!row) return null;

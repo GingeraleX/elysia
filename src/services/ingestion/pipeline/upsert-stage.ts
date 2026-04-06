@@ -8,7 +8,7 @@ import type { UpsertDeps, UpsertOutcome } from "./types";
  */
 export async function upsertObjects<T>(
   objects: readonly T[],
-  deps: UpsertDeps<T>
+  deps: UpsertDeps<T>,
 ): Promise<UpsertOutcome> {
   let stored = 0;
   let attempted = 0;

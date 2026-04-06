@@ -72,6 +72,5 @@ export interface ModelConfig {
 export enum DocumentRole {
   TEXT = "text",
   CSV = "csv",
-  PDF = "pdf"
+  PDF = "pdf",
 }
-

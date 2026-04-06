@@ -12,10 +12,7 @@ import { accounts } from "../repositories/account-repository";
  * is what carries the two route literals into `MergedRoutes` — the same reason
  * every other factory returns its chain rather than the app it was handed.
  */
-export function createAuthRoutes(
-  app: DecoratedApp,
-  weaviateService: TenantPort & ConfigPort
-) {
+export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort & ConfigPort) {
   return (
     app
       .post(

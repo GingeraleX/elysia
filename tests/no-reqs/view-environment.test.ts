@@ -135,14 +135,10 @@ describe("buildViewEnvironment", () => {
 
   it("returns null when the tool produced no records", () => {
     expect(
-      buildViewEnvironment({ tools: ["query"], metadata: [["records", 0]], records: [] })
+      buildViewEnvironment({ tools: ["query"], metadata: [["records", 0]], records: [] }),
     ).toBeNull();
-    expect(
-      buildViewEnvironment({ tools: ["query"], metadata: [], records: null })
-    ).toBeNull();
-    expect(
-      buildViewEnvironment({ tools: ["query"], metadata: [], records: undefined })
-    ).toBeNull();
+    expect(buildViewEnvironment({ tools: ["query"], metadata: [], records: null })).toBeNull();
+    expect(buildViewEnvironment({ tools: ["query"], metadata: [], records: undefined })).toBeNull();
   });
 
   it("returns null when every column is dropped", () => {
@@ -151,7 +147,7 @@ describe("buildViewEnvironment", () => {
         tools: ["query"],
         metadata: [],
         records: [{ api_key: "x", password: "y", raw_details: {} }],
-      })
+      }),
     ).toBeNull();
   });
 
@@ -171,7 +167,7 @@ describe("buildViewEnvironment", () => {
 
   it("caps rows and reports only the previewed ones", () => {
     const records = Array.from({ length: MAX_PREVIEW_ROWS + 7 }, (_, i) =>
-      row({ content: `record ${i}` })
+      row({ content: `record ${i}` }),
     );
     const payload = buildViewEnvironment({ tools: ["query"], metadata: [], records });
     expect(payload?.environment_preview).toHaveLength(MAX_PREVIEW_ROWS);

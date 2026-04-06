@@ -16,7 +16,7 @@ export interface CollectionGuards {
   callerScope(
     headers: { authorization?: string } | undefined,
     claimedUserId?: string,
-    action?: "read" | "write"
+    action?: "read" | "write",
   ): Promise<ScopeResult>;
   /** True when the named collection is registered to that tenant. */
   collectionVisible(tenantId: string | null, collectionName: string): Promise<boolean>;
@@ -40,7 +40,7 @@ export function createCollectionGuards(weaviateService: TenantPort): CollectionG
     async callerScope(headers, claimedUserId, action = "read") {
       return resolveCallerScope(
         { authorization: headers?.authorization, claimedUserId, action },
-        scopeDepsFor(weaviateService)
+        scopeDepsFor(weaviateService),
       );
     },
 
@@ -52,9 +52,7 @@ export function createCollectionGuards(weaviateService: TenantPort): CollectionG
     async collectionVisible(tenantId, collectionName) {
       if (!tenantId) return false;
       const rows = await weaviateService.getTenantCollections(tenantId);
-      return rows.some(
-        (row) => (row.weaviate_collection_name || row.name) === collectionName
-      );
+      return rows.some((row) => (row.weaviate_collection_name || row.name) === collectionName);
     },
   };
 }

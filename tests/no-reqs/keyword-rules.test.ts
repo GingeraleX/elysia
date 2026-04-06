@@ -1,23 +1,36 @@
 import { describe, expect, it } from "bun:test";
-import { decideByKeyword, keywordRuleIds, type KeywordRule } from "../../src/services/agent-service";
+import {
+  decideByKeyword,
+  keywordRuleIds,
+  type KeywordRule,
+} from "../../src/services/agent-service";
 
 describe("keyword routing registry", () => {
   it("keeps the documented priority order", () => {
     expect(keywordRuleIds()).toEqual([
-      "aggregate", "visualize", "table", "ticket", "product", "document", "conversation", "message",
+      "aggregate",
+      "visualize",
+      "table",
+      "ticket",
+      "product",
+      "document",
+      "conversation",
+      "message",
     ]);
   });
 
   it("routes by the first matching rule", () => {
     expect(decideByKeyword("how many services per tenant", true)?.tool).toBe("aggregate");
     expect(decideByKeyword("show me a table of documents", true)).toMatchObject({
-      tool: "retrieve_structured", displayHint: "table",
+      tool: "retrieve_structured",
+      displayHint: "table",
     });
   });
 
   it("skips collection-backed rules when the tenant has no collections", () => {
     expect(decideByKeyword("how many services", false)).toMatchObject({
-      tool: "text_response", reasoningKey: "noCollections",
+      tool: "text_response",
+      reasoningKey: "noCollections",
     });
   });
 

@@ -55,7 +55,13 @@ const toolGraph = (tool: "text_response" | "query"): PresetGraph => ({
           },
         }),
   },
-  edges: tool === "text_response" ? [["root", "text_response"]] : [["root", tool], [tool, `${tool}_text_response`]],
+  edges:
+    tool === "text_response"
+      ? [["root", "text_response"]]
+      : [
+          ["root", tool],
+          [tool, `${tool}_text_response`],
+        ],
 });
 
 const row = (over: Partial<GraphPresetRow> = {}): GraphPresetRow => ({
@@ -90,12 +96,19 @@ const member = (over: Partial<PresetViewer> = {}): PresetViewer => ({
   ...over,
 });
 
-const resolve = (request: Parameters<typeof resolveTurnPreset>[0]["request"], rows: GraphPresetRow[] = [row()]) =>
-  resolveTurnPreset({ presets: lookup(rows), request });
+const resolve = (
+  request: Parameters<typeof resolveTurnPreset>[0]["request"],
+  rows: GraphPresetRow[] = [row()],
+) => resolveTurnPreset({ presets: lookup(rows), request });
 
 describe("canonical selection", () => {
   it("uses the canonical graph when nothing is selected", async () => {
-    const result = await resolve({ requestedPresetId: null, viewer: member(), tenantId: "tenant-a", locale: "en" });
+    const result = await resolve({
+      requestedPresetId: null,
+      viewer: member(),
+      tenantId: "tenant-a",
+      locale: "en",
+    });
     expect(result.presetId).toBe(CANONICAL_PRESET_ID);
     expect(result.source).toBe("canonical");
     expect(result.fallback).toBeUndefined();
@@ -106,7 +119,12 @@ describe("canonical selection", () => {
     const presets = lookup([row()]);
     const result = await resolveTurnPreset({
       presets,
-      request: { requestedPresetId: CANONICAL_PRESET_ID, viewer: member(), tenantId: "tenant-a", locale: "en" },
+      request: {
+        requestedPresetId: CANONICAL_PRESET_ID,
+        viewer: member(),
+        tenantId: "tenant-a",
+        locale: "en",
+      },
     });
     expect(result.presetId).toBe(CANONICAL_PRESET_ID);
     expect(presets.calls).toBe(0);
@@ -149,7 +167,7 @@ describe("approved member", () => {
 
     const result = await resolve(
       { requestedPresetId: ROW_ID, viewer: member(), tenantId: "tenant-a", locale: "it" },
-      [row({ graph: custom })]
+      [row({ graph: custom })],
     );
     expect(result.graph.nodes.root.name).toBe("Radice");
     expect(result.graph.nodes.query.name).toBe("Cerca documenti");
@@ -184,14 +202,19 @@ describe("guest", () => {
   it("is served a preset that is the tenant default", async () => {
     const result = await resolve(
       { requestedPresetId: ROW_ID, viewer: null, tenantId: "tenant-a", locale: "en" },
-      [row({ is_default: true })]
+      [row({ is_default: true })],
     );
     expect(result.source).toBe("authored");
     expect(result.presetId).toBe(ROW_ID);
   });
 
   it("is refused a preset that is not the tenant default", async () => {
-    const result = await resolve({ requestedPresetId: ROW_ID, viewer: null, tenantId: "tenant-a", locale: "en" });
+    const result = await resolve({
+      requestedPresetId: ROW_ID,
+      viewer: null,
+      tenantId: "tenant-a",
+      locale: "en",
+    });
     expect(result.source).toBe("canonical");
     expect(result.fallback).toBe("default_only");
   });
@@ -199,13 +222,18 @@ describe("guest", () => {
   it("cannot reach another tenant's default", async () => {
     const result = await resolve(
       { requestedPresetId: ROW_ID, viewer: null, tenantId: "tenant-showcase", locale: "en" },
-      [row({ tenant_id: "tenant-a", is_default: true })]
+      [row({ tenant_id: "tenant-a", is_default: true })],
     );
     expect(result.fallback).toBe("not_found");
   });
 
   it("falls back when the showcase tenant is unknown", async () => {
-    const result = await resolve({ requestedPresetId: ROW_ID, viewer: null, tenantId: null, locale: "en" });
+    const result = await resolve({
+      requestedPresetId: ROW_ID,
+      viewer: null,
+      tenantId: null,
+      locale: "en",
+    });
     expect(result.fallback).toBe("no_tenant");
   });
 
@@ -224,7 +252,7 @@ describe("broken rows degrade instead of failing the turn", () => {
   it("rejects an unparseable graph", async () => {
     const result = await resolve(
       { requestedPresetId: ROW_ID, viewer: member(), tenantId: "tenant-a", locale: "en" },
-      [row({ graph: { nodes: {}, edges: [] } as PresetGraph })]
+      [row({ graph: { nodes: {}, edges: [] } as PresetGraph })],
     );
     expect(result.fallback).toBe("invalid_graph");
   });
@@ -232,13 +260,20 @@ describe("broken rows degrade instead of failing the turn", () => {
   it("rejects a graph whose only node is the root", async () => {
     const rootOnly: PresetGraph = {
       nodes: {
-        root: { id: "root", name: "Root", description: null, instruction: null, is_branch: false, is_root: true },
+        root: {
+          id: "root",
+          name: "Root",
+          description: null,
+          instruction: null,
+          is_branch: false,
+          is_root: true,
+        },
       },
       edges: [],
     };
     const result = await resolve(
       { requestedPresetId: ROW_ID, viewer: member(), tenantId: "tenant-a", locale: "en" },
-      [row({ graph: rootOnly })]
+      [row({ graph: rootOnly })],
     );
     expect(result.fallback).toBe("empty_graph");
   });
@@ -248,7 +283,7 @@ describe("broken rows degrade instead of failing the turn", () => {
     cyclic.edges.push(["query_text_response", "query"]);
     const result = await resolve(
       { requestedPresetId: ROW_ID, viewer: member(), tenantId: "tenant-a", locale: "en" },
-      [row({ graph: cyclic })]
+      [row({ graph: cyclic })],
     );
     expect(result.fallback).toBe("invalid_graph");
   });

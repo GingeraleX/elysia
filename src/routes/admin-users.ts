@@ -19,7 +19,11 @@ import { isSuperAdminEmail } from "../middleware/super-admin";
 import type { JWTPayload } from "../middleware/tenancy";
 import { verifyToken } from "../middleware/tenancy";
 import { STATUS_BY_CODE } from "../http/errors";
-import { accounts, type AccountRecord, type AccountSummary } from "../repositories/account-repository";
+import {
+  accounts,
+  type AccountRecord,
+  type AccountSummary,
+} from "../repositories/account-repository";
 
 const ASSIGNABLE_ROLES = ["USER", "ADMIN", "OWNER"];
 
@@ -40,7 +44,6 @@ const ASSIGNABLE_STATUSES = ["PENDING", "APPROVED", "REJECTED"];
  * the jwt plugin decorated this context.
  */
 type Actor = AccountRecord;
-
 
 interface OwnerGuardContext {
   set?: { status?: number | string };
@@ -162,7 +165,7 @@ export function createAdminUsersRoutes(app: DecoratedApp) {
     {
       params: t.Object({ user_id: t.String() }),
       body: t.Object({ role: t.String() }),
-    }
+    },
   );
 
   // Approve / reject / re-queue a registration.
@@ -211,7 +214,7 @@ export function createAdminUsersRoutes(app: DecoratedApp) {
     {
       params: t.Object({ user_id: t.String() }),
       body: t.Object({ status: t.String() }),
-    }
+    },
   );
 
   return a3;

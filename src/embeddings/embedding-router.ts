@@ -20,20 +20,20 @@ export class EmbeddingRouter {
 
   resolve(mime: string): EmbeddingHandler {
     // Normalize MIME type - remove charset and parameters
-    const baseMime = mime.split(';')[0].trim().toLowerCase();
-    
+    const baseMime = mime.split(";")[0].trim().toLowerCase();
+
     logInfo(`[EmbeddingRouter] Resolving MIME: "${mime}" -> "${baseMime}"`);
-    
+
     const handler = this.handlers.find((h) => {
       const supports = h.supports(baseMime);
       logInfo(`  [${h.constructor.name}] supports("${baseMime}") = ${supports}`);
       return supports;
     });
-    
+
     if (!handler) {
       throw new Error(`❌ Unsupported file type: ${baseMime} (original: ${mime})`);
     }
-    
+
     logInfo(`✅ Using handler: ${handler.constructor.name}`);
     return handler;
   }
@@ -42,4 +42,3 @@ export class EmbeddingRouter {
     return ["text/plain", "text/csv", "application/json", "application/pdf"];
   }
 }
-

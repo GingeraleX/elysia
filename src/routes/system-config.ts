@@ -22,7 +22,11 @@ import { resolveWeaviateEndpoints } from "../weaviate/client-v3";
  * Null when the environment cannot be resolved (an unparseable WEAVIATE_URL); the
  * render then falls back to whatever the store holds instead of failing a read.
  */
-function resolvedGrpcEndpoint(): { grpcHost: string; grpcPort: number; grpcSecure: boolean } | null {
+function resolvedGrpcEndpoint(): {
+  grpcHost: string;
+  grpcPort: number;
+  grpcSecure: boolean;
+} | null {
   try {
     const { grpcHost, grpcPort, grpcSecure } = resolveWeaviateEndpoints();
     return { grpcHost, grpcPort, grpcSecure };
@@ -166,7 +170,8 @@ let systemConfig = {
     wsUrl: process.env.WS_URL || "ws://localhost:3000",
     port: parseInt(process.env.PORT || "3000"),
     host: "0.0.0.0",
-    environment: (process.env.NODE_ENV || "development") as "development" | "staging" | "production",
+    environment: (process.env.NODE_ENV || "development") as
+      "development" | "staging" | "production",
     corsOrigin: process.env.CORS_ORIGIN || "*",
     requestTimeout: 30000,
     bodyLimit: "10mb",
@@ -211,7 +216,8 @@ let systemConfig = {
 
   // Embeddings Configuration (existing)
   embeddings: {
-    provider: (process.env.EMBEDDINGS_PROVIDER || "local") as "local" | "openai" | "anthropic" | "huggingface",
+    provider: (process.env.EMBEDDINGS_PROVIDER || "local") as
+      "local" | "openai" | "anthropic" | "huggingface",
     model: process.env.EMBEDDINGS_MODEL || "sentence-transformers/all-mpnet-base-v2",
     dimension: 768,
     batchSize: 32,
@@ -224,7 +230,8 @@ let systemConfig = {
 
   // Agent Configuration (existing)
   agents: {
-    defaultStyle: (process.env.AGENT_STYLE || "autonomous") as "autonomous" | "reactive" | "collaborative" | "supervised",
+    defaultStyle: (process.env.AGENT_STYLE || "autonomous") as
+      "autonomous" | "reactive" | "collaborative" | "supervised",
     enableMemory: true,
     enableReasoning: true,
     maxThinkingTokens: 8000,
@@ -294,7 +301,6 @@ let systemConfig = {
 };
 
 export const createSystemConfigRoutes = (app: DecoratedApp) => {
-  
   /**
    * Get system configuration
    * GET /system/config
@@ -360,7 +366,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
    */
   const c2 = c1.get("/system/config/:section", async ({ params, set }) => {
     const { section } = params;
-    
+
     logInfo(`\n⚙️  FETCHING CONFIG SECTION: ${section}`);
 
     if (!(section in systemConfig)) {
@@ -373,7 +379,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
     }
 
     let sectionConfig = systemConfig[section as keyof typeof systemConfig];
-    
+
     // Mask sensitive data for specific sections
     if (section === "apiKeys") {
       sectionConfig = {
@@ -382,7 +388,9 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
         anthropicKey: (sectionConfig as Record<string, unknown>).anthropicKey ? "***" : null,
         huggingfaceKey: (sectionConfig as Record<string, unknown>).huggingfaceKey ? "***" : null,
         weaviateApiKey: (sectionConfig as Record<string, unknown>).weaviateApiKey ? "***" : null,
-        storageWeaviateApiKey: (sectionConfig as Record<string, unknown>).storageWeaviateApiKey ? "***" : null,
+        storageWeaviateApiKey: (sectionConfig as Record<string, unknown>).storageWeaviateApiKey
+          ? "***"
+          : null,
         customKeys: {},
       };
     }
@@ -449,7 +457,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
             delete updates.customKeys;
           }
           // Update standard API keys
-          Object.keys(updates).forEach(key => {
+          Object.keys(updates).forEach((key) => {
             if (key in systemConfig.apiKeys) {
               (systemConfig.apiKeys as Record<string, unknown>)[key] = updates[key];
             }
@@ -485,7 +493,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
     },
     {
       body: t.Record(t.String(), t.Any()),
-    }
+    },
   );
 
   /**
@@ -530,7 +538,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
       };
     }
 
-    const allHealthy = Object.values(validationResults).every(r => r.healthy);
+    const allHealthy = Object.values(validationResults).every((r) => r.healthy);
 
     logInfo(`${allHealthy ? "✅" : "⚠️"} Validation complete`);
 
@@ -584,12 +592,35 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
         {
           name: "weaviate",
           description: "Weaviate cluster configuration for queries",
-          keys: ["type", "url", "apiKey", "scheme", "host", "port", "grpcUrl", "grpcPort", "customHttpHost", "customHttpPort", "customGrpcHost", "customGrpcPort"],
+          keys: [
+            "type",
+            "url",
+            "apiKey",
+            "scheme",
+            "host",
+            "port",
+            "grpcUrl",
+            "grpcPort",
+            "customHttpHost",
+            "customHttpPort",
+            "customGrpcHost",
+            "customGrpcPort",
+          ],
         },
         {
           name: "storage",
           description: "Storage/persistence configuration for conversations and configs",
-          keys: ["saveConversationsToWeaviate", "saveConfigurationsToWeaviate", "type", "weaviateUrl", "apiKey", "httpHost", "httpPort", "grpcHost", "grpcPort"],
+          keys: [
+            "saveConversationsToWeaviate",
+            "saveConfigurationsToWeaviate",
+            "type",
+            "weaviateUrl",
+            "apiKey",
+            "httpHost",
+            "httpPort",
+            "grpcHost",
+            "grpcPort",
+          ],
         },
         {
           name: "timeouts",
@@ -604,7 +635,14 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
         {
           name: "apiKeys",
           description: "API keys for external services",
-          keys: ["openaiKey", "anthropicKey", "huggingfaceKey", "weaviateApiKey", "storageWeaviateApiKey", "customKeys"],
+          keys: [
+            "openaiKey",
+            "anthropicKey",
+            "huggingfaceKey",
+            "weaviateApiKey",
+            "storageWeaviateApiKey",
+            "customKeys",
+          ],
         },
         {
           name: "backend",
@@ -649,7 +687,12 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
         {
           name: "features",
           description: "Feature flags",
-          keys: ["enableCollaborations", "enableRealtime", "enableAutoBackup", "enableMultiTenancy"],
+          keys: [
+            "enableCollaborations",
+            "enableRealtime",
+            "enableAutoBackup",
+            "enableMultiTenancy",
+          ],
         },
       ],
     };
@@ -662,7 +705,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
     const slots = [
       { name: "flash", port: 8082 },
       { name: "brain", port: 8081 },
-      { name: "ocr",   port: 8083 },
+      { name: "ocr", port: 8083 },
       { name: "gemma4", port: 8084 },
     ];
     const results = await Promise.all(
@@ -672,7 +715,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
             signal: AbortSignal.timeout(3000),
           });
           if (!res.ok) return { ...s, reachable: false, cudaVersion: null, cudaWarning: false };
-          const props = await res.json() as Record<string, unknown>;
+          const props = (await res.json()) as Record<string, unknown>;
           const buildInfo: string = (props?.build_info as string) ?? "";
           const cudaMatch = buildInfo.match(/CUDA[\s_]?([\d.]+)/i);
           const cudaVersion = cudaMatch?.[1] ?? null;
@@ -681,7 +724,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
         } catch {
           return { ...s, reachable: false, cudaVersion: null, cudaWarning: false };
         }
-      })
+      }),
     );
     return { slots: results };
   });
@@ -690,4 +733,3 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
 };
 
 export default createSystemConfigRoutes;
-

@@ -14,8 +14,13 @@ import {
 const WS = { data: { request: { headers: new Headers() } } };
 let unmute: () => void = () => {};
 let restore: () => void = () => {};
-beforeEach(() => { unmute = muteLogs(); });
-afterEach(() => { unmute(); restore(); });
+beforeEach(() => {
+  unmute = muteLogs();
+});
+afterEach(() => {
+  unmute();
+  restore();
+});
 
 async function retrieveTurn() {
   const { service, calls } = makeService({
@@ -25,13 +30,24 @@ async function retrieveTurn() {
       items: [{ content: "Alpha record", collection: "Docs" }],
     }),
   });
-  const model = stubModel(["Here is the summary."], { tool: "retrieve_structured", reasoning: "table" });
+  const model = stubModel(["Here is the summary."], {
+    tool: "retrieve_structured",
+    reasoning: "table",
+  });
   restore = model.restore;
   const rec = frameRecorder();
   await runChatTurn({
     ws: WS,
     send: rec.send,
-    data: { user_id: "guest-fp", conversation_id: "c", query_id: "q", query: "show me a table", collection_names: ["Docs"], tree_index: 0, locale: "en" },
+    data: {
+      user_id: "guest-fp",
+      conversation_id: "c",
+      query_id: "q",
+      query: "show me a table",
+      collection_names: ["Docs"],
+      tree_index: 0,
+      locale: "en",
+    },
     weaviateService: service,
     quotaStore: makeQuotaStore(1),
     accountStatus: noAccount,

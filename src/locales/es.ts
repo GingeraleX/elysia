@@ -13,7 +13,8 @@ const es: Messages = {
     userHasNoTenants: "El usuario no tiene inquilinos",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
     accountPending: "This account is awaiting super-admin approval.",
-    accountRejected: "Esta cuenta no fue aprobada. Contacta con el administrador si crees que es un error.",
+    accountRejected:
+      "Esta cuenta no fue aprobada. Contacta con el administrador si crees que es un error.",
   },
   validation: {
     missingRequiredFields: "Faltan campos obligatorios",
@@ -52,7 +53,7 @@ const es: Messages = {
     userIdQueryRequired: "user_id y query son obligatorios",
     missingApiKey:
       "No hay clave de API configurada para el proveedor **{provider}**.\n\nVe a **Ajustes → Configuración de IA** para añadir tu clave e inténtalo de nuevo.",
-    searchFailed: "⚠ Error en la búsqueda de la colección \"{collection}\": {error}",
+    searchFailed: '⚠ Error en la búsqueda de la colección "{collection}": {error}',
     reasoningAggregated: "{records} registro(s) agregado(s).",
     reasoningVisualized: "{records} registro(s) visualizados de {collections} colección(es).",
     reasoningRetrievedAs: "{records} registro(s) obtenidos como {type}.",
@@ -67,10 +68,13 @@ const es: Messages = {
     suggestionOverview: "¿Puedes mostrarme un resumen de los datos disponibles?",
     suggestionAnalysis: "¿Qué tipo de análisis puedes realizar?",
     respondInLanguage: "Responde en {language}.",
-    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
-    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    guestLimitReached:
+      "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked:
+      "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "El modelo no respondió a tiempo. Inténtalo de nuevo.",
-    streamCutShort: "El modelo dejó de responder a tiempo, así que esta respuesta puede estar incompleta.",
+    streamCutShort:
+      "El modelo dejó de responder a tiempo, así que esta respuesta puede estar incompleta.",
   },
   graph: {
     root: "Raíz",
@@ -96,14 +100,17 @@ const es: Messages = {
       identityGreeting: "Identidad o saludo — no se necesita recuperación.",
       conversationalMeta: "Solicitud conversacional o meta — no se necesita recuperación.",
       explicitWeb: "Solicitud explícita de búsqueda en internet.",
-      internalBusinessData: "Pregunta sobre datos del negocio — buscando en la base de conocimientos.",
+      internalBusinessData:
+        "Pregunta sobre datos del negocio — buscando en la base de conocimientos.",
       recoveredNonJson: "Recuperado de una respuesta de enrutamiento no JSON.",
-      fallbackDocuments: "Alternativa — modelo de enrutamiento no disponible; buscando en la base de conocimientos.",
+      fallbackDocuments:
+        "Alternativa — modelo de enrutamiento no disponible; buscando en la base de conocimientos.",
       fallbackDefault: "Alternativa — modelo de enrutamiento no disponible.",
     },
   },
   audit: {
-    signInRequired: "La auditoría sin procesar solo está disponible para cuentas autenticadas y aprobadas.",
+    signInRequired:
+      "La auditoría sin procesar solo está disponible para cuentas autenticadas y aprobadas.",
     notApproved: "La auditoría sin procesar solo está disponible para cuentas aprobadas.",
     noTenant: "Esta cuenta no está asociada a ningún tenant.",
     tenantMismatch: "Acceso denegado: la auditoría sin procesar se limita a su propio tenant.",
@@ -138,4 +145,3 @@ const es: Messages = {
 };
 
 export default es;
-

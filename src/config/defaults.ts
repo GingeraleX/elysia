@@ -117,12 +117,13 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
     CLOUD_EMBED_MODEL: process.env.CLOUD_EMBED_MODEL || "gemini-embedding-001",
     LOCAL_EMBED_PROVIDER: process.env.LOCAL_EMBED_PROVIDER || "xenova",
     LOCAL_EMBED_MODEL: process.env.LOCAL_EMBED_MODEL || "Xenova/all-MiniLM-L6-v2",
-    CLOUD_OCR_MODEL: process.env.CLOUD_OCR_MODEL || null,  // null = use CLOUD_COMPLEX_MODEL
-    LOCAL_OCR_MODEL: process.env.LOCAL_OCR_MODEL || null,  // null = use LOCAL_COMPLEX_MODEL
+    CLOUD_OCR_MODEL: process.env.CLOUD_OCR_MODEL || null, // null = use CLOUD_COMPLEX_MODEL
+    LOCAL_OCR_MODEL: process.env.LOCAL_OCR_MODEL || null, // null = use LOCAL_COMPLEX_MODEL
     PROCESSING_MODE: (process.env.PROCESSING_MODE as "cloud" | "local") || "cloud",
     WCD_URL: process.env.WCD_URL || process.env.WEAVIATE_URL || "",
     WCD_API_KEY: process.env.WCD_API_KEY || process.env.WEAVIATE_API_KEY || "",
-    WEAVIATE_IS_LOCAL: process.env.WEAVIATE_IS_LOCAL === "true" || process.env.WEAVIATE_IS_LOCAL === "True",
+    WEAVIATE_IS_LOCAL:
+      process.env.WEAVIATE_IS_LOCAL === "true" || process.env.WEAVIATE_IS_LOCAL === "True",
     WEAVIATE_IS_CUSTOM: false,
     LOCAL_WEAVIATE_PORT: parseInt(process.env.LOCAL_WEAVIATE_PORT || "8080"),
     LOCAL_WEAVIATE_GRPC_PORT: parseInt(process.env.LOCAL_WEAVIATE_GRPC_PORT || "50051"),
@@ -143,7 +144,10 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
   };
 }
 
-export function defaultBackendConfig(id: string, overrides: Partial<BackendConfig> = {}): BackendConfig {
+export function defaultBackendConfig(
+  id: string,
+  overrides: Partial<BackendConfig> = {},
+): BackendConfig {
   return {
     id,
     name: "New Config",
@@ -171,7 +175,9 @@ export function defaultFrontendConfig(overrides: Partial<FrontendConfig> = {}): 
     save_location_wcd_url: process.env.WCD_URL || process.env.WEAVIATE_URL || "",
     save_location_wcd_api_key: process.env.WCD_API_KEY || process.env.WEAVIATE_API_KEY || "",
     save_location_local_weaviate_port: parseInt(process.env.LOCAL_WEAVIATE_PORT || "8080"),
-    save_location_local_weaviate_grpc_port: parseInt(process.env.LOCAL_WEAVIATE_GRPC_PORT || "50051"),
+    save_location_local_weaviate_grpc_port: parseInt(
+      process.env.LOCAL_WEAVIATE_GRPC_PORT || "50051",
+    ),
     save_location_custom_http_host: "",
     save_location_custom_http_port: 80,
     save_location_custom_http_secure: false,
@@ -184,18 +190,25 @@ export function defaultFrontendConfig(overrides: Partial<FrontendConfig> = {}): 
 
 export function checkSettings(settings: Settings) {
   const isCloud = (settings.PROCESSING_MODE || "cloud") === "cloud";
-  const baseProvider    = isCloud ? settings.CLOUD_BASE_PROVIDER    : settings.LOCAL_BASE_PROVIDER;
-  const baseModel       = isCloud ? settings.CLOUD_BASE_MODEL        : settings.LOCAL_BASE_MODEL;
-  const complexProvider = isCloud ? settings.CLOUD_COMPLEX_PROVIDER  : settings.LOCAL_COMPLEX_PROVIDER;
-  const complexModel    = isCloud ? settings.CLOUD_COMPLEX_MODEL     : settings.LOCAL_COMPLEX_MODEL;
+  const baseProvider = isCloud ? settings.CLOUD_BASE_PROVIDER : settings.LOCAL_BASE_PROVIDER;
+  const baseModel = isCloud ? settings.CLOUD_BASE_MODEL : settings.LOCAL_BASE_MODEL;
+  const complexProvider = isCloud
+    ? settings.CLOUD_COMPLEX_PROVIDER
+    : settings.LOCAL_COMPLEX_PROVIDER;
+  const complexModel = isCloud ? settings.CLOUD_COMPLEX_MODEL : settings.LOCAL_COMPLEX_MODEL;
 
   return {
-    base_model:      baseModel      != null && baseModel      !== "",
-    base_provider:   baseProvider   != null && baseProvider   !== "",
-    complex_model:   complexModel   != null && complexModel   !== "",
-    complex_provider:complexProvider!= null && complexProvider!== "",
-    wcd_url: settings.WEAVIATE_IS_LOCAL || settings.WEAVIATE_IS_CUSTOM || (settings.WCD_URL != null && settings.WCD_URL !== ""),
-    wcd_api_key: settings.WEAVIATE_IS_LOCAL || settings.WEAVIATE_IS_CUSTOM || (settings.WCD_API_KEY != null && settings.WCD_API_KEY !== ""),
+    base_model: baseModel != null && baseModel !== "",
+    base_provider: baseProvider != null && baseProvider !== "",
+    complex_model: complexModel != null && complexModel !== "",
+    complex_provider: complexProvider != null && complexProvider !== "",
+    wcd_url:
+      settings.WEAVIATE_IS_LOCAL ||
+      settings.WEAVIATE_IS_CUSTOM ||
+      (settings.WCD_URL != null && settings.WCD_URL !== ""),
+    wcd_api_key:
+      settings.WEAVIATE_IS_LOCAL ||
+      settings.WEAVIATE_IS_CUSTOM ||
+      (settings.WCD_API_KEY != null && settings.WCD_API_KEY !== ""),
   };
 }
-

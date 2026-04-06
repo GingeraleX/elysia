@@ -13,7 +13,8 @@ const de: Messages = {
     userHasNoTenants: "Der Benutzer hat keine Mandanten",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
     accountPending: "This account is awaiting super-admin approval.",
-    accountRejected: "Dieses Konto wurde nicht freigegeben. Wenden Sie sich an den Administrator, wenn Sie dies für einen Fehler halten.",
+    accountRejected:
+      "Dieses Konto wurde nicht freigegeben. Wenden Sie sich an den Administrator, wenn Sie dies für einen Fehler halten.",
   },
   validation: {
     missingRequiredFields: "Pflichtfelder fehlen",
@@ -52,7 +53,7 @@ const de: Messages = {
     userIdQueryRequired: "user_id und query sind erforderlich",
     missingApiKey:
       "Für den Anbieter **{provider}** ist kein API-Key konfiguriert.\n\nFüge deinen API-Key unter **Einstellungen → KI-Konfiguration** hinzu und versuche es erneut.",
-    searchFailed: "⚠ Suche in der Sammlung \"{collection}\" fehlgeschlagen: {error}",
+    searchFailed: '⚠ Suche in der Sammlung "{collection}" fehlgeschlagen: {error}',
     reasoningAggregated: "{records} Datensatz(e) aggregiert.",
     reasoningVisualized: "{records} Datensatz(e) aus {collections} Sammlung(en) visualisiert.",
     reasoningRetrievedAs: "{records} Datensatz(e) als {type} abgerufen.",
@@ -67,10 +68,13 @@ const de: Messages = {
     suggestionOverview: "Kannst du eine Übersicht der verfügbaren Daten zeigen?",
     suggestionAnalysis: "Welche Analysen kannst du durchführen?",
     respondInLanguage: "Antworte auf {language}.",
-    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
-    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    guestLimitReached:
+      "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked:
+      "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "Das Modell hat nicht rechtzeitig geantwortet. Bitte versuche es erneut.",
-    streamCutShort: "Das Modell hat die Antwort zu früh abgebrochen, daher ist diese Antwort möglicherweise unvollständig.",
+    streamCutShort:
+      "Das Modell hat die Antwort zu früh abgebrochen, daher ist diese Antwort möglicherweise unvollständig.",
   },
   graph: {
     root: "Wurzel",
@@ -98,7 +102,8 @@ const de: Messages = {
       explicitWeb: "Ausdrückliche Internetanfrage.",
       internalBusinessData: "Frage zu Geschäftsdaten — Suche in der Wissensdatenbank.",
       recoveredNonJson: "Aus einer Nicht-JSON-Routing-Antwort wiederhergestellt.",
-      fallbackDocuments: "Fallback — Routing-Modell nicht verfügbar; Suche in der Wissensdatenbank.",
+      fallbackDocuments:
+        "Fallback — Routing-Modell nicht verfügbar; Suche in der Wissensdatenbank.",
       fallbackDefault: "Fallback — Routing-Modell nicht verfügbar.",
     },
   },
@@ -108,7 +113,8 @@ const de: Messages = {
     noTenant: "Dieses Konto ist keinem Mandanten zugeordnet.",
     tenantMismatch: "Zugriff verweigert — rohe Audits sind auf den eigenen Mandanten beschränkt.",
     disabled: "Rohe Audits sind für diesen Mandanten deaktiviert.",
-    expired: "Für diesen Durchlauf ist kein rohes Audit verfügbar. Rohe Audits verfallen 30 Minuten nach dem Durchlauf.",
+    expired:
+      "Für diesen Durchlauf ist kein rohes Audit verfügbar. Rohe Audits verfallen 30 Minuten nach dem Durchlauf.",
   },
   presets: {
     canonicalName: "Standard (alle Tools)",
@@ -138,4 +144,3 @@ const de: Messages = {
 };
 
 export default de;
-

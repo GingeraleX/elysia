@@ -174,7 +174,12 @@ export interface EnvRecord {
   product_description?: string;
   // Conversation / thread
   conversation_id?: string;
-  conversation_messages?: Array<{ author: string; content: string; timestamp: string; relevant: boolean }>;
+  conversation_messages?: Array<{
+    author: string;
+    content: string;
+    timestamp: string;
+    relevant: boolean;
+  }>;
   // Single message
   message_author?: string;
   message_timestamp?: string;
@@ -186,7 +191,9 @@ export interface EnvRecord {
   [key: string]: unknown;
 }
 
-function parseRawDetails(raw: string | Record<string, unknown> | undefined): Record<string, unknown> {
+function parseRawDetails(
+  raw: string | Record<string, unknown> | undefined,
+): Record<string, unknown> {
   if (!raw) return {};
   if (typeof raw === "object") return raw as Record<string, unknown>;
   try {
@@ -227,10 +234,13 @@ function detectCorporateIdentity(results: EnvRecord[]): string {
   if (candidates.length === 0) return "";
 
   // Return most frequent candidate
-  const freq = candidates.reduce((acc, c) => {
-    acc[c] = (acc[c] || 0) + 1;
-    return acc;
-  }, {} as Record<string, number>);
+  const freq = candidates.reduce(
+    (acc, c) => {
+      acc[c] = (acc[c] || 0) + 1;
+      return acc;
+    },
+    {} as Record<string, number>,
+  );
 
   return Object.entries(freq).sort((a, b) => b[1] - a[1])[0][0];
 }
@@ -245,10 +255,7 @@ function detectCorporateIdentity(results: EnvRecord[]): string {
  *   (web search) where "import documents" guidance would be wrong.
  * @returns Formatted context string ready to be appended to the LLM prompt
  */
-export function formatEnvironmentContext(
-  results: EnvRecord[],
-  emptyNotice?: string
-): string {
+export function formatEnvironmentContext(results: EnvRecord[], emptyNotice?: string): string {
   if (!results || results.length === 0) {
     if (emptyNotice !== undefined) return emptyNotice;
     return `No matching documents were found in the knowledge base for this query.
@@ -283,7 +290,9 @@ INSTRUCTIONS FOR THIS RESPONSE:
     }
     // ─────────────────────────────────────────────────────────────────
 
-    const rawDetails = parseRawDetails(res.raw_details as string | Record<string, unknown> | undefined);
+    const rawDetails = parseRawDetails(
+      res.raw_details as string | Record<string, unknown> | undefined,
+    );
     validCount++;
 
     let block = `
@@ -301,7 +310,9 @@ INSTRUCTIONS FOR THIS RESPONSE:
       block += "> **TECHNICAL DETAILS (Absolute Truth):**\n";
       for (const [k, v] of rawEntries) {
         const lk = k.toLowerCase();
-        const isCurrency = ["cost", "price", "value", "total", "amount"].some((x) => lk.includes(x));
+        const isCurrency = ["cost", "price", "value", "total", "amount"].some((x) =>
+          lk.includes(x),
+        );
         const valStr = isCurrency ? `$${v}` : String(v);
         block += `  - ${k}: ${valStr}\n`;
       }
@@ -316,8 +327,8 @@ INSTRUCTIONS FOR THIS RESPONSE:
     }
 
     // Inject chart data — critical for visualization-aware responses
-    const chartLabels = Array.isArray(res.chart_labels) ? res.chart_labels as string[] : [];
-    const chartValues = Array.isArray(res.chart_values) ? res.chart_values as number[] : [];
+    const chartLabels = Array.isArray(res.chart_labels) ? (res.chart_labels as string[]) : [];
+    const chartValues = Array.isArray(res.chart_values) ? (res.chart_values as number[]) : [];
     if (chartLabels.length > 0 && chartValues.length > 0) {
       block += `> **CHART DATA AVAILABLE:**\n`;
       block += `>   labels: [${chartLabels.join(", ")}]\n`;
@@ -328,8 +339,8 @@ INSTRUCTIONS FOR THIS RESPONSE:
     // Inject ticket fields
     if (res.ticket_url || res.ticket_author) {
       block += `> **TICKET DATA:**\n`;
-      if (res.ticket_author)   block += `>   author: ${res.ticket_author}\n`;
-      if (res.ticket_url)      block += `>   url: ${res.ticket_url}\n`;
+      if (res.ticket_author) block += `>   author: ${res.ticket_author}\n`;
+      if (res.ticket_url) block += `>   url: ${res.ticket_url}\n`;
       if (res.ticket_updated_at) block += `>   updated_at: ${res.ticket_updated_at}\n`;
       if (res.ticket_comments !== undefined) block += `>   comments: ${res.ticket_comments}\n`;
       block += `>   → Emit a ticket display_payload for this record.\n`;
@@ -338,14 +349,14 @@ INSTRUCTIONS FOR THIS RESPONSE:
     // Inject product fields
     if (res.product_name || res.product_brand) {
       block += `> **PRODUCT DATA:**\n`;
-      if (res.product_name)        block += `>   name: ${res.product_name}\n`;
-      if (res.product_brand)       block += `>   brand: ${res.product_brand}\n`;
-      if (res.product_price)       block += `>   price: ${res.product_price}\n`;
-      if (res.product_rating)      block += `>   rating: ${res.product_rating}\n`;
-      if (res.product_category)    block += `>   category: ${res.product_category}\n`;
+      if (res.product_name) block += `>   name: ${res.product_name}\n`;
+      if (res.product_brand) block += `>   brand: ${res.product_brand}\n`;
+      if (res.product_price) block += `>   price: ${res.product_price}\n`;
+      if (res.product_rating) block += `>   rating: ${res.product_rating}\n`;
+      if (res.product_category) block += `>   category: ${res.product_category}\n`;
       if (res.product_subcategory) block += `>   subcategory: ${res.product_subcategory}\n`;
       if (res.product_description) block += `>   description: ${res.product_description}\n`;
-      if (res.image_url)           block += `>   image: ${res.image_url}\n`;
+      if (res.image_url) block += `>   image: ${res.image_url}\n`;
       if (Array.isArray(res.product_colors) && (res.product_colors as string[]).length > 0)
         block += `>   colors: [${(res.product_colors as string[]).join(", ")}]\n`;
       if (Array.isArray(res.product_tags) && (res.product_tags as string[]).length > 0)
@@ -355,7 +366,12 @@ INSTRUCTIONS FOR THIS RESPONSE:
 
     // Inject conversation messages
     const convMessages = Array.isArray(res.conversation_messages)
-      ? res.conversation_messages as Array<{ author: string; content: string; timestamp: string; relevant: boolean }>
+      ? (res.conversation_messages as Array<{
+          author: string;
+          content: string;
+          timestamp: string;
+          relevant: boolean;
+        }>)
       : [];
     if (convMessages.length > 0 || res.conversation_id) {
       block += `> **CONVERSATION DATA:** id=${res.conversation_id ?? "unknown"}, messages=${convMessages.length}\n`;
@@ -375,7 +391,7 @@ INSTRUCTIONS FOR THIS RESPONSE:
     if (res.doc_title) {
       block += `> **DOCUMENT DATA:** title="${res.doc_title}"`;
       if (res.doc_author) block += `, author=${res.doc_author}`;
-      if (res.doc_date)   block += `, date=${res.doc_date}`;
+      if (res.doc_date) block += `, date=${res.doc_date}`;
       block += `\n>   → Emit a document display_payload for this record.\n`;
     }
 
@@ -428,7 +444,7 @@ export function buildSystemMessage(
   environmentResults: EnvRecord[],
   uiLocale?: string,
   agent?: AgentPersona,
-  options: SystemMessageOptions = {}
+  options: SystemMessageOptions = {},
 ): string {
   const context = formatEnvironmentContext(environmentResults, options.emptyNotice);
 
@@ -527,7 +543,12 @@ export function extractChartPayloads(llmResponse: string): {
         y_axis_label?: string;
         x_labels?: string[];
         y_values?: Record<string, number[]>;
-        series?: Array<{ label: string; kind: "line" | "scatter"; x: (string | number)[]; y: number[] }>;
+        series?: Array<{
+          label: string;
+          kind: "line" | "scatter";
+          x: (string | number)[];
+          y: number[];
+        }>;
         data?: Record<string, { distribution: number[] }>;
       };
 
@@ -536,16 +557,18 @@ export function extractChartPayloads(llmResponse: string): {
       if (chartType === "bar_chart") {
         charts.push({
           type: "bar_chart",
-          objects: [{
-            title: raw.title ?? "",
-            description: "",
-            x_axis_label: raw.x_axis_label ?? "X",
-            y_axis_label: raw.y_axis_label ?? "Y",
-            data: {
-              x_labels: raw.x_labels ?? [],
-              y_values: raw.y_values ?? {},
+          objects: [
+            {
+              title: raw.title ?? "",
+              description: "",
+              x_axis_label: raw.x_axis_label ?? "X",
+              y_axis_label: raw.y_axis_label ?? "Y",
+              data: {
+                x_labels: raw.x_labels ?? [],
+                y_values: raw.y_values ?? {},
+              },
             },
-          }],
+          ],
           metadata: { chart_title: raw.title ?? "", chart_type: "bar" },
           code: { language: "", title: "", text: "" },
         });
@@ -553,32 +576,36 @@ export function extractChartPayloads(llmResponse: string): {
         const series = raw.series ?? [];
         charts.push({
           type: "scatter_or_line_chart",
-          objects: [{
-            title: raw.title ?? "",
-            description: "",
-            x_axis_label: raw.x_axis_label ?? "X",
-            y_axis_label: raw.y_axis_label ?? "Y",
-            data: {
-              x_axis: (series[0]?.x ?? []).map((v) => ({ value: v, label: null })),
-              y_axis: series.map((s) => ({
-                label: s.label,
-                kind: s.kind ?? "line",
-                data_points: s.y.map((v) => ({ value: v, label: null })),
-              })),
-              normalize_y_axis: false,
+          objects: [
+            {
+              title: raw.title ?? "",
+              description: "",
+              x_axis_label: raw.x_axis_label ?? "X",
+              y_axis_label: raw.y_axis_label ?? "Y",
+              data: {
+                x_axis: (series[0]?.x ?? []).map((v) => ({ value: v, label: null })),
+                y_axis: series.map((s) => ({
+                  label: s.label,
+                  kind: s.kind ?? "line",
+                  data_points: s.y.map((v) => ({ value: v, label: null })),
+                })),
+                normalize_y_axis: false,
+              },
             },
-          }],
+          ],
           metadata: { chart_title: raw.title ?? "", chart_type: "scatter_or_line" },
           code: { language: "", title: "", text: "" },
         });
       } else if (chartType === "histogram_chart") {
         charts.push({
           type: "histogram_chart",
-          objects: [{
-            title: raw.title ?? "",
-            description: "",
-            data: raw.data ?? {},
-          }],
+          objects: [
+            {
+              title: raw.title ?? "",
+              description: "",
+              data: raw.data ?? {},
+            },
+          ],
           metadata: { chart_title: raw.title ?? "", chart_type: "histogram" },
           code: { language: "", title: "", text: "" },
         });
@@ -601,13 +628,7 @@ export function extractChartPayloads(llmResponse: string): {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type DisplayResultType =
-  | "table"
-  | "document"
-  | "ticket"
-  | "ecommerce"
-  | "conversation"
-  | "message"
-  | "aggregation";
+  "table" | "document" | "ticket" | "ecommerce" | "conversation" | "message" | "aggregation";
 
 export interface DisplayResultPayload {
   type: DisplayResultType;
@@ -632,13 +653,19 @@ export function extractStructuredPayloads(llmResponse: string): {
   let match: RegExpExecArray | null;
 
   const VALID_TYPES: DisplayResultType[] = [
-    "table", "document", "ticket", "ecommerce", "conversation", "message", "aggregation",
+    "table",
+    "document",
+    "ticket",
+    "ecommerce",
+    "conversation",
+    "message",
+    "aggregation",
   ];
 
   while ((match = DISPLAY_FENCE_RE.exec(llmResponse)) !== null) {
     try {
       const raw: { type?: string; objects?: unknown[]; metadata?: unknown } = JSON.parse(
-        match[1].trim()
+        match[1].trim(),
       );
       const displayType = raw.type as DisplayResultType;
 
@@ -686,4 +713,3 @@ export function extractAllPayloads(llmResponse: string): AllExtractedPayloads {
   const { text: cleanText, displays } = extractStructuredPayloads(afterCharts);
   return { text: cleanText, charts, displays };
 }
-

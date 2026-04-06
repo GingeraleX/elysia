@@ -31,12 +31,15 @@ const collection = {
   },
   query: {
     fetchObjects: async (opts?: { filters?: unknown }) => {
-      const filters = opts?.filters as { target?: { property?: string }; value?: unknown } | undefined;
+      const filters = opts?.filters as
+        { target?: { property?: string }; value?: unknown } | undefined;
       if (filters) recordedFilters.push(filters);
       // Evaluate the simple equality predicate so a domain retry really retries;
       // a compound (And/Or) filter falls through to the whole fixture set.
       const property = filters?.target?.property;
-      const objects = property ? rows.filter((row) => row.properties[property] === filters?.value) : rows;
+      const objects = property
+        ? rows.filter((row) => row.properties[property] === filters?.value)
+        : rows;
       return { objects };
     },
   },

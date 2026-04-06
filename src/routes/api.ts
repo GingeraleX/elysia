@@ -1,6 +1,6 @@
 /**
  * Multi-Tenancy API Routes
- * 
+ *
  * These routes demonstrate multi-tenancy patterns
  * All main endpoints are in index.ts
  * This file is reserved for future API organization
@@ -8,19 +8,24 @@
 
 import type { DecoratedApp } from "../app/base";
 import type { CollectionLifecyclePort, CollectionMetadataPort } from "./route-deps";
-import type { ProcessingMode, SlotType} from "../services/model-registry";
-import { ONLINE_CONFIG, PROVIDER_URLS, buildModelsResponse, MODEL_SWAP_CATALOG, resolveSwapModel, getSlotCatalog, LOCAL_ROUTER_PORTS, getDisplayNameForGguf } from "../services/model-registry";
+import type { ProcessingMode, SlotType } from "../services/model-registry";
+import {
+  ONLINE_CONFIG,
+  PROVIDER_URLS,
+  buildModelsResponse,
+  MODEL_SWAP_CATALOG,
+  resolveSwapModel,
+  getSlotCatalog,
+  LOCAL_ROUTER_PORTS,
+  getDisplayNameForGguf,
+} from "../services/model-registry";
 import { defaultBackendConfig, defaultFrontendConfig, defaultSettings } from "../config/defaults";
 import { ingestionActive } from "../services/slot-state";
 import { plan as planStack } from "../services/resource-planner";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 import type { RuntimeState, SlotKey, StackMode } from "../services/runtime/runtime-state";
-import {
-  probeSsh,
-  spawnSlotSwap,
-  spawnStackRestart,
-} from "../services/runtime/process-supervisor";
+import { probeSsh, spawnSlotSwap, spawnStackRestart } from "../services/runtime/process-supervisor";
 import { applyModelConfig } from "../services/runtime/model-runtime";
 
 /** Host of a provider's endpoint — "" for providers without a fixed URL (azure). */
@@ -46,9 +51,8 @@ function providerHost(provider: string): string {
 export const createApiRoutes = (
   app: DecoratedApp,
   weaviateService: CollectionMetadataPort & CollectionLifecyclePort,
-  runtime: RuntimeState
+  runtime: RuntimeState,
 ) => {
-
   // GET /api/custom/mode-status
   const modeStatus = app.get("/api/custom/mode-status", () => {
     // The values the backend actually resolves for a tenant. Advertising a port
@@ -58,8 +62,13 @@ export const createApiRoutes = (
 
     // Check whether any cloud API key env var is populated.
     const cloudKeyEnvVars = [
-      "ARCANODE_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-      "OPENROUTER_API_KEY", "GROQ_API_KEY", "AZURE_API_KEY",
+      "ARCANODE_API_KEY",
+      "GOOGLE_API_KEY",
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "OPENROUTER_API_KEY",
+      "GROQ_API_KEY",
+      "AZURE_API_KEY",
     ];
     const hasCloudApiKeys = cloudKeyEnvVars.some((k) => {
       const val = process.env[k];
@@ -76,23 +85,23 @@ export const createApiRoutes = (
       isOffline: runtime.processingMode === "local",
       has_cloud_api_keys: hasCloudApiKeys,
       cloud: {
-        base_model:      ONLINE_CONFIG.BASE_MODEL,
-        complex_model:   ONLINE_CONFIG.COMPLEX_MODEL,
+        base_model: ONLINE_CONFIG.BASE_MODEL,
+        complex_model: ONLINE_CONFIG.COMPLEX_MODEL,
         embedding_model: "gemini-embedding-001",
-        provider:        ONLINE_CONFIG.BASE_PROVIDER,
-        requires_key:    `${ONLINE_CONFIG.BASE_PROVIDER.split("/")[0].toUpperCase()}_API_KEY`,
-        api_endpoint:    providerHost(ONLINE_CONFIG.BASE_PROVIDER),
+        provider: ONLINE_CONFIG.BASE_PROVIDER,
+        requires_key: `${ONLINE_CONFIG.BASE_PROVIDER.split("/")[0].toUpperCase()}_API_KEY`,
+        api_endpoint: providerHost(ONLINE_CONFIG.BASE_PROVIDER),
       },
       local: {
-        base_model:      localDefaults.LOCAL_BASE_MODEL,
-        complex_model:   localDefaults.LOCAL_COMPLEX_MODEL,
+        base_model: localDefaults.LOCAL_BASE_MODEL,
+        complex_model: localDefaults.LOCAL_COMPLEX_MODEL,
         embedding_model: "EmbeddingService (sentence-transformers/all-mpnet-base-v2)",
-        provider:        "local",
-        router_url:      localDefaults.LOCAL_MODEL_API_BASE,
-        requires_key:    null,
-        gpu_required:    "RTX 3090 / 24GB VRAM",
+        provider: "local",
+        router_url: localDefaults.LOCAL_MODEL_API_BASE,
+        requires_key: null,
+        gpu_required: "RTX 3090 / 24GB VRAM",
         vram_agent_mode: "~18 GB",
-        vram_ocr_mode:   "~16 GB (AI stack paused)",
+        vram_ocr_mode: "~16 GB (AI stack paused)",
       },
     };
   });
@@ -123,32 +132,35 @@ export const createApiRoutes = (
 
   // GET /api/custom/stack-mode — current GPU stack state + control-plane config status
   const stackModeStatus = toggleMode.get("/api/custom/stack-mode", () => {
-    const agentsScript     = process.env.AGENTS_SCRIPT;
-    const sshAgentsCmd     = process.env.SSH_AGENTS_CMD;
-    const swapScript       = process.env.SWAP_SCRIPT;
-    const sshSwapCmd       = process.env.SSH_SWAP_CMD;
+    const agentsScript = process.env.AGENTS_SCRIPT;
+    const sshAgentsCmd = process.env.SSH_AGENTS_CMD;
+    const swapScript = process.env.SWAP_SCRIPT;
+    const sshSwapCmd = process.env.SSH_SWAP_CMD;
     const agentsRouterCtrl = process.env.AGENTS_ROUTER_CONTROL_URL?.replace(/\/+$/, "");
 
     // Warn when both are set — SSH takes precedence, AGENTS_SCRIPT is silently ignored
     if (agentsScript && sshAgentsCmd) {
-      console.warn("⚠️  Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set. SSH_AGENTS_CMD takes priority — AGENTS_SCRIPT is ignored.");
+      console.warn(
+        "⚠️  Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set. SSH_AGENTS_CMD takes priority — AGENTS_SCRIPT is ignored.",
+      );
     }
 
     return {
       stack_mode: runtime.stackMode,
-      label: {
-        conversation:    "💬 Conversation — Flash:8082 + Brain:8081",
-        ingestion:       "📥 Ingestion — Flash:8082 + OCR-VL:8083 (Brain skipped)",
-        "ingestion-full":"📥 Ingestion Full — Flash:8082 + Brain:8081 + OCR-VL:8083",
-        "ocr-solo":      "📄 OCR-Solo — OCR-VL:8083 only",
-        flash:           "⚡ Flash-only — Flash:8082",
-        big_brain:       "🧠 Big Brain — Qwen3-VL-32B solo (all aliases, 128k, vision+thinking)",
-      }[runtime.stackMode] ?? runtime.stackMode,
+      label:
+        {
+          conversation: "💬 Conversation — Flash:8082 + Brain:8081",
+          ingestion: "📥 Ingestion — Flash:8082 + OCR-VL:8083 (Brain skipped)",
+          "ingestion-full": "📥 Ingestion Full — Flash:8082 + Brain:8081 + OCR-VL:8083",
+          "ocr-solo": "📄 OCR-Solo — OCR-VL:8083 only",
+          flash: "⚡ Flash-only — Flash:8082",
+          big_brain: "🧠 Big Brain — Qwen3-VL-32B solo (all aliases, 128k, vision+thinking)",
+        }[runtime.stackMode] ?? runtime.stackMode,
       big_brain_active: runtime.stackMode === "big_brain",
       // ── Control-plane configuration status ───────────────────────────────
-      scripts_configured:        !!(agentsScript || sshAgentsCmd || agentsRouterCtrl),
-      ssh_mode:                  !!(sshAgentsCmd),
-      swap_configured:           !!(swapScript || sshSwapCmd || agentsRouterCtrl),
+      scripts_configured: !!(agentsScript || sshAgentsCmd || agentsRouterCtrl),
+      ssh_mode: !!sshAgentsCmd,
+      swap_configured: !!(swapScript || sshSwapCmd || agentsRouterCtrl),
       router_control_configured: !!agentsRouterCtrl,
     };
   });
@@ -187,15 +199,27 @@ export const createApiRoutes = (
       force?: boolean;
     };
 
-    if (!mode || !["conversation", "ingestion", "ingestion-full", "ocr-solo", "big_brain", "flash"].includes(mode)) {
+    if (
+      !mode ||
+      !["conversation", "ingestion", "ingestion-full", "ocr-solo", "big_brain", "flash"].includes(
+        mode,
+      )
+    ) {
       set.status = STATUS_BY_CODE.invalid_input;
-      return { success: false, error: 'mode must be "conversation" | "ingestion" | "ingestion-full" | "ocr-solo" | "big_brain" | "flash"' };
+      return {
+        success: false,
+        error:
+          'mode must be "conversation" | "ingestion" | "ingestion-full" | "ocr-solo" | "big_brain" | "flash"',
+      };
     }
 
     // ── Ingestion lock — block stack restarts while ingestion is running ──
     if (ingestionActive) {
       set.status = STATUS_BY_CODE.conflict;
-      return { success: false, error: "Ingestion is in progress — cannot restart stack until it completes." };
+      return {
+        success: false,
+        error: "Ingestion is in progress — cannot restart stack until it completes.",
+      };
     }
 
     // ── Skip-if-same-mode (no overrides → no restart needed) ──────────────
@@ -212,12 +236,12 @@ export const createApiRoutes = (
     }
 
     // ── Resolve optional model alias overrides → GGUF filenames ──────────
-    const flashSpec  = base_model    ? resolveSwapModel(base_model)    : null;
-    const brainSpec  = complex_model ? resolveSwapModel(complex_model) : null;
-    const ocrSpec    = ocr_model     ? resolveSwapModel(ocr_model)     : null;
+    const flashSpec = base_model ? resolveSwapModel(base_model) : null;
+    const brainSpec = complex_model ? resolveSwapModel(complex_model) : null;
+    const ocrSpec = ocr_model ? resolveSwapModel(ocr_model) : null;
 
     const modelEnvOverrides: Record<string, string> = {};
-    if (flashSpec?.gguf)   modelEnvOverrides["FLASH_MODEL"] = flashSpec.gguf;
+    if (flashSpec?.gguf) modelEnvOverrides["FLASH_MODEL"] = flashSpec.gguf;
     // Brain is not loaded in ingestion / ocr-solo modes — don't pass BRAIN_MODEL or it
     // confuses start_agents.sh env-snapshot logic and wastes SSH command space.
     const brainStarted = mode !== "ingestion" && mode !== "ocr-solo";
@@ -228,27 +252,31 @@ export const createApiRoutes = (
       modelEnvOverrides["BIG_BRAIN_MODEL"] = brainSpec.gguf;
       if (brainSpec.mmproj) modelEnvOverrides["BIG_BRAIN_MMPROJ"] = brainSpec.mmproj;
     }
-    if (ocrSpec?.gguf)     modelEnvOverrides["OCR_MODEL"]   = ocrSpec.gguf;
-    if (ocrSpec?.mmproj)   modelEnvOverrides["OCR_MMPROJ"]  = ocrSpec.mmproj;
+    if (ocrSpec?.gguf) modelEnvOverrides["OCR_MODEL"] = ocrSpec.gguf;
+    if (ocrSpec?.mmproj) modelEnvOverrides["OCR_MMPROJ"] = ocrSpec.mmproj;
     // Inference tuning — temperature and context window
-    if (flash_temperature !== undefined) modelEnvOverrides["FLASH_TEMP"] = String(flash_temperature);
-    if (brain_temperature !== undefined) modelEnvOverrides["BRAIN_TEMP"] = String(brain_temperature);
-    if (ocr_temperature   !== undefined) modelEnvOverrides["OCR_TEMP"]   = String(ocr_temperature);
-    if (flash_ctx         !== undefined) modelEnvOverrides["FLASH_CTX"]  = String(flash_ctx);
-    if (brain_ctx         !== undefined) modelEnvOverrides["BRAIN_CTX"]  = String(brain_ctx);
-    if (ocr_ctx           !== undefined) modelEnvOverrides["OCR_CTX"]    = String(ocr_ctx);
+    if (flash_temperature !== undefined)
+      modelEnvOverrides["FLASH_TEMP"] = String(flash_temperature);
+    if (brain_temperature !== undefined)
+      modelEnvOverrides["BRAIN_TEMP"] = String(brain_temperature);
+    if (ocr_temperature !== undefined) modelEnvOverrides["OCR_TEMP"] = String(ocr_temperature);
+    if (flash_ctx !== undefined) modelEnvOverrides["FLASH_CTX"] = String(flash_ctx);
+    if (brain_ctx !== undefined) modelEnvOverrides["BRAIN_CTX"] = String(brain_ctx);
+    if (ocr_ctx !== undefined) modelEnvOverrides["OCR_CTX"] = String(ocr_ctx);
 
     if (Object.keys(modelEnvOverrides).length > 0) {
       logInfo("📦  Model overrides for stack restart:", modelEnvOverrides);
     }
 
-    const agentsScript     = process.env.AGENTS_SCRIPT;   // e.g. /workspace/enviria/local-ai/start_agents.sh
-    const sshAgentsCmd     = process.env.SSH_AGENTS_CMD;  // e.g. ssh c01-ts /workspace/enviria/local-ai/start_agents.sh
+    const agentsScript = process.env.AGENTS_SCRIPT; // e.g. /workspace/enviria/local-ai/start_agents.sh
+    const sshAgentsCmd = process.env.SSH_AGENTS_CMD; // e.g. ssh c01-ts /workspace/enviria/local-ai/start_agents.sh
     const agentsRouterCtrl = process.env.AGENTS_ROUTER_CONTROL_URL?.replace(/\/+$/, "");
 
     // Warn loudly — both set is a misconfiguration (SSH takes precedence, local is ignored)
     if (agentsScript && sshAgentsCmd) {
-      console.warn("⚠️  POST /api/custom/stack-mode: Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set. SSH_AGENTS_CMD is used; AGENTS_SCRIPT is ignored.");
+      console.warn(
+        "⚠️  POST /api/custom/stack-mode: Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set. SSH_AGENTS_CMD is used; AGENTS_SCRIPT is ignored.",
+      );
     }
 
     // ── Priority 1: Router control API (Docker — backend can't SSH to host) ──
@@ -261,22 +289,32 @@ export const createApiRoutes = (
           signal: AbortSignal.timeout(5000),
         });
         if (ctrlRes.ok) {
-          const ctrlBody = await ctrlRes.json() as Record<string, unknown>;
+          const ctrlBody = (await ctrlRes.json()) as Record<string, unknown>;
           runtime.setStackMode(mode);
-          const modelWarnings = Array.isArray(ctrlBody.model_warnings) ? ctrlBody.model_warnings as string[] : [];
+          const modelWarnings = Array.isArray(ctrlBody.model_warnings)
+            ? (ctrlBody.model_warnings as string[])
+            : [];
           if (modelWarnings.length > 0) {
             console.warn(`⚠️  Stack restart model warnings for mode=${mode}:`, modelWarnings);
           }
           return {
-            success: true, stack_mode: runtime.stackMode, spawned: !!(ctrlBody.spawned),
-            scripts_configured: true, ssh_mode: false,
+            success: true,
+            stack_mode: runtime.stackMode,
+            spawned: !!ctrlBody.spawned,
+            scripts_configured: true,
+            ssh_mode: false,
             message: String(ctrlBody.message ?? `Stack restart via router control API`),
             model_warnings: modelWarnings,
           };
         }
-        console.error(`⚠️  Router control API returned ${ctrlRes.status} — falling through to SSH/script`);
+        console.error(
+          `⚠️  Router control API returned ${ctrlRes.status} — falling through to SSH/script`,
+        );
       } catch (e) {
-        console.error("⚠️  Router control API unreachable — falling through to SSH/script:", String(e));
+        console.error(
+          "⚠️  Router control API unreachable — falling through to SSH/script:",
+          String(e),
+        );
       }
       // If router control was the only option (Docker deploy — no SSH/script fallback),
       // don't silently succeed. Return a clear error so the frontend can guide the user.
@@ -288,7 +326,8 @@ export const createApiRoutes = (
           spawned: false,
           scripts_configured: true,
           router_control_configured: true,
-          error: "Router control API unreachable — is temp_router.py running? Start it with: cd /workspace/enviria/local-ai && python3 temp_router.py",
+          error:
+            "Router control API unreachable — is temp_router.py running? Start it with: cd /workspace/enviria/local-ai && python3 temp_router.py",
         };
       }
     }
@@ -300,7 +339,8 @@ export const createApiRoutes = (
         stack_mode: runtime.stackMode,
         spawned: false,
         scripts_configured: false,
-        message: "State updated in memory only. Set SSH_AGENTS_CMD (remote GPU) or AGENTS_SCRIPT (local GPU) in backend/.env to enable automatic stack restart.",
+        message:
+          "State updated in memory only. Set SSH_AGENTS_CMD (remote GPU) or AGENTS_SCRIPT (local GPU) in backend/.env to enable automatic stack restart.",
       };
     }
 
@@ -310,12 +350,12 @@ export const createApiRoutes = (
       spawnStackRestart(mode, modelEnvOverrides);
       runtime.setStackMode(mode);
       return {
-        success:     true,
-        stack_mode:  runtime.stackMode,
-        spawned:     true,
+        success: true,
+        stack_mode: runtime.stackMode,
+        spawned: true,
         scripts_configured: true,
-        ssh_mode:    !!sshAgentsCmd,
-        message:     `Stack restarting in ${mode} mode — takes 30–90 s. Poll /api/custom/model-status to track slot readiness.`,
+        ssh_mode: !!sshAgentsCmd,
+        message: `Stack restarting in ${mode} mode — takes 30–90 s. Poll /api/custom/model-status to track slot readiness.`,
       };
     } catch (err) {
       console.error("❌ Failed to spawn stack restart:", err);
@@ -328,25 +368,44 @@ export const createApiRoutes = (
   // Probes local inference via temp_router /v1/models (works over SSH tunnel).
   // Cloud mode: returns configured model names immediately (always "ready").
   const modelStatus = stackModeControl.get("/api/custom/model-status", async () => {
-    const agentsScript     = process.env.AGENTS_SCRIPT;
-    const sshAgentsCmd     = process.env.SSH_AGENTS_CMD;
-    const swapScript       = process.env.SWAP_SCRIPT;
-    const sshSwapCmd       = process.env.SSH_SWAP_CMD;
+    const agentsScript = process.env.AGENTS_SCRIPT;
+    const sshAgentsCmd = process.env.SSH_AGENTS_CMD;
+    const swapScript = process.env.SWAP_SCRIPT;
+    const sshSwapCmd = process.env.SSH_SWAP_CMD;
     const agentsRouterCtrl = process.env.AGENTS_ROUTER_CONTROL_URL?.replace(/\/+$/, "");
     const scriptsConfigured = !!(agentsScript || sshAgentsCmd || agentsRouterCtrl);
-    const swapConfigured    = !!(swapScript   || sshSwapCmd   || agentsRouterCtrl);
+    const swapConfigured = !!(swapScript || sshSwapCmd || agentsRouterCtrl);
 
     if (runtime.processingMode === "cloud") {
       return {
         mode: "cloud",
         ready: true,
         scripts_configured: scriptsConfigured,
-        swap_configured:    swapConfigured,
+        swap_configured: swapConfigured,
         slots: {
-          base:       { ready: true, model: process.env.CLOUD_BASE_MODEL    ?? ONLINE_CONFIG.BASE_MODEL,    provider: ONLINE_CONFIG.BASE_PROVIDER },
-          complex:    { ready: true, model: process.env.CLOUD_COMPLEX_MODEL ?? ONLINE_CONFIG.COMPLEX_MODEL, provider: ONLINE_CONFIG.COMPLEX_PROVIDER },
-          embedding:  { ready: true, model: process.env.CLOUD_EMBED_MODEL   ?? "gemini-embedding-001",      provider: "gemini" },
-          extraction: { ready: true, model: process.env.CLOUD_OCR_MODEL ?? process.env.CLOUD_COMPLEX_MODEL ?? ONLINE_CONFIG.COMPLEX_MODEL, provider: ONLINE_CONFIG.COMPLEX_PROVIDER },
+          base: {
+            ready: true,
+            model: process.env.CLOUD_BASE_MODEL ?? ONLINE_CONFIG.BASE_MODEL,
+            provider: ONLINE_CONFIG.BASE_PROVIDER,
+          },
+          complex: {
+            ready: true,
+            model: process.env.CLOUD_COMPLEX_MODEL ?? ONLINE_CONFIG.COMPLEX_MODEL,
+            provider: ONLINE_CONFIG.COMPLEX_PROVIDER,
+          },
+          embedding: {
+            ready: true,
+            model: process.env.CLOUD_EMBED_MODEL ?? "gemini-embedding-001",
+            provider: "gemini",
+          },
+          extraction: {
+            ready: true,
+            model:
+              process.env.CLOUD_OCR_MODEL ??
+              process.env.CLOUD_COMPLEX_MODEL ??
+              ONLINE_CONFIG.COMPLEX_MODEL,
+            provider: ONLINE_CONFIG.COMPLEX_PROVIDER,
+          },
         },
       };
     }
@@ -355,7 +414,8 @@ export const createApiRoutes = (
     // We intentionally use the router (8090) rather than individual slots (8081/8082/8083)
     // because only 8090 is forwarded when developing with an SSH tunnel.
     const localBase = (process.env.LOCAL_MODEL_API_BASE ?? "http://127.0.0.1:8090/v1")
-      .replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+      .replace(/\/+$/, "")
+      .replace(/\/chat\/completions$/, "");
 
     const loadedAliases: string[] = [];
     let routerReady = false;
@@ -377,13 +437,15 @@ export const createApiRoutes = (
       // In Docker the route is host.docker.internal:8090 — no SSH tunnel needed.
       // In dev the route is 127.0.0.1:8090 — tunnel must be open.
       const msg = e instanceof Error ? e.message : String(e);
-      const isDockerDeploy = !!(agentsRouterCtrl) ||
+      const isDockerDeploy =
+        !!agentsRouterCtrl ||
         (process.env.LOCAL_MODEL_API_BASE ?? "").includes("host.docker.internal");
-      routerError = msg.includes("ECONNREFUSED") || msg.includes("connect")
-        ? isDockerDeploy
-          ? `Router unreachable — is start_agents.sh running on the host? (port 8090 not responding via host.docker.internal)`
-          : `Router unreachable — is the SSH tunnel open? (ssh -N -L 8090:localhost:8090 c01-ts)`
-        : `Router probe failed: ${msg}`;
+      routerError =
+        msg.includes("ECONNREFUSED") || msg.includes("connect")
+          ? isDockerDeploy
+            ? `Router unreachable — is start_agents.sh running on the host? (port 8090 not responding via host.docker.internal)`
+            : `Router unreachable — is the SSH tunnel open? (ssh -N -L 8090:localhost:8090 c01-ts)`
+          : `Router probe failed: ${msg}`;
     }
 
     const isBigBrain = runtime.stackMode === "big_brain";
@@ -398,7 +460,10 @@ export const createApiRoutes = (
           signal: AbortSignal.timeout(2000),
         });
         if (stateRes.ok) {
-          const state = await stateRes.json() as Record<string, { ready: boolean; models: string[] }>;
+          const state = (await stateRes.json()) as Record<
+            string,
+            { ready: boolean; models: string[] }
+          >;
           for (const [slotKey, info] of Object.entries(state)) {
             if (info.ready && info.models.length > 0) {
               // The first model ID from llama-server /v1/models is the --alias value
@@ -419,20 +484,28 @@ export const createApiRoutes = (
     // Using LOCAL_ROUTER_PORTS is the canonical check — it covers ALL model families
     // including Gemma 4 (e.g. "gemma-4-e2b-flash" → 8082, "gemma-4-e4b-brain" → 8081,
     // "gemma-4-e2b" → 8083) without relying on fragile alias-name pattern matching.
-    const flashReady = routerReady && loadedAliases.some(a => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8082 && !a.includes("big"));
-    const brainReady = routerReady && loadedAliases.some(a => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8081 || a.includes("big"));
+    const flashReady =
+      routerReady &&
+      loadedAliases.some((a) => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8082 && !a.includes("big"));
+    const brainReady =
+      routerReady &&
+      loadedAliases.some((a) => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8081 || a.includes("big"));
     // In big_brain mode, OCR is not a separate slot — the brain model handles all modalities.
     // Probing port 8083 in big_brain mode would always return false (not running) and show
     // "Not running" in the UI, confusing users. Use brainReady instead.
-    const ocrReady   = isBigBrain
+    const ocrReady = isBigBrain
       ? brainReady
-      : routerReady && loadedAliases.some(a => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8083);
+      : routerReady && loadedAliases.some((a) => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8083);
 
     // Resolve which alias is actually loaded on each slot using LOCAL_ROUTER_PORTS.
     // This ensures "model" in the response reflects the real GGUF, not a hardcoded default.
-    const flashAlias = loadedAliases.find(a => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8082 && !a.includes("big"));
-    const brainAlias = loadedAliases.find(a => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8081 && !a.includes("big"));
-    const ocrAlias   = loadedAliases.find(a => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8083);
+    const flashAlias = loadedAliases.find(
+      (a) => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8082 && !a.includes("big"),
+    );
+    const brainAlias = loadedAliases.find(
+      (a) => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8081 && !a.includes("big"),
+    );
+    const ocrAlias = loadedAliases.find((a) => (LOCAL_ROUTER_PORTS[a] ?? 0) === 8083);
 
     const flashModelName = flashReady
       ? getDisplayNameForGguf(runtime.slotModel("flash"), flashAlias)
@@ -452,16 +525,31 @@ export const createApiRoutes = (
       ready: routerReady && (isBigBrain ? brainReady : flashReady),
       // ── Control-plane status ────────────────────────────────────────────
       scripts_configured: scriptsConfigured,
-      swap_configured:    swapConfigured,
+      swap_configured: swapConfigured,
       router_control_configured: !!agentsRouterCtrl,
-      router_url:         localBase,
-      router_reachable:   routerReady,
-      router_error:       routerError ?? undefined,
+      router_url: localBase,
+      router_reachable: routerReady,
+      router_error: routerError ?? undefined,
       slots: {
         router: { ready: routerReady, port: 8090 },
-        flash:  { ready: flashReady,  port: 8082, model: flashModelName, alias: flashAlias ?? "gemini-1.5-flash"       },
-        brain:  { ready: brainReady,  port: 8081, model: brainModelName, alias: isBigBrain ? "gemini-big-brain" : (brainAlias ?? "gemini-2.5-pro") },
-        ocr:    { ready: ocrReady,    port: 8083, model: ocrModelName,   alias: ocrAlias   ?? "gemini-1.5-pro-vision"  },
+        flash: {
+          ready: flashReady,
+          port: 8082,
+          model: flashModelName,
+          alias: flashAlias ?? "gemini-1.5-flash",
+        },
+        brain: {
+          ready: brainReady,
+          port: 8081,
+          model: brainModelName,
+          alias: isBigBrain ? "gemini-big-brain" : (brainAlias ?? "gemini-2.5-pro"),
+        },
+        ocr: {
+          ready: ocrReady,
+          port: 8083,
+          model: ocrModelName,
+          alias: ocrAlias ?? "gemini-1.5-pro-vision",
+        },
       },
     };
   });
@@ -475,17 +563,18 @@ export const createApiRoutes = (
   // Returns whether SSH is reachable, router port is accessible, and which
   // scripts are configured. Use this to diagnose "nothing happens" issues.
   const agentHealth = modelStatus.get("/api/custom/agent-health", async () => {
-    const agentsScript     = process.env.AGENTS_SCRIPT;
-    const sshAgentsCmd     = process.env.SSH_AGENTS_CMD;
-    const swapScript       = process.env.SWAP_SCRIPT;
-    const sshSwapCmd       = process.env.SSH_SWAP_CMD;
+    const agentsScript = process.env.AGENTS_SCRIPT;
+    const sshAgentsCmd = process.env.SSH_AGENTS_CMD;
+    const swapScript = process.env.SWAP_SCRIPT;
+    const sshSwapCmd = process.env.SSH_SWAP_CMD;
     const agentsRouterCtrl = process.env.AGENTS_ROUTER_CONTROL_URL?.replace(/\/+$/, "");
-    const localBase        = (process.env.LOCAL_MODEL_API_BASE ?? "http://127.0.0.1:8090/v1")
-      .replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+    const localBase = (process.env.LOCAL_MODEL_API_BASE ?? "http://127.0.0.1:8090/v1")
+      .replace(/\/+$/, "")
+      .replace(/\/chat\/completions$/, "");
 
-    const sshMode           = !!(sshAgentsCmd);
+    const sshMode = !!sshAgentsCmd;
     const scriptsConfigured = !!(agentsScript || sshAgentsCmd || agentsRouterCtrl);
-    const swapConfigured    = !!(swapScript   || sshSwapCmd   || agentsRouterCtrl);
+    const swapConfigured = !!(swapScript || sshSwapCmd || agentsRouterCtrl);
 
     // 1. Test router reachability (2-second timeout)
     let routerReachable = false;
@@ -496,13 +585,15 @@ export const createApiRoutes = (
       if (!r.ok) routerError = `HTTP ${r.status}`;
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
-      const isDockerDeploy = !!(agentsRouterCtrl) ||
+      const isDockerDeploy =
+        !!agentsRouterCtrl ||
         (process.env.LOCAL_MODEL_API_BASE ?? "").includes("host.docker.internal");
-      routerError = msg.includes("ECONNREFUSED") || msg.includes("connect")
-        ? isDockerDeploy
-          ? `Router unreachable — is start_agents.sh running on the host? (port 8090 not responding via host.docker.internal)`
-          : `Connection refused — open the SSH tunnel: ssh -N -L 8090:localhost:8090 c01-ts`
-        : `Probe failed: ${msg}`;
+      routerError =
+        msg.includes("ECONNREFUSED") || msg.includes("connect")
+          ? isDockerDeploy
+            ? `Router unreachable — is start_agents.sh running on the host? (port 8090 not responding via host.docker.internal)`
+            : `Connection refused — open the SSH tunnel: ssh -N -L 8090:localhost:8090 c01-ts`
+          : `Probe failed: ${msg}`;
     }
 
     // 2. Test SSH connectivity (fire-and-forget echo test, 3-second timeout)
@@ -527,45 +618,57 @@ export const createApiRoutes = (
     // 4. Build human-readable hints for the Settings UI
     const hints: string[] = [];
     if (!scriptsConfigured) {
-      hints.push("Set AGENTS_ROUTER_CONTROL_URL (Docker), SSH_AGENTS_CMD (remote GPU), or AGENTS_SCRIPT (local) in backend/.env");
+      hints.push(
+        "Set AGENTS_ROUTER_CONTROL_URL (Docker), SSH_AGENTS_CMD (remote GPU), or AGENTS_SCRIPT (local) in backend/.env",
+      );
     }
     if (!swapConfigured) {
-      hints.push("Set AGENTS_ROUTER_CONTROL_URL, SSH_SWAP_CMD, or SWAP_SCRIPT in backend/.env to enable hot-swap");
+      hints.push(
+        "Set AGENTS_ROUTER_CONTROL_URL, SSH_SWAP_CMD, or SWAP_SCRIPT in backend/.env to enable hot-swap",
+      );
     }
     if (sshMode && sshReachable === false) {
       hints.push(`SSH unreachable: ${sshError ?? "unknown error"}`);
     }
     if (agentsRouterCtrl && routerCtrlReachable === false) {
-      hints.push(`Router control API unreachable: ${routerCtrlError ?? "unknown error"} — is temp_router.py running on the host?`);
+      hints.push(
+        `Router control API unreachable: ${routerCtrlError ?? "unknown error"} — is temp_router.py running on the host?`,
+      );
     }
     if (!routerReachable) {
-      const isDockerDeploy = !!(agentsRouterCtrl) ||
+      const isDockerDeploy =
+        !!agentsRouterCtrl ||
         (process.env.LOCAL_MODEL_API_BASE ?? "").includes("host.docker.internal");
-      hints.push(routerError ?? (isDockerDeploy
-        ? "Router not reachable — run start_agents.sh on the host (port 8090 must be listening)"
-        : "Router not reachable — check LOCAL_MODEL_API_BASE and SSH tunnel"));
+      hints.push(
+        routerError ??
+          (isDockerDeploy
+            ? "Router not reachable — run start_agents.sh on the host (port 8090 must be listening)"
+            : "Router not reachable — check LOCAL_MODEL_API_BASE and SSH tunnel"),
+      );
     }
     if (agentsScript && sshAgentsCmd) {
-      hints.push("⚠️  Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set — SSH_AGENTS_CMD wins, AGENTS_SCRIPT is ignored");
+      hints.push(
+        "⚠️  Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set — SSH_AGENTS_CMD wins, AGENTS_SCRIPT is ignored",
+      );
     }
 
     return {
       ok: scriptsConfigured && (sshMode ? sshReachable === true : true) && routerReachable,
-      processing_mode:              runtime.processingMode,
-      stack_mode:                   runtime.stackMode,
-      scripts_configured:           scriptsConfigured,
-      swap_configured:              swapConfigured,
-      ssh_mode:                     sshMode,
-      ssh_reachable:                sshReachable,
-      ssh_error:                    sshError ?? undefined,
-      ssh_host:                     sshAgentsCmd ? sshAgentsCmd.trim().split(/\s+/)[1] : null,
-      router_url:                   localBase,
-      router_reachable:             routerReachable,
-      router_error:                 routerError ?? undefined,
-      router_control_configured:    !!agentsRouterCtrl,
-      router_control_url:           agentsRouterCtrl ?? null,
-      router_control_reachable:     routerCtrlReachable,
-      router_control_error:         routerCtrlError ?? undefined,
+      processing_mode: runtime.processingMode,
+      stack_mode: runtime.stackMode,
+      scripts_configured: scriptsConfigured,
+      swap_configured: swapConfigured,
+      ssh_mode: sshMode,
+      ssh_reachable: sshReachable,
+      ssh_error: sshError ?? undefined,
+      ssh_host: sshAgentsCmd ? sshAgentsCmd.trim().split(/\s+/)[1] : null,
+      router_url: localBase,
+      router_reachable: routerReachable,
+      router_error: routerError ?? undefined,
+      router_control_configured: !!agentsRouterCtrl,
+      router_control_url: agentsRouterCtrl ?? null,
+      router_control_reachable: routerCtrlReachable,
+      router_control_error: routerCtrlError ?? undefined,
       hints,
     };
   });
@@ -628,9 +731,8 @@ export const createApiRoutes = (
     }
 
     // Validate and apply custom context size if provided
-    const effectiveCtx = (ctx_size && ctx_size >= 2048 && ctx_size <= spec.modelMaxCtx)
-      ? ctx_size
-      : spec.ctxSize;
+    const effectiveCtx =
+      ctx_size && ctx_size >= 2048 && ctx_size <= spec.modelMaxCtx ? ctx_size : spec.ctxSize;
 
     const swapScript = process.env.SWAP_SCRIPT; // e.g. /workspace/enviria/local-ai/swap_slot.sh
     const sshSwapCmd = process.env.SSH_SWAP_CMD; // e.g. ssh gpu-host /workspace/enviria/local-ai/swap_slot.sh
@@ -639,7 +741,9 @@ export const createApiRoutes = (
       // No swap script configured — just update the in-memory state.
       // The alias routing already works (temp_router routes to :port), but the
       // physical GGUF won't change until manual restart.
-      logInfo(`⚠️  swap-slot-model: No SWAP_SCRIPT/SSH_SWAP_CMD configured. Alias set to ${spec.alias} but physical GGUF unchanged.`);
+      logInfo(
+        `⚠️  swap-slot-model: No SWAP_SCRIPT/SSH_SWAP_CMD configured. Alias set to ${spec.alias} but physical GGUF unchanged.`,
+      );
       return {
         success: true,
         alias: spec.alias,
@@ -647,14 +751,22 @@ export const createApiRoutes = (
         port: spec.port,
         spawned: false,
         message: `Alias updated to ${spec.alias}. Set SWAP_SCRIPT or SSH_SWAP_CMD env var to enable physical GGUF swap.`,
-        spec: { label: spec.label, gguf: spec.gguf, mmproj: spec.mmproj, vram: spec.vram, runtime: spec.runtime, ctxSize: effectiveCtx, modelMaxCtx: spec.modelMaxCtx },
+        spec: {
+          label: spec.label,
+          gguf: spec.gguf,
+          mmproj: spec.mmproj,
+          vram: spec.vram,
+          runtime: spec.runtime,
+          ctxSize: effectiveCtx,
+          modelMaxCtx: spec.modelMaxCtx,
+        },
       };
     }
 
     // Build swap command arguments (the supervisor takes them as a typed object)
     const allAliases = Object.values(MODEL_SWAP_CATALOG)
-      .filter(s => s.slot === spec.slot)
-      .map(s => s.alias)
+      .filter((s) => s.slot === spec.slot)
+      .map((s) => s.alias)
       .join(" ");
 
     try {
@@ -669,7 +781,9 @@ export const createApiRoutes = (
         extraFlags: spec.extraFlags,
       });
 
-      logInfo(`🔄  swap-slot-model: Swapping ${spec.slot} slot to ${spec.label} (port ${spec.port}, pid=${outcome.pid})`);
+      logInfo(
+        `🔄  swap-slot-model: Swapping ${spec.slot} slot to ${spec.label} (port ${spec.port}, pid=${outcome.pid})`,
+      );
 
       return {
         success: true,
@@ -678,7 +792,13 @@ export const createApiRoutes = (
         port: spec.port,
         spawned: true,
         message: `Swapping ${spec.slot} slot → ${spec.label}. Takes 10–60s depending on model size. Poll /api/custom/model-status.`,
-        spec: { label: spec.label, gguf: spec.gguf, mmproj: spec.mmproj, vram: spec.vram, runtime: spec.runtime },
+        spec: {
+          label: spec.label,
+          gguf: spec.gguf,
+          mmproj: spec.mmproj,
+          vram: spec.vram,
+          runtime: spec.runtime,
+        },
       };
     } catch (err) {
       console.error("❌ Failed to spawn swap:", err);
@@ -692,15 +812,18 @@ export const createApiRoutes = (
   // Called by the frontend ModelMemoryBar on every dropdown/ctx change (debounced).
   // When stack_mode is provided, slots not active in that mode are excluded from the plan.
   const stackPlan = swapSlot.post("/api/custom/plan-stack", ({ body }) => {
-    const {
-      flash, brain, ocr,
-      flash_ctx, brain_ctx, ocr_ctx,
-      gpu_gb, safety_pct, stack_mode,
-    } = body as {
-      flash?: string; brain?: string; ocr?: string;
-      flash_ctx?: number; brain_ctx?: number; ocr_ctx?: number;
-      gpu_gb: number; safety_pct?: number; stack_mode?: string;
-    };
+    const { flash, brain, ocr, flash_ctx, brain_ctx, ocr_ctx, gpu_gb, safety_pct, stack_mode } =
+      body as {
+        flash?: string;
+        brain?: string;
+        ocr?: string;
+        flash_ctx?: number;
+        brain_ctx?: number;
+        ocr_ctx?: number;
+        gpu_gb: number;
+        safety_pct?: number;
+        stack_mode?: string;
+      };
 
     // ── Stack-mode slot filter ──────────────────────────────────────────
     // Only include slots that are actually active in the current stack mode.
@@ -717,22 +840,22 @@ export const createApiRoutes = (
     // When stack_mode is not provided (legacy callers), include all slots.
     let useFlash = flash;
     let useBrain = brain;
-    let useOcr   = ocr;
+    let useOcr = ocr;
 
     if (stack_mode) {
       const mode = stack_mode.toLowerCase();
       if (mode === "conversation") {
-        useOcr = undefined;                   // no OCR in conversation mode
+        useOcr = undefined; // no OCR in conversation mode
       } else if (mode === "flash") {
-        useBrain = undefined;                 // flash-only
+        useBrain = undefined; // flash-only
         useOcr = undefined;
       } else if (mode === "ingestion") {
-        useBrain = undefined;                 // no Brain in ingestion mode
+        useBrain = undefined; // no Brain in ingestion mode
       } else if (mode === "ocr-solo") {
-        useFlash = undefined;                 // OCR only
+        useFlash = undefined; // OCR only
         useBrain = undefined;
       } else if (mode === "big_brain") {
-        useFlash = undefined;                 // Brain only (large model)
+        useFlash = undefined; // Brain only (large model)
         useOcr = undefined;
       }
       // "ingestion-full" → all three slots → no filtering needed
@@ -741,7 +864,7 @@ export const createApiRoutes = (
     const result = planStack({
       flash: useFlash ? { model: useFlash, ctx: flash_ctx } : undefined,
       brain: useBrain ? { model: useBrain, ctx: brain_ctx } : undefined,
-      ocr:   useOcr   ? { model: useOcr,   ctx: ocr_ctx }   : undefined,
+      ocr: useOcr ? { model: useOcr, ctx: ocr_ctx } : undefined,
       gpuGb: gpu_gb || 24,
       safetyPct: safety_pct,
     });
@@ -760,49 +883,75 @@ export const createApiRoutes = (
       return { success: false, error: "apply-model-config is only meaningful in local mode" };
     }
     const {
-      flash, brain, ocr,
-      flash_temperature, brain_temperature, ocr_temperature,
-      flash_ctx, brain_ctx, ocr_ctx,
+      flash,
+      brain,
+      ocr,
+      flash_temperature,
+      brain_temperature,
+      ocr_temperature,
+      flash_ctx,
+      brain_ctx,
+      ocr_ctx,
     } = body as {
-      flash?: string; brain?: string; ocr?: string;
-      flash_temperature?: number; brain_temperature?: number; ocr_temperature?: number;
-      flash_ctx?: number; brain_ctx?: number; ocr_ctx?: number;
+      flash?: string;
+      brain?: string;
+      ocr?: string;
+      flash_temperature?: number;
+      brain_temperature?: number;
+      ocr_temperature?: number;
+      flash_ctx?: number;
+      brain_ctx?: number;
+      ocr_ctx?: number;
     };
     const swaps = await applyModelConfig(runtime, {
-      flash, brain, ocr,
-      flashTemp: flash_temperature, brainTemp: brain_temperature, ocrTemp: ocr_temperature,
-      flashCtx:  flash_ctx,         brainCtx:  brain_ctx,         ocrCtx:  ocr_ctx,
+      flash,
+      brain,
+      ocr,
+      flashTemp: flash_temperature,
+      brainTemp: brain_temperature,
+      ocrTemp: ocr_temperature,
+      flashCtx: flash_ctx,
+      brainCtx: brain_ctx,
+      ocrCtx: ocr_ctx,
     });
-    const anySpawned = swaps.some(s => s.spawned);
+    const anySpawned = swaps.some((s) => s.spawned);
     return { success: true, spawned: anySpawned, swaps };
   });
 
   // DELETE /api/custom/delete/:collection_name
   // Mirrors remote/features/delete_collection.py
-  const deleteCollection = applyConfig.delete("/api/custom/delete/:collection_name", async ({ params, set }) => {
-    const { collection_name } = params;
-    logInfo(`\n🗑️  CUSTOM DELETE COLLECTION: ${collection_name}`);
+  const deleteCollection = applyConfig.delete(
+    "/api/custom/delete/:collection_name",
+    async ({ params, set }) => {
+      const { collection_name } = params;
+      logInfo(`\n🗑️  CUSTOM DELETE COLLECTION: ${collection_name}`);
 
-    try {
-      // 1. Delete the Analysis metadata object
-      await weaviateService.deleteCollectionMetadata(collection_name).catch(() => null);
+      try {
+        // 1. Delete the Analysis metadata object
+        await weaviateService.deleteCollectionMetadata(collection_name).catch(() => null);
 
-      // 2. Delete the Collection registry object so it doesn't re-appear
-      await weaviateService.deleteCollectionRegistryEntry(collection_name).catch(() => null);
+        // 2. Delete the Collection registry object so it doesn't re-appear
+        await weaviateService.deleteCollectionRegistryEntry(collection_name).catch(() => null);
 
-      // 3. Delete the actual Weaviate data class (all vectors/objects)
-      await weaviateService.deleteWeaviateClass(collection_name).catch(() => null);
+        // 3. Delete the actual Weaviate data class (all vectors/objects)
+        await weaviateService.deleteWeaviateClass(collection_name).catch(() => null);
 
-      logInfo(`✅ Collection deleted: ${collection_name}`);
-      // Return status:"success" to match the frontend check in deleteCollection.ts
-      return { status: "success", message: `Collection "${collection_name}" deleted`, deleted: collection_name, error: "" };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      console.error("❌ Error deleting collection:", msg);
-      set.status = STATUS_BY_CODE.internal;
-      return { status: "error", message: msg, error: msg };
-    }
-  });
+        logInfo(`✅ Collection deleted: ${collection_name}`);
+        // Return status:"success" to match the frontend check in deleteCollection.ts
+        return {
+          status: "success",
+          message: `Collection "${collection_name}" deleted`,
+          deleted: collection_name,
+          error: "",
+        };
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        console.error("❌ Error deleting collection:", msg);
+        set.status = STATUS_BY_CODE.internal;
+        return { status: "error", message: msg, error: msg };
+      }
+    },
+  );
 
   // POST /api/default_config
   // Returns system defaults merged with any request body overrides.
@@ -840,4 +989,3 @@ export const createApiRoutes = (
 };
 
 export default createApiRoutes;
-

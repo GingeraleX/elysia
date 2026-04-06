@@ -6,7 +6,8 @@ import type { ConversationRow, Turn } from "./service";
 import type { WeaviateQueryPort } from "./tenant-repository";
 import { logInfo } from "../services/pipeline-logger";
 
-const SHOWCASE_FIXTURE_USER_ID = process.env.SHOWCASE_SEED_USER_ID?.trim() || "7b41d9c2f0a84e63b5d1c8a2e9f47036";
+const SHOWCASE_FIXTURE_USER_ID =
+  process.env.SHOWCASE_SEED_USER_ID?.trim() || "7b41d9c2f0a84e63b5d1c8a2e9f47036";
 
 const UUID_USER_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -88,7 +89,10 @@ export class ConversationRepository {
 
   constructor(private readonly port: WeaviateQueryPort) {}
 
-  async getSavedTrees(userId: string, tenantId: string): Promise<Record<string, { title: string; last_update_time: string }>> {
+  async getSavedTrees(
+    userId: string,
+    tenantId: string,
+  ): Promise<Record<string, { title: string; last_update_time: string }>> {
     const trees = await this.readSavedTrees(userId, tenantId);
 
     // A visitor lands here with nothing of their own. Copy the nightly demo in
@@ -97,13 +101,19 @@ export class ConversationRepository {
     if (Object.keys(trees).length > 0 || !isGuestIdentity(userId)) return trees;
 
     const seeded = await this.seedShowcaseForGuest(userId, tenantId).catch((err) => {
-      console.warn("[showcase] seeding failed — guest sees an empty list:", err instanceof Error ? err.message : err);
+      console.warn(
+        "[showcase] seeding failed — guest sees an empty list:",
+        err instanceof Error ? err.message : err,
+      );
       return false;
     });
     return seeded ? this.readSavedTrees(userId, tenantId) : trees;
   }
 
-  private async readSavedTrees(userId: string, tenantId: string): Promise<Record<string, { title: string; last_update_time: string }>> {
+  private async readSavedTrees(
+    userId: string,
+    tenantId: string,
+  ): Promise<Record<string, { title: string; last_update_time: string }>> {
     return this.port.retry(async () => {
       const collection = (await this.port.v3()).collections.get<Row>("Conversation");
       const { objects } = await collection.query.fetchObjects({
@@ -144,7 +154,9 @@ export class ConversationRepository {
     try {
       const fixtures = (
         await this.listConversations({ tenantId, userId: SHOWCASE_FIXTURE_USER_ID, limit: 50 })
-      ).filter((row) => Array.isArray(row?.tree_data) || String(row?.tree_data ?? "[]").trim() !== "[]");
+      ).filter(
+        (row) => Array.isArray(row?.tree_data) || String(row?.tree_data ?? "[]").trim() !== "[]",
+      );
 
       if (fixtures.length === 0) return false;
 
@@ -175,7 +187,9 @@ export class ConversationRepository {
         lastUpdateTime: now,
       });
 
-      logInfo(`[showcase] seeded ${fixtures.length} demo conversations + empty chat for guest ${userId.slice(0, 8)}…`);
+      logInfo(
+        `[showcase] seeded ${fixtures.length} demo conversations + empty chat for guest ${userId.slice(0, 8)}…`,
+      );
       return true;
     } finally {
       this.showcaseSeeding.delete(userId);
@@ -228,11 +242,13 @@ export class ConversationRepository {
    * turn still carries the metadata the flow view rebuilds from.
    */
 
-  async listConversations(opts: {
-    tenantId?: string;
-    userId?: string;
-    limit?: number;
-  } = {}): Promise<ConversationRow[]> {
+  async listConversations(
+    opts: {
+      tenantId?: string;
+      userId?: string;
+      limit?: number;
+    } = {},
+  ): Promise<ConversationRow[]> {
     const operands: FilterValue[] = [];
     const collection = (await this.port.v3()).collections.get<Row>("Conversation");
     if (opts.tenantId) {
@@ -242,7 +258,11 @@ export class ConversationRepository {
       operands.push(collection.filter.byProperty("user_id").equal(opts.userId));
     }
     const filters =
-      operands.length === 0 ? undefined : operands.length === 1 ? operands[0] : Filters.and(...operands);
+      operands.length === 0
+        ? undefined
+        : operands.length === 1
+          ? operands[0]
+          : Filters.and(...operands);
 
     const { objects } = await collection.query.fetchObjects({
       ...(filters ? { filters } : {}),
@@ -250,7 +270,15 @@ export class ConversationRepository {
       // created_at is requested here on purpose: the GraphQL field list this
       // replaces left it out, so every row came back without one and the showcase
       // copy below could never keep a fixture's timestamps, as its comment claims.
-      returnProperties: ["uuid", "user_id", "tenant_id", "title", "last_update_time", "tree_data", "created_at"],
+      returnProperties: [
+        "uuid",
+        "user_id",
+        "tenant_id",
+        "title",
+        "last_update_time",
+        "tree_data",
+        "created_at",
+      ],
     });
     return objects.map((object) => toConversationRow(object.properties));
   }
@@ -265,7 +293,7 @@ export class ConversationRepository {
 
   async loadConversationMeta(
     userId: string,
-    conversationId: string
+    conversationId: string,
   ): Promise<{ title: string; rebuild: Turn[] }> {
     return this.port.retry(async () => {
       const collection = (await this.port.v3()).collections.get<Row>("Conversation");
@@ -280,7 +308,10 @@ export class ConversationRepository {
 
       const row = objects[0];
       if (!row) return { title: "", rebuild: [] };
-      return { title: asString(row.properties, "title") || "", rebuild: parseTurns(row.properties.tree_data) };
+      return {
+        title: asString(row.properties, "title") || "",
+        rebuild: parseTurns(row.properties.tree_data),
+      };
     });
   }
 
@@ -321,7 +352,7 @@ export class ConversationRepository {
     userId: string,
     tenantId: string,
     title: string,
-    treeData: unknown[]
+    treeData: unknown[],
   ): Promise<void> {
     return this.port.retry(async () => {
       const collection = (await this.port.v3()).collections.get<Row>("Conversation");

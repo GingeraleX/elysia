@@ -20,7 +20,7 @@ export class CsvHandler implements EmbeddingHandler {
 
   async extractChunks(file: File): Promise<RawChunk[]> {
     const text = await file.text();
-    
+
     try {
       const records = parse(text, {
         columns: true,
@@ -31,9 +31,8 @@ export class CsvHandler implements EmbeddingHandler {
       console.error("❌ CSV parsing error:", error);
       throw new Error(
         `Failed to parse CSV: ${error instanceof Error ? error.message : "unknown error"}`,
-        { cause: error }
+        { cause: error },
       );
     }
   }
 }
-

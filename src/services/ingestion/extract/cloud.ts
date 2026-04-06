@@ -19,7 +19,7 @@ export async function extractCloud(
   context: string,
   googleApiKey: string,
   cloudModel?: string,
-  settings?: Record<string, unknown>
+  settings?: Record<string, unknown>,
 ): Promise<ExtractedRecord[]> {
   const GoogleGenAI = await loadGenAI();
   if (!GoogleGenAI) {
@@ -66,7 +66,9 @@ export async function extractCloud(
 
     const text: string = result.text ?? "";
     const records = parseExtractionJson(stripThinkingBlocks(text));
-    records.forEach((r) => { r.source_filename = filename; });
+    records.forEach((r) => {
+      r.source_filename = filename;
+    });
     return records;
   } catch (e: unknown) {
     const msg = (e as Error).message ?? "";

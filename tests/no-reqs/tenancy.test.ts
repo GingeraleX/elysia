@@ -28,7 +28,7 @@ const OTHER_SECRET = "a-different-secret-also-long-enough-to-sign";
 
 async function sign(
   payload: Record<string, unknown>,
-  options: { secret?: string; expiresIn?: string } = {}
+  options: { secret?: string; expiresIn?: string } = {},
 ): Promise<string> {
   const secret = options.secret ?? SECRET;
   return new SignJWT(payload)
@@ -106,7 +106,7 @@ describe("verifyToken", () => {
   it("refuses a token signed with a different secret, whatever it claims", async () => {
     const forged = await sign(
       { userId: "attacker", role: "OWNER", tenantId: "tenant-b" },
-      { secret: OTHER_SECRET }
+      { secret: OTHER_SECRET },
     );
     expect(await verifyToken(forged)).toBeNull();
   });
@@ -122,9 +122,9 @@ describe("verifyToken", () => {
 
   it("refuses an unsigned (alg: none) token", async () => {
     const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
-    const body = Buffer.from(
-      JSON.stringify({ userId: "attacker", role: "OWNER" })
-    ).toString("base64url");
+    const body = Buffer.from(JSON.stringify({ userId: "attacker", role: "OWNER" })).toString(
+      "base64url",
+    );
     expect(await verifyToken(`${header}.${body}.`)).toBeNull();
   });
 

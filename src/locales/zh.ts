@@ -23,8 +23,7 @@ const zh: Messages = {
     invalidJson: "无效的 JSON",
   },
   tenant: {
-    couldNotResolve:
-      "无法解析您的租户。请确保您的账户已完全初始化，然后重试。",
+    couldNotResolve: "无法解析您的租户。请确保您的账户已完全初始化，然后重试。",
   },
   apiKeys: {
     geminiRequired:
@@ -54,7 +53,7 @@ const zh: Messages = {
     userIdQueryRequired: "user_id and query are required",
     missingApiKey:
       "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
-    searchFailed: "⚠ Search failed for collection \"{collection}\": {error}",
+    searchFailed: '⚠ Search failed for collection "{collection}": {error}',
     reasoningAggregated: "Aggregated {records} record(s).",
     reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
     reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
@@ -69,8 +68,10 @@ const zh: Messages = {
     suggestionOverview: "Can you show me an overview of the available data?",
     suggestionAnalysis: "What kind of analysis can you perform?",
     respondInLanguage: "Respond in {language}.",
-    guestLimitReached: "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
-    guestIngestionBlocked: "Document ingestion requires an approved account. You can still chat as a guest.",
+    guestLimitReached:
+      "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
+    guestIngestionBlocked:
+      "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "模型未能及时响应，请重试。",
     streamCutShort: "模型未能及时完成响应，此回答可能不完整。",
   },
@@ -140,4 +141,3 @@ const zh: Messages = {
 };
 
 export default zh;
-

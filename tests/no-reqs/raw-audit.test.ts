@@ -53,7 +53,7 @@ describe("authorizeRawAudit — the access matrix", () => {
       authorizeRawAudit({
         viewer: { userId: null, role: "OWNER", status: "APPROVED", tenantId: "t" },
         capabilityEnabled: true,
-      })
+      }),
     ).toEqual({ allowed: false, reason: "unauthenticated" });
   });
 
@@ -63,15 +63,16 @@ describe("authorizeRawAudit — the access matrix", () => {
         authorizeRawAudit({
           viewer: approved({ role: "ADMIN", status }),
           capabilityEnabled: true,
-        })
+        }),
       ).toEqual({ allowed: false, reason: "not_approved" });
     }
   });
 
   it("allows an approved member of the same tenant when the capability is on", () => {
-    expect(
-      authorizeRawAudit({ viewer: approved(), capabilityEnabled: true })
-    ).toEqual({ allowed: true, tenantId: "tenant-a" });
+    expect(authorizeRawAudit({ viewer: approved(), capabilityEnabled: true })).toEqual({
+      allowed: true,
+      tenantId: "tenant-a",
+    });
   });
 
   it("allows a member to name their own tenant explicitly", () => {
@@ -80,7 +81,7 @@ describe("authorizeRawAudit — the access matrix", () => {
         viewer: approved(),
         requestedTenantId: "tenant-a",
         capabilityEnabled: true,
-      })
+      }),
     ).toEqual({ allowed: true, tenantId: "tenant-a" });
   });
 
@@ -90,7 +91,7 @@ describe("authorizeRawAudit — the access matrix", () => {
         viewer: approved({ role: "ADMIN" }),
         requestedTenantId: "tenant-b",
         capabilityEnabled: true,
-      })
+      }),
     ).toEqual({ allowed: false, reason: "tenant_mismatch" });
   });
 
@@ -99,7 +100,7 @@ describe("authorizeRawAudit — the access matrix", () => {
       authorizeRawAudit({
         viewer: approved({ tenantId: null }),
         capabilityEnabled: true,
-      })
+      }),
     ).toEqual({ allowed: false, reason: "no_tenant" });
   });
 
@@ -109,7 +110,7 @@ describe("authorizeRawAudit — the access matrix", () => {
         authorizeRawAudit({
           viewer: approved({ role }),
           capabilityEnabled: false,
-        })
+        }),
       ).toEqual({ allowed: false, reason: "disabled" });
     }
   });
@@ -120,7 +121,7 @@ describe("authorizeRawAudit — the access matrix", () => {
         viewer: approved({ role: "OWNER", tenantId: "tenant-owner" }),
         requestedTenantId: "tenant-b",
         capabilityEnabled: true,
-      })
+      }),
     ).toEqual({ allowed: true, tenantId: "tenant-b" });
 
     expect(
@@ -128,7 +129,7 @@ describe("authorizeRawAudit — the access matrix", () => {
         viewer: approved({ role: "OWNER", tenantId: "tenant-owner" }),
         requestedTenantId: "tenant-b",
         capabilityEnabled: false,
-      })
+      }),
     ).toEqual({ allowed: false, reason: "disabled" });
   });
 
@@ -137,7 +138,7 @@ describe("authorizeRawAudit — the access matrix", () => {
       authorizeRawAudit({
         viewer: approved({ role: "OWNER", tenantId: null }),
         capabilityEnabled: true,
-      })
+      }),
     ).toEqual({ allowed: false, reason: "no_tenant" });
   });
 });
@@ -158,7 +159,7 @@ describe("redactSecrets", () => {
 
   it("strips bearer tokens and api_key assignments", () => {
     const out = redactSecrets(
-      'Authorization: Bearer abcdef123456.xyz\napi_key: "supersecretvalue"\npassword=hunter2hunter2'
+      'Authorization: Bearer abcdef123456.xyz\napi_key: "supersecretvalue"\npassword=hunter2hunter2',
     );
     expect(out).not.toContain("abcdef123456");
     expect(out).not.toContain("supersecretvalue");
@@ -186,7 +187,7 @@ describe("raw audit buffer", () => {
 
   it("round-trips a turn and redacts it at store time", () => {
     recordRawAudit(
-      record({ prompt: "use key sk-livesecret1234567", response: "done sk-livesecret1234567" })
+      record({ prompt: "use key sk-livesecret1234567", response: "done sk-livesecret1234567" }),
     );
     const stored = getRawAudit("tenant-a", "q-1");
     expect(stored).not.toBeNull();

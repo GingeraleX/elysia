@@ -102,9 +102,9 @@ describe("parsePresetGraph — rejected shapes", () => {
   it("rejects an empty node set or a missing edge list", () => {
     expect(codeOf(parsePresetGraph({ nodes: {}, edges: [] }))).toBe("empty");
     expect(codeOf(parsePresetGraph({ nodes: validGraph().nodes }))).toBe("invalid_edge");
-    expect(
-      codeOf(parsePresetGraph({ nodes: validGraph().nodes, edges: "nope" }))
-    ).toBe("invalid_edge");
+    expect(codeOf(parsePresetGraph({ nodes: validGraph().nodes, edges: "nope" }))).toBe(
+      "invalid_edge",
+    );
   });
 
   it("rejects a graph larger than the cap", () => {
@@ -150,8 +150,8 @@ describe("parsePresetGraph — rejected shapes", () => {
         parsePresetGraph({
           nodes: validGraph().nodes,
           edges: [["root", "ghost"]],
-        })
-      )
+        }),
+      ),
     ).toBe("unknown_endpoint");
   });
 
@@ -164,12 +164,12 @@ describe("parsePresetGraph — rejected shapes", () => {
             ["root", "a"],
             ["root", "a"],
           ],
-        })
-      )
+        }),
+      ),
     ).toBe("duplicate_edge");
 
     expect(codeOf(parsePresetGraph({ nodes: validGraph().nodes, edges: [["root"]] }))).toBe(
-      "invalid_edge"
+      "invalid_edge",
     );
   });
 
@@ -201,8 +201,8 @@ describe("parsePresetGraph — rejected shapes", () => {
             ["root", "a"],
             ["orphan", "root"],
           ],
-        })
-      )
+        }),
+      ),
     ).toBe("incoming_to_root");
   });
 
@@ -222,8 +222,8 @@ describe("parsePresetGraph — rejected shapes", () => {
             ["a", "leaf"],
             ["b", "leaf"],
           ],
-        })
-      )
+        }),
+      ),
     ).toBe("multiple_parents");
   });
 
@@ -237,8 +237,8 @@ describe("parsePresetGraph — rejected shapes", () => {
             island: node({ name: "Island" }),
           },
           edges: [["root", "a"]],
-        })
-      )
+        }),
+      ),
     ).toBe("unreachable");
   });
 
@@ -251,8 +251,8 @@ describe("parsePresetGraph — rejected shapes", () => {
             dead: node({ name: "Dead", is_branch: true }),
           },
           edges: [["root", "dead"]],
-        })
-      )
+        }),
+      ),
     ).toBe("branch_structure");
 
     expect(
@@ -267,8 +267,8 @@ describe("parsePresetGraph — rejected shapes", () => {
             ["root", "answer"],
             ["answer", "after"],
           ],
-        })
-      )
+        }),
+      ),
     ).toBe("branch_structure");
   });
 });

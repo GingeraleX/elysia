@@ -38,7 +38,7 @@ const CONFIG: ModelConfig = {
 function handler(
   sourceType: SourceType,
   chunks: RawChunk[],
-  calls: string[] = []
+  calls: string[] = [],
 ): EmbeddingHandler {
   return {
     supports: () => true,
@@ -86,19 +86,82 @@ function models(roles: SourceType[], configs: ModelConfig[]): IngestionModelDeps
 function recordingAudit(events: AuditRecord[]) {
   return {
     logIngestionStart: async (userId: string, organizationId: string, fileCount: number) => {
-      events.push({ event: "ingestion_start", timestamp: "", userId, organizationId, status: "success", details: { fileCount } });
+      events.push({
+        event: "ingestion_start",
+        timestamp: "",
+        userId,
+        organizationId,
+        status: "success",
+        details: { fileCount },
+      });
     },
-    logFileParsed: async (userId: string, organizationId: string, fileName: string, fileId: string, chunkCount: number) => {
-      events.push({ event: "file_parsed", timestamp: "", userId, organizationId, fileName, fileId, status: "success", details: { chunkCount } });
+    logFileParsed: async (
+      userId: string,
+      organizationId: string,
+      fileName: string,
+      fileId: string,
+      chunkCount: number,
+    ) => {
+      events.push({
+        event: "file_parsed",
+        timestamp: "",
+        userId,
+        organizationId,
+        fileName,
+        fileId,
+        status: "success",
+        details: { chunkCount },
+      });
     },
-    logEmbeddingProcessed: async (userId: string, organizationId: string, fileId: string, fileName: string, chunkCount: number, modelName: string) => {
-      events.push({ event: "embedding_processed", timestamp: "", userId, organizationId, fileId, fileName, status: "success", details: { chunkCount, modelName } });
+    logEmbeddingProcessed: async (
+      userId: string,
+      organizationId: string,
+      fileId: string,
+      fileName: string,
+      chunkCount: number,
+      modelName: string,
+    ) => {
+      events.push({
+        event: "embedding_processed",
+        timestamp: "",
+        userId,
+        organizationId,
+        fileId,
+        fileName,
+        status: "success",
+        details: { chunkCount, modelName },
+      });
     },
-    logIngestionComplete: async (userId: string, organizationId: string, totalChunks: number, duration: number) => {
-      events.push({ event: "ingestion_complete", timestamp: "", userId, organizationId, status: "success", details: { totalChunks, durationMs: duration } });
+    logIngestionComplete: async (
+      userId: string,
+      organizationId: string,
+      totalChunks: number,
+      duration: number,
+    ) => {
+      events.push({
+        event: "ingestion_complete",
+        timestamp: "",
+        userId,
+        organizationId,
+        status: "success",
+        details: { totalChunks, durationMs: duration },
+      });
     },
-    logError: async (event: string, userId: string, organizationId: string, error: string, details?: Record<string, unknown>) => {
-      events.push({ event: `${event}_error`, timestamp: "", userId, organizationId, status: "failure", details: { error, ...details } });
+    logError: async (
+      event: string,
+      userId: string,
+      organizationId: string,
+      error: string,
+      details?: Record<string, unknown>,
+    ) => {
+      events.push({
+        event: `${event}_error`,
+        timestamp: "",
+        userId,
+        organizationId,
+        status: "failure",
+        details: { error, ...details },
+      });
     },
   };
 }
@@ -106,7 +169,10 @@ function recordingAudit(events: AuditRecord[]) {
 const file = (name: string, type = "text/plain") => new File(["x"], name, { type });
 
 const chunks = (count: number, size = 5): RawChunk[] =>
-  Array.from({ length: count }, (_, index) => ({ content: `chunk-${index}-`.padEnd(size, "x"), index }));
+  Array.from({ length: count }, (_, index) => ({
+    content: `chunk-${index}-`.padEnd(size, "x"),
+    index,
+  }));
 
 describe("IngestionManager.ingestFiles", () => {
   it("builds one object per chunk, embeds them and totals the summary", async () => {
@@ -114,7 +180,7 @@ describe("IngestionManager.ingestFiles", () => {
     const manager = new IngestionManager(
       router({ "text/plain": handler("text", chunks(3)) }),
       recordingAudit(events),
-      models([], [])
+      models([], []),
     );
 
     const result = await manager.ingestFiles([file("notes.txt")], USER);
@@ -131,7 +197,7 @@ describe("IngestionManager.ingestFiles", () => {
     const manager = new IngestionManager(
       router({ "text/plain": handler("text", chunks(2)) }),
       recordingAudit([]),
-      models([], [])
+      models([], []),
     );
 
     const result = await manager.ingestFiles([file("notes.txt")], USER);
@@ -155,7 +221,7 @@ describe("IngestionManager.ingestFiles", () => {
     const manager = new IngestionManager(
       router({ "text/csv": handler("csv", chunks(1)) }),
       recordingAudit([]),
-      models(roles, [])
+      models(roles, []),
     );
 
     const result = await manager.ingestFiles([file("rows.csv", "text/csv")], USER);
@@ -169,7 +235,7 @@ describe("IngestionManager.ingestFiles", () => {
     const manager = new IngestionManager(
       router({ "text/plain": handler("text", chunks(1)) }),
       recordingAudit([]),
-      models([], configs)
+      models([], configs),
     );
 
     await manager.ingestFiles([file("notes.txt")], USER);
@@ -182,7 +248,7 @@ describe("IngestionManager.ingestFiles", () => {
     const manager = new IngestionManager(
       router({ "text/plain": handler("text", chunks(2)) }),
       recordingAudit(events),
-      models([], [])
+      models([], []),
     );
 
     await manager.ingestFiles([file("notes.txt")], USER);
@@ -202,10 +268,13 @@ describe("IngestionManager.ingestFiles", () => {
     const manager = new IngestionManager(
       router({ "text/plain": handler("text", chunks(2)) }),
       recordingAudit(events),
-      models([], [])
+      models([], []),
     );
 
-    const result = await manager.ingestFiles([file("notes.txt"), file("scan.bin", "application/zip")], USER);
+    const result = await manager.ingestFiles(
+      [file("notes.txt"), file("scan.bin", "application/zip")],
+      USER,
+    );
 
     // The batch still succeeds; the unroutable file is reported, not thrown.
     expect(result.success).toBe(true);
@@ -231,10 +300,13 @@ describe("IngestionManager.ingestFiles", () => {
     const manager = new IngestionManager(
       router({ "application/pdf": broken, "text/plain": handler("text", chunks(1)) }),
       recordingAudit(events),
-      models([], [])
+      models([], []),
     );
 
-    const result = await manager.ingestFiles([file("scan.pdf", "application/pdf"), file("notes.txt")], USER);
+    const result = await manager.ingestFiles(
+      [file("scan.pdf", "application/pdf"), file("notes.txt")],
+      USER,
+    );
 
     expect(result.summary.totalChunks).toBe(1);
     expect(result.summary.byType).toEqual({ text: { files: 1, chunks: 1 } });
@@ -248,7 +320,7 @@ describe("IngestionManager.ingestFiles", () => {
     const manager = new IngestionManager(
       router({ "text/plain": handler("text", []) }),
       recordingAudit([]),
-      models([], [])
+      models([], []),
     );
 
     const result = await manager.ingestFiles([file("empty.txt")], USER);

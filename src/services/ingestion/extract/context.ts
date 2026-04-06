@@ -12,7 +12,7 @@ export async function detectGlobalContext(
   imageBase64: string,
   mimeType: string,
   googleApiKey: string,
-  settings?: Record<string, unknown>
+  settings?: Record<string, unknown>,
 ): Promise<string> {
   const GoogleGenAI = await loadGenAI();
   if (!GoogleGenAI) return "";
@@ -51,7 +51,7 @@ export async function detectGlobalContext(
 export async function detectLocalContext(
   imageBase64: string,
   mimeType: string,
-  settings?: Record<string, unknown>
+  settings?: Record<string, unknown>,
 ): Promise<string> {
   // Check if the vision model (OCR slot) is available
   const healthy = await checkSlotHealth(8083, settings);
@@ -71,7 +71,10 @@ export async function detectLocalContext(
           {
             role: "user",
             content: [
-              { type: "text", text: "/no_think\nAnalyze the header of this document. Identify Company Name and Year. Reply with ONLY a short label (e.g. 'Studio Martelli 2024'). No explanation, no punctuation." },
+              {
+                type: "text",
+                text: "/no_think\nAnalyze the header of this document. Identify Company Name and Year. Reply with ONLY a short label (e.g. 'Studio Martelli 2024'). No explanation, no punctuation.",
+              },
               { type: "image_url", image_url: { url: dataUri } },
             ],
           },
@@ -83,8 +86,11 @@ export async function detectLocalContext(
     });
 
     if (!res.ok) return "";
-    const data = await res.json() as Record<string, unknown>;
-    const label = ((data as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message?.content ?? "").trim();
+    const data = (await res.json()) as Record<string, unknown>;
+    const label = (
+      (data as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message
+        ?.content ?? ""
+    ).trim();
     return label.length > 0 && label.length < 80 ? label : "";
   } catch {
     return "";

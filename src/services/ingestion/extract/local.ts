@@ -44,7 +44,7 @@ export async function extractLocal(
   mimeType: string,
   filename: string,
   context: string,
-  settings?: Record<string, unknown>
+  settings?: Record<string, unknown>,
 ): Promise<ExtractedRecord[]> {
   // ── Stack mode ─────────────────────────────────────────────────────────
   const stackMode = (settings?.STACK_MODE as string) || "conversation";
@@ -73,7 +73,7 @@ export async function extractLocal(
   // extraction too — VL models handle text-only requests and produce far better JSON.
   let textModel: string;
   if (isBigBrain) {
-    textModel = BIG_BRAIN_MODEL;                        // gemini-big-brain → :8081
+    textModel = BIG_BRAIN_MODEL; // gemini-big-brain → :8081
   } else if (stackMode === "ocr-solo") {
     // Only :8083 (VL model) is running — VL models handle text-only requests too.
     textModel = (settings?.LOCAL_OCR_MODEL as string) || "gemini-1.5-pro-vision"; // → :8083
@@ -85,10 +85,10 @@ export async function extractLocal(
     // <think>...</think>, exhausting max_tokens before producing JSON.
     // Flash (even 0.8B) reliably produces structured JSON with /no_think.
     // VL is used ONLY for images (the vision path below handles that).
-    textModel = resolveLocalModel("base", settings);    // gemini-1.5-flash → :8082
+    textModel = resolveLocalModel("base", settings); // gemini-1.5-flash → :8082
   } else if (stackMode === "flash") {
     // Flash-only mode — only :8082 is running
-    textModel = resolveLocalModel("base", settings);    // gemini-1.5-flash → :8082
+    textModel = resolveLocalModel("base", settings); // gemini-1.5-flash → :8082
   } else {
     // conversation, ingestion-full, or unknown.
     //
@@ -105,14 +105,14 @@ export async function extractLocal(
     // clean JSON reliably with /no_think. Quality is lower but output is non-zero.
     // In ingestion-full mode, Brain is available and thinking is still attempted via the
     // complex model; use the base model there too for the same reason.
-    textModel = resolveLocalModel("base", settings);    // gemini-1.5-flash → :8082
+    textModel = resolveLocalModel("base", settings); // gemini-1.5-flash → :8082
   }
 
   // Vision path (direct → OCR slot 8083): use configured OCR VL model.
   // Default = gemini-1.5-pro-vision (Qwen3-VL-8B-Thinking alias on :8083).
   const visionModel = isBigBrain
     ? BIG_BRAIN_MODEL
-    : ((settings?.LOCAL_OCR_MODEL as string) || "gemini-1.5-pro-vision");
+    : (settings?.LOCAL_OCR_MODEL as string) || "gemini-1.5-pro-vision";
 
   // ── Brain mode routing summary ─────────────────────────────────────────
   if (isBigBrain) {
@@ -125,7 +125,6 @@ export async function extractLocal(
       note: "All content routes through brain slot :8081 (Qwen3-VL-32B)",
     });
   }
-
 
   // ── Resolve URLs once from tenant settings (Docker-safe) ──────────────
   const routerUrl = getRouterUrl(settings);
@@ -187,8 +186,14 @@ export async function extractLocal(
 
     // ── Guard: empty/tiny text → skip LLM call (prevents wasted tokens) ──
     if (textContent.trim().length < 5) {
-      plog("TXT_SKIP", { file: filename, reason: "content_too_short", len: textContent.trim().length }, "warn");
-      console.warn(`[IngestionEngine][Local] Skipping ${filename}: decoded text is too short (${textContent.trim().length} chars)`);
+      plog(
+        "TXT_SKIP",
+        { file: filename, reason: "content_too_short", len: textContent.trim().length },
+        "warn",
+      );
+      console.warn(
+        `[IngestionEngine][Local] Skipping ${filename}: decoded text is too short (${textContent.trim().length} chars)`,
+      );
       return [];
     }
 
@@ -197,7 +202,11 @@ export async function extractLocal(
       const brainHealthy = await checkSlotHealth(8081, settings);
       plog("BRAIN_SLOT_HEALTH", { port: 8081, healthy: brainHealthy, stackMode });
       if (!brainHealthy) {
-        throw new RouterConnectionError(routerUrl, "Big Brain model is not ready on port 8081 — wait for it to finish loading.", stackMode);
+        throw new RouterConnectionError(
+          routerUrl,
+          "Big Brain model is not ready on port 8081 — wait for it to finish loading.",
+          stackMode,
+        );
       }
     }
 
@@ -215,10 +224,18 @@ export async function extractLocal(
             plog("FLASH_DOWN_BRAIN_FALLBACK", { file: filename, stackMode }, "warn");
             textModel = resolveLocalModel("complex", settings); // route to Brain
           } else {
-            throw new RouterConnectionError(routerUrl, "Flash model is not running on port 8082 and Brain is also unavailable. Restart the stack.", stackMode);
+            throw new RouterConnectionError(
+              routerUrl,
+              "Flash model is not running on port 8082 and Brain is also unavailable. Restart the stack.",
+              stackMode,
+            );
           }
         } else {
-          throw new RouterConnectionError(routerUrl, "Flash model is not running on port 8082. Restart the stack or switch to a different mode.", stackMode);
+          throw new RouterConnectionError(
+            routerUrl,
+            "Flash model is not running on port 8082. Restart the stack or switch to a different mode.",
+            stackMode,
+          );
         }
       }
     }
@@ -235,30 +252,45 @@ export async function extractLocal(
     const isSmallModel = stackMode === "flash";
     const textWindow = {
       threshold: isSmallModel ? 4000 : 20_000, // chars — above this, split
-      size: isSmallModel ? 3000 : 12_000,      // chars per window (with overlap)
-      overlap: isSmallModel ? 200 : 500,       // overlap to preserve context
+      size: isSmallModel ? 3000 : 12_000, // chars per window (with overlap)
+      overlap: isSmallModel ? 200 : 500, // overlap to preserve context
     };
     const windows = windowText(textContent, textWindow);
 
     if (windows.length > 1) {
       plog("TXT_CHUNKING", {
-        file: filename, totalLen: textContent.length,
-        chunkSize: textWindow.size, estimatedChunks: windows.length,
+        file: filename,
+        totalLen: textContent.length,
+        chunkSize: textWindow.size,
+        estimatedChunks: windows.length,
       });
       const allChunkRecords: ExtractedRecord[] = [];
       for (let ci = 0; ci < windows.length; ci++) {
         const chunkPayload = {
           model: textModel,
           messages: [
-            { role: "system", content: isSmallModel ? buildSimpleExtractionPrompt(context) : buildExtractionPrompt(context) },
-            { role: "user", content: `/no_think\nFile: ${filename} (chunk ${ci + 1}/${windows.length})\n\n${windows[ci]}` },
+            {
+              role: "system",
+              content: isSmallModel
+                ? buildSimpleExtractionPrompt(context)
+                : buildExtractionPrompt(context),
+            },
+            {
+              role: "user",
+              content: `/no_think\nFile: ${filename} (chunk ${ci + 1}/${windows.length})\n\n${windows[ci]}`,
+            },
           ],
           temperature: 0.1,
           max_tokens: getMaxOutputTokens(textModel, "ingestion", 4096, windows[ci].length),
           chat_template_kwargs: { enable_thinking: false },
         };
         try {
-          plog("EXTRACT_CHUNK", { file: filename, chunk: ci + 1, total: windows.length, model: textModel });
+          plog("EXTRACT_CHUNK", {
+            file: filename,
+            chunk: ci + 1,
+            total: windows.length,
+            model: textModel,
+          });
           const chunkRes = await fetch(routerUrl, {
             method: "POST",
             headers: localAuthHeaders(settings),
@@ -272,27 +304,51 @@ export async function extractLocal(
               minLength: MICRO_RECORD_MIN_LENGTH,
             });
             allChunkRecords.push(...parsed.records);
-            plog("EXTRACT_CHUNK_DONE", { file: filename, chunk: ci + 1, records: parsed.records.length });
+            plog("EXTRACT_CHUNK_DONE", {
+              file: filename,
+              chunk: ci + 1,
+              records: parsed.records.length,
+            });
           }
         } catch (chunkErr) {
-          plog("EXTRACT_CHUNK_ERROR", { file: filename, chunk: ci + 1, error: errorMessage(chunkErr) }, "warn");
+          plog(
+            "EXTRACT_CHUNK_ERROR",
+            { file: filename, chunk: ci + 1, error: errorMessage(chunkErr) },
+            "warn",
+          );
         }
       }
       if (allChunkRecords.length > 0) {
-        plog("TXT_CHUNKING_RESULT", { file: filename, totalRecords: allChunkRecords.length, chunks: windows.length });
+        plog("TXT_CHUNKING_RESULT", {
+          file: filename,
+          totalRecords: allChunkRecords.length,
+          chunks: windows.length,
+        });
         return allChunkRecords;
       }
       // If chunking produced 0 records, fall through to full-text extraction below
-      plog("TXT_CHUNKING_FALLTHROUGH", { file: filename, reason: "0 records from all chunks — trying full text" }, "warn");
+      plog(
+        "TXT_CHUNKING_FALLTHROUGH",
+        { file: filename, reason: "0 records from all chunks — trying full text" },
+        "warn",
+      );
     }
 
     const requestPayload = {
       model: textModel,
       messages: [
-        { role: "system", content: isSmallModel ? buildSimpleExtractionPrompt(context) : buildExtractionPrompt(context) },
+        {
+          role: "system",
+          content: isSmallModel
+            ? buildSimpleExtractionPrompt(context)
+            : buildExtractionPrompt(context),
+        },
         // /no_think is a soft hint for Qwen3 models to skip their thinking chain.
         // chat_template_kwargs below is the hard disable (works for Qwen3 + Gemma 4).
-        { role: "user", content: `/no_think\nFile: ${filename}\n\nDocument Content:\n${textContent}` },
+        {
+          role: "user",
+          content: `/no_think\nFile: ${filename}\n\nDocument Content:\n${textContent}`,
+        },
       ],
       temperature: 0.1,
       max_tokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint),
@@ -305,7 +361,13 @@ export async function extractLocal(
     };
 
     try {
-      plog("EXTRACT_START", { file: filename, path: "text", model: textModel, url: routerUrl, maxTokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint) });
+      plog("EXTRACT_START", {
+        file: filename,
+        path: "text",
+        model: textModel,
+        url: routerUrl,
+        maxTokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint),
+      });
       const extractTextTs = Date.now();
       const res = await fetch(routerUrl, {
         method: "POST",
@@ -314,8 +376,12 @@ export async function extractLocal(
         signal: AbortSignal.timeout(180_000),
       });
       if (res.status === 503) {
-        const errBody = await res.json().catch(() => ({})) as Record<string, unknown>;
-        throw new RouterConnectionError(routerUrl, (errBody?.error as { message?: string })?.message, settings?.STACK_MODE as string);
+        const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        throw new RouterConnectionError(
+          routerUrl,
+          (errBody?.error as { message?: string })?.message,
+          settings?.STACK_MODE as string,
+        );
       }
       if (!res.ok) {
         console.error(`[IngestionEngine][Local] Text extraction HTTP ${res.status} from router`);
@@ -327,27 +393,41 @@ export async function extractLocal(
       const finishReason = choice.finishReason;
       const strippedLength = parsed.strippedLength;
       if (choice.usedReasoning) {
-        console.warn(`[IngestionEngine][Local] content empty — checking reasoning_content for JSON (${filename})`);
+        console.warn(
+          `[IngestionEngine][Local] content empty — checking reasoning_content for JSON (${filename})`,
+        );
       }
       if (finishReason === "length") {
         // The model hit max_tokens — either the output was truncated mid-JSON,
         // or the model spent all tokens on thinking and never produced JSON output.
         // stripThinkingBlocks handles unclosed <think> tags (strips to end-of-string),
         // but if ALL tokens were thinking the remaining content will be empty → 0 records.
-        console.warn(`[IngestionEngine][Local] finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`);
+        console.warn(
+          `[IngestionEngine][Local] finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`,
+        );
       }
       // Debug: log a prefix of the raw response when no JSON was found so we can diagnose
       // whether the model is outputting prose, thinking blocks, or nothing at all.
       if (records.length === 0 && choice.text.trim()) {
         const preview = choice.text.slice(0, 300).replace(/\n/g, "\\n");
-        console.warn(`[IngestionEngine][Local] 0 records from ${filename}. finish_reason="${finishReason}" model="${textModel}" rawLen=${choice.rawContent.length} strippedLen=${strippedLength} preview="${preview}"`);
-        plog("EXTRACT_ZERO_RECORDS", {
-          file: filename, path: "text", model: textModel, finishReason,
-          rawLen: choice.rawContent.length, strippedLen: strippedLength,
-          preview: choice.text.slice(0, 200),
-          prompt_tokens: choice.promptTokens,
-          completion_tokens: choice.completionTokens,
-        }, "warn");
+        console.warn(
+          `[IngestionEngine][Local] 0 records from ${filename}. finish_reason="${finishReason}" model="${textModel}" rawLen=${choice.rawContent.length} strippedLen=${strippedLength} preview="${preview}"`,
+        );
+        plog(
+          "EXTRACT_ZERO_RECORDS",
+          {
+            file: filename,
+            path: "text",
+            model: textModel,
+            finishReason,
+            rawLen: choice.rawContent.length,
+            strippedLen: strippedLength,
+            preview: choice.text.slice(0, 200),
+            prompt_tokens: choice.promptTokens,
+            completion_tokens: choice.completionTokens,
+          },
+          "warn",
+        );
       }
 
       // ── Conversation-mode fallback: try Brain slot when Flash produces 0 records ──
@@ -362,10 +442,16 @@ export async function extractLocal(
         const brainModel = resolveLocalModel("complex", settings);
         const brainHealthy = await checkSlotHealth(8081, settings);
         if (brainHealthy) {
-          plog("EXTRACT_BRAIN_FALLBACK", {
-            file: filename, flashModel: textModel, brainModel,
-            reason: "Flash returned 0 records — retrying with Brain slot",
-          }, "warn");
+          plog(
+            "EXTRACT_BRAIN_FALLBACK",
+            {
+              file: filename,
+              flashModel: textModel,
+              brainModel,
+              reason: "Flash returned 0 records — retrying with Brain slot",
+            },
+            "warn",
+          );
 
           const brainPayload = {
             ...requestPayload,
@@ -374,7 +460,10 @@ export async function extractLocal(
             // for thinking models which waste tokens on reasoning before JSON output.
             messages: [
               { role: "system", content: buildSimpleExtractionPrompt(context) },
-              { role: "user", content: `/no_think\nFile: ${filename}\n\nDocument Content:\n${textContent}` },
+              {
+                role: "user",
+                content: `/no_think\nFile: ${filename}\n\nDocument Content:\n${textContent}`,
+              },
             ],
             // Keep enable_thinking: false — if the Brain model ignores it,
             // stripThinkingBlocks will still attempt to salvage the JSON.
@@ -389,8 +478,11 @@ export async function extractLocal(
             if (brainRes.ok) {
               const brain = parseCompletion(await brainRes.json(), filename);
               plog("EXTRACT_BRAIN_RESULT", {
-                file: filename, model: brainModel, records: brain.records.length,
-                finish: brain.choice.finishReason, rawLen: brain.choice.rawContent.length,
+                file: filename,
+                model: brainModel,
+                records: brain.records.length,
+                finish: brain.choice.finishReason,
+                rawLen: brain.choice.rawContent.length,
                 strippedLen: brain.strippedLength,
               });
               if (brain.records.length > 0) {
@@ -398,9 +490,14 @@ export async function extractLocal(
               }
             }
           } catch (brainErr) {
-            plog("EXTRACT_BRAIN_FALLBACK_ERROR", {
-              file: filename, error: errorMessage(brainErr),
-            }, "warn");
+            plog(
+              "EXTRACT_BRAIN_FALLBACK_ERROR",
+              {
+                file: filename,
+                error: errorMessage(brainErr),
+              },
+              "warn",
+            );
           }
         }
       }
@@ -422,14 +519,17 @@ export async function extractLocal(
       if (e instanceof RouterConnectionError) throw e;
       if (isRouterDown(e)) throw new RouterConnectionError(routerUrl, undefined, stackMode);
       if (isTimeoutError(e)) {
-        const slotHint = isBigBrain ? "Big Brain (8081)"
-          : (stackMode === "ingestion" || stackMode === "flash") ? "Flash slot :8082"
-          : stackMode === "ocr-solo" ? "OCR slot :8083"
-          : "Brain slot :8081";
+        const slotHint = isBigBrain
+          ? "Big Brain (8081)"
+          : stackMode === "ingestion" || stackMode === "flash"
+            ? "Flash slot :8082"
+            : stackMode === "ocr-solo"
+              ? "OCR slot :8083"
+              : "Brain slot :8081";
         throw new RouterConnectionError(
           routerUrl,
           `Inference timed out — is model "${textModel}" running on ${slotHint}? Check GPU Stack Status in Settings.`,
-          stackMode
+          stackMode,
         );
       }
       console.error(`[IngestionEngine][Local] Text ${filename}: ${errorMessage(e)}`);
@@ -449,7 +549,9 @@ export async function extractLocal(
   if (isImage || isPdf) {
     if (isPdf) {
       // Redirect to text fallback — vision model can't process raw PDF bytes.
-      console.warn(`[IngestionEngine][Local] PDF reached vision path (pdftoppm unavailable?) — using text fallback: ${filename}`);
+      console.warn(
+        `[IngestionEngine][Local] PDF reached vision path (pdftoppm unavailable?) — using text fallback: ${filename}`,
+      );
       return extractLocalPdfTextFallback(payload, filename, context, textModel, settings);
     }
 
@@ -459,13 +561,18 @@ export async function extractLocal(
     if (!isBigBrain) {
       const ocrHealthy = await checkSlotHealth(8083, settings);
       if (!ocrHealthy) {
-        console.warn(`[IngestionEngine][Local] OCR slot :8083 unreachable — falling back to text extraction for ${filename}`);
+        console.warn(
+          `[IngestionEngine][Local] OCR slot :8083 unreachable — falling back to text extraction for ${filename}`,
+        );
         // Convert image to a text description request via the text model (flash/brain)
         const fallbackPayload = {
           model: textModel,
           messages: [
             { role: "system", content: buildExtractionPrompt(context) },
-            { role: "user", content: `/no_think\nFile: ${filename}\n\n[Image content — OCR slot unavailable. Extract what you can from the filename and context.]` },
+            {
+              role: "user",
+              content: `/no_think\nFile: ${filename}\n\n[Image content — OCR slot unavailable. Extract what you can from the filename and context.]`,
+            },
           ],
           temperature: 0.1,
           max_tokens: getMaxOutputTokens(textModel, "ingestion", 8192, inputByteHint),
@@ -497,7 +604,10 @@ export async function extractLocal(
           content: [
             // /no_think is the soft hint for Qwen3-VL and Qwen3.5 to skip the thinking chain.
             // chat_template_kwargs below is the hard disable — both are sent together.
-            { type: "text", text: `/no_think\nFile: ${filename}\n\nExtract all structured records from this document image.` },
+            {
+              type: "text",
+              text: `/no_think\nFile: ${filename}\n\nExtract all structured records from this document image.`,
+            },
             { type: "image_url", image_url: { url: dataUri } },
           ],
         },
@@ -511,8 +621,16 @@ export async function extractLocal(
       // This mirrors the text path which unconditionally sends chat_template_kwargs.
       // Without this, thinking models exhaust max_tokens on <think> and leave 0 JSON output.
       chat_template_kwargs: { enable_thinking: false },
-    };    try {
-      plog("EXTRACT_START", { file: filename, path: "vision", model: visionModel, url: visionUrl, inputBytes: fmtBytes(inputByteHint), maxTokens: getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint) });
+    };
+    try {
+      plog("EXTRACT_START", {
+        file: filename,
+        path: "vision",
+        model: visionModel,
+        url: visionUrl,
+        inputBytes: fmtBytes(inputByteHint),
+        maxTokens: getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint),
+      });
       const extractVisionTs = Date.now();
       const res = await fetch(visionUrl, {
         method: "POST",
@@ -522,8 +640,14 @@ export async function extractLocal(
       });
       if (!res.ok) {
         const errBody = await res.text().catch(() => "");
-        console.error(`[IngestionEngine][Local] Vision extraction HTTP ${res.status} from ${visionUrl}: ${errBody}`);
-        plog("EXTRACT_ERROR", { file: filename, path: "vision", status: res.status, url: visionUrl }, "error");
+        console.error(
+          `[IngestionEngine][Local] Vision extraction HTTP ${res.status} from ${visionUrl}: ${errBody}`,
+        );
+        plog(
+          "EXTRACT_ERROR",
+          { file: filename, path: "vision", status: res.status, url: visionUrl },
+          "error",
+        );
         return [];
       }
       const data = await res.json();
@@ -531,15 +655,32 @@ export async function extractLocal(
       const { records, choice } = parsed;
       const finishReasonV = choice.finishReason;
       if (choice.usedReasoning) {
-        console.warn(`[IngestionEngine][Local] Vision: content empty — checking reasoning_content (${filename})`);
+        console.warn(
+          `[IngestionEngine][Local] Vision: content empty — checking reasoning_content (${filename})`,
+        );
       }
       if (finishReasonV === "length") {
-        console.warn(`[IngestionEngine][Local] Vision finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`);
+        console.warn(
+          `[IngestionEngine][Local] Vision finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`,
+        );
       }
       if (records.length === 0 && choice.text.trim()) {
         const preview = choice.text.slice(0, 200).replace(/\n/g, "\\n");
-        console.warn(`[IngestionEngine][Local] Vision 0 records from ${filename}. finish_reason="${finishReasonV}" model="${visionModel}" rawLen=${choice.rawContent.length} strippedLen=${parsed.strippedLength} preview="${preview}"`);
-        plog("EXTRACT_WARN", { file: filename, path: "vision", finishReason: finishReasonV, rawLen: choice.rawContent.length, strippedLen: parsed.strippedLength, preview: choice.text.slice(0, 80) }, "warn");
+        console.warn(
+          `[IngestionEngine][Local] Vision 0 records from ${filename}. finish_reason="${finishReasonV}" model="${visionModel}" rawLen=${choice.rawContent.length} strippedLen=${parsed.strippedLength} preview="${preview}"`,
+        );
+        plog(
+          "EXTRACT_WARN",
+          {
+            file: filename,
+            path: "vision",
+            finishReason: finishReasonV,
+            rawLen: choice.rawContent.length,
+            strippedLen: parsed.strippedLength,
+            preview: choice.text.slice(0, 80),
+          },
+          "warn",
+        );
       }
       plog("EXTRACT_DONE", {
         file: filename,
@@ -563,7 +704,7 @@ export async function extractLocal(
         throw new RouterConnectionError(
           visionUrl,
           `Vision model timed out — is model "${visionModel}" running on ${slotHint}? Check GPU Stack Status in Settings.`,
-          stackMode
+          stackMode,
         );
       }
       console.error(`[IngestionEngine][Local] Vision ${filename}: ${errorMessage(e)}`);
@@ -580,8 +721,8 @@ export async function extractLocal(
   if (mimeType === "application/pdf") {
     console.error(
       `[IngestionEngine] Raw application/pdf received for "${filename}" — ` +
-      `no text layer and OCR slot :8083 not running. ` +
-      `Start the stack in Ingest mode (Flash + OCR) to process this file. Skipping.`
+        `no text layer and OCR slot :8083 not running. ` +
+        `Start the stack in Ingest mode (Flash + OCR) to process this file. Skipping.`,
     );
     return [];
   }
@@ -598,7 +739,10 @@ export async function extractLocal(
     model: textModel,
     messages: [
       { role: "system", content: buildExtractionPrompt(context) },
-      { role: "user", content: `/no_think\nFile: ${filename}\n\nDocument Content:\n${textContent}` },
+      {
+        role: "user",
+        content: `/no_think\nFile: ${filename}\n\nDocument Content:\n${textContent}`,
+      },
     ],
     temperature: 0.1,
     max_tokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint),
@@ -614,8 +758,12 @@ export async function extractLocal(
       signal: AbortSignal.timeout(180_000),
     });
     if (res.status === 503) {
-      const errBody = await res.json().catch(() => ({})) as Record<string, unknown>;
-      throw new RouterConnectionError(routerUrl, (errBody?.error as { message?: string })?.message, settings?.STACK_MODE as string);
+      const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new RouterConnectionError(
+        routerUrl,
+        (errBody?.error as { message?: string })?.message,
+        settings?.STACK_MODE as string,
+      );
     }
     if (!res.ok) {
       console.error(`[IngestionEngine][Local] Fallback extraction HTTP ${res.status} from router`);
@@ -624,11 +772,15 @@ export async function extractLocal(
     const parsed = parseCompletion(await res.json(), filename);
     const { records, choice } = parsed;
     if (choice.finishReason === "length") {
-      console.warn(`[IngestionEngine][Local] Fallback finish_reason=length for ${filename} — response may be truncated`);
+      console.warn(
+        `[IngestionEngine][Local] Fallback finish_reason=length for ${filename} — response may be truncated`,
+      );
     }
     if (records.length === 0 && choice.text.trim()) {
       const preview = choice.text.slice(0, 200).replace(/\n/g, "\\n");
-      console.warn(`[IngestionEngine][Local] Fallback 0 records from ${filename}. finish_reason="${choice.finishReason}" rawLen=${choice.rawContent.length} strippedLen=${parsed.strippedLength} preview="${preview}"`);
+      console.warn(
+        `[IngestionEngine][Local] Fallback 0 records from ${filename}. finish_reason="${choice.finishReason}" rawLen=${choice.rawContent.length} strippedLen=${parsed.strippedLength} preview="${preview}"`,
+      );
     }
     return records;
   } catch (e: unknown) {
@@ -638,7 +790,7 @@ export async function extractLocal(
       throw new RouterConnectionError(
         routerUrl,
         `Inference timed out — is model "${textModel}" running? Check GPU Stack Status in Settings.`,
-        stackMode
+        stackMode,
       );
     }
     console.error(`[IngestionEngine][Local] Fallback ${filename}: ${errorMessage(e)}`);
@@ -663,7 +815,7 @@ async function extractLocalPdfTextFallback(
   filename: string,
   context: string,
   model: string,
-  settings?: Record<string, unknown>
+  settings?: Record<string, unknown>,
 ): Promise<ExtractedRecord[]> {
   const routerUrl = getRouterUrl(settings);
   const inputByteHint = Math.round(base64Payload.length * 0.75);
@@ -677,7 +829,11 @@ async function extractLocalPdfTextFallback(
       getText(opts?: { pageJoiner?: string }): Promise<PdfTextResult>;
       destroy(): Promise<void>;
     };
-    type PdfParseConstructor = new (opts: { data: Buffer; verbosity?: number; disableFontFace?: boolean }) => PdfParserInstance;
+    type PdfParseConstructor = new (opts: {
+      data: Buffer;
+      verbosity?: number;
+      disableFontFace?: boolean;
+    }) => PdfParserInstance;
     let PDFParse: PdfParseConstructor | null = null;
     let VerbosityLevel: { ERRORS?: number } = { ERRORS: 0 };
     try {
@@ -686,10 +842,16 @@ async function extractLocalPdfTextFallback(
       const mod = _require("pdf-parse");
       PDFParse = mod?.PDFParse ?? null;
       VerbosityLevel = mod?.VerbosityLevel ?? { ERRORS: 0 };
-    } catch { /* createRequire unavailable */ }
+    } catch {
+      /* createRequire unavailable */
+    }
 
     if (PDFParse) {
-      const parser = new PDFParse({ data: pdfBuf, verbosity: VerbosityLevel.ERRORS ?? 0, disableFontFace: true });
+      const parser = new PDFParse({
+        data: pdfBuf,
+        verbosity: VerbosityLevel.ERRORS ?? 0,
+        disableFontFace: true,
+      });
       const result = await parser.getText({ pageJoiner: " " });
       await parser.destroy().catch(() => {});
       textContent = result.text?.trim() ?? "";
@@ -706,8 +868,11 @@ async function extractLocalPdfTextFallback(
         let tj;
         while ((tj = tjRegex.exec(match[1])) !== null) {
           const decoded = tj[1]
-            .replace(/\\n/g, "\n").replace(/\\r/g, "\r").replace(/\\t/g, "\t")
-            .replace(/\\\\/g, "\\").replace(/\\([()])/g, "$1");
+            .replace(/\\n/g, "\n")
+            .replace(/\\r/g, "\r")
+            .replace(/\\t/g, "\t")
+            .replace(/\\\\/g, "\\")
+            .replace(/\\([()])/g, "$1");
           if (decoded.trim()) blocks.push(decoded);
         }
       }
@@ -728,7 +893,10 @@ async function extractLocalPdfTextFallback(
     messages: [
       { role: "system", content: buildExtractionPrompt(context) },
       // /no_think disables thinking chain so all tokens go to JSON output.
-      { role: "user", content: `/no_think\nFile: ${filename}\n\nDocument Content (extracted text):\n${textContent}` },
+      {
+        role: "user",
+        content: `/no_think\nFile: ${filename}\n\nDocument Content (extracted text):\n${textContent}`,
+      },
     ],
     temperature: 0.1,
     max_tokens: getMaxOutputTokens(model, "ingestion", 16384, inputByteHint),
@@ -745,8 +913,12 @@ async function extractLocalPdfTextFallback(
       signal: AbortSignal.timeout(180_000),
     });
     if (res.status === 503) {
-      const errBody = await res.json().catch(() => ({})) as Record<string, unknown>;
-      throw new RouterConnectionError(routerUrl, (errBody?.error as { message?: string })?.message, settings?.STACK_MODE as string);
+      const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new RouterConnectionError(
+        routerUrl,
+        (errBody?.error as { message?: string })?.message,
+        settings?.STACK_MODE as string,
+      );
     }
     if (!res.ok) {
       console.error(`[IngestionEngine][Local] PDF text fallback HTTP ${res.status}`);
@@ -755,16 +927,16 @@ async function extractLocalPdfTextFallback(
     return recordsFromBody(await res.json(), filename);
   } catch (e: unknown) {
     if (e instanceof RouterConnectionError) throw e;
-    if (isRouterDown(e)) throw new RouterConnectionError(routerUrl, undefined, settings?.STACK_MODE as string);
+    if (isRouterDown(e))
+      throw new RouterConnectionError(routerUrl, undefined, settings?.STACK_MODE as string);
     if (isTimeoutError(e)) {
       throw new RouterConnectionError(
         routerUrl,
         `Inference timed out — is model "${model}" running? Check GPU Stack Status in Settings.`,
-        settings?.STACK_MODE as string
+        settings?.STACK_MODE as string,
       );
     }
     console.error(`[IngestionEngine][Local] PDF text fallback ${filename}: ${errorMessage(e)}`);
     return [];
   }
 }
-

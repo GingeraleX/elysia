@@ -35,7 +35,11 @@ export class AppError extends Error {
   readonly status: number;
   readonly details: unknown;
 
-  constructor(code: ErrorCode, message: string, options: { details?: unknown; cause?: unknown } = {}) {
+  constructor(
+    code: ErrorCode,
+    message: string,
+    options: { details?: unknown; cause?: unknown } = {},
+  ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = "AppError";
     this.code = code;
@@ -71,10 +75,17 @@ export function toHttp(error: unknown): HttpFailure {
   if (isAppError(error)) {
     return {
       status: error.status,
-      body: { error: error.code, message: error.message, ...(error.details === undefined ? {} : { details: error.details }) },
+      body: {
+        error: error.code,
+        message: error.message,
+        ...(error.details === undefined ? {} : { details: error.details }),
+      },
     };
   }
-  return { status: STATUS_BY_CODE.internal, body: { error: "internal", message: "Internal error" } };
+  return {
+    status: STATUS_BY_CODE.internal,
+    body: { error: "internal", message: "Internal error" },
+  };
 }
 
 /** Elysia helper: apply the mapped status and return the mapped body. */

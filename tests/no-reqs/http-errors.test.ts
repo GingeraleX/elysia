@@ -1,5 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { AppError, STATUS_BY_CODE, fail, forbidden, isAppError, notFound, toHttp, unauthorized } from "../../src/http/errors";
+import {
+  AppError,
+  STATUS_BY_CODE,
+  fail,
+  forbidden,
+  isAppError,
+  notFound,
+  toHttp,
+  unauthorized,
+} from "../../src/http/errors";
 
 describe("typed error to HTTP mapping", () => {
   it("maps every code to a status", () => {

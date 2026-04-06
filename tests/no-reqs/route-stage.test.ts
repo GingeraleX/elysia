@@ -15,12 +15,18 @@ const WS = { data: { request: { headers: new Headers() } } };
 let unmute: () => void = () => {};
 let restore: () => void = () => {};
 
-beforeEach(() => { unmute = muteLogs(); });
-afterEach(() => { unmute(); restore(); });
+beforeEach(() => {
+  unmute = muteLogs();
+});
+afterEach(() => {
+  unmute();
+  restore();
+});
 
 async function run(query: string, collections: string[], tool = "retrieve_structured") {
   const { service } = makeService({
-    getTenantCollections: async () => collections.map((n) => ({ weaviate_collection_name: n, name: n })),
+    getTenantCollections: async () =>
+      collections.map((n) => ({ weaviate_collection_name: n, name: n })),
     getPaginatedCollectionData: async () => ({ properties: {}, items: [] }),
   });
   const model = stubModel(["ok"], { tool, reasoning: "routed by the test" });

@@ -13,7 +13,7 @@ const OWNER_EMAILS = new Set(
   (process.env.OWNER_EMAILS ?? "a.pasqualetti@arcanode.io")
     .split(",")
     .map((e) => e.trim().toLowerCase())
-    .filter(Boolean)
+    .filter(Boolean),
 );
 
 export function isSuperAdminEmail(email: string | null | undefined): boolean {

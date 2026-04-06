@@ -68,7 +68,8 @@ export const ROUTE_FACTORIES = {
   modelCatalog: (c: RouteFactoryContext) => createModelCatalogRoutes(c.app),
   theme: (c: RouteFactoryContext) => createThemeRoutes(c.app, c.weaviateService),
   systemConfig: (c: RouteFactoryContext) => createSystemConfigRoutes(c.app),
-  collectionsRead: (c: RouteFactoryContext) => createCollectionsReadRoutes(c.app, c.weaviateService),
+  collectionsRead: (c: RouteFactoryContext) =>
+    createCollectionsReadRoutes(c.app, c.weaviateService),
   collectionsMetadata: (c: RouteFactoryContext) =>
     createCollectionsMetadataRoutes(c.app, c.weaviateService),
   collectionsImport: (c: RouteFactoryContext) =>
@@ -78,8 +79,7 @@ export const ROUTE_FACTORIES = {
   util: (c: RouteFactoryContext) => createUtilRoutes(c.app, c.weaviateService),
   tools: (c: RouteFactoryContext) => createToolsRoutes(c.app),
   diagnostics: (c: RouteFactoryContext) => createDiagnosticsRoutes(c.app, c.weaviateService),
-  api: (c: RouteFactoryContext) =>
-    createApiRoutes(c.app, c.weaviateService, c.runtime),
+  api: (c: RouteFactoryContext) => createApiRoutes(c.app, c.weaviateService, c.runtime),
   treeConfig: (c: RouteFactoryContext) => createTreeConfigRoutes(c.app, c.weaviateService),
   db: (c: RouteFactoryContext) => createDbRoutes(c.app, c.weaviateService),
   audit: (c: RouteFactoryContext) => createAuditRoutes(c.app, c.weaviateService),
@@ -87,7 +87,6 @@ export const ROUTE_FACTORIES = {
 } as const;
 
 export type RouteFactoryGroup = keyof typeof ROUTE_FACTORIES;
-
 
 /**
  * Every route each group registers, as `METHOD /path`.
@@ -104,14 +103,8 @@ export type RouteFactoryGroup = keyof typeof ROUTE_FACTORIES;
  * derived list that silently collapses.
  */
 export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
-  auth: [
-    "POST /auth/login",
-    "POST /auth/register",
-  ],
-  init: [
-    "POST /init/tree/:user_id/:conversation_id",
-    "POST /init/user/:user_id",
-  ],
+  auth: ["POST /auth/login", "POST /auth/register"],
+  init: ["POST /init/tree/:user_id/:conversation_id", "POST /init/user/:user_id"],
   userConfig: [
     "DELETE /user/config/:user_id/:config_id",
     "GET /guest/collections",
@@ -124,16 +117,9 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
     "POST /user/config/:user_id/:config_id",
     "POST /user/config/:user_id/new",
   ],
-  publicDiagnostics: [
-    "GET /api/health",
-    "GET /api/routes",
-  ],
-  wsProcessCollection: [
-    "WS /ws/process_collection",
-  ],
-  wsQuery: [
-    "WS /ws/query",
-  ],
+  publicDiagnostics: ["GET /api/health", "GET /api/routes"],
+  wsProcessCollection: ["WS /ws/process_collection"],
+  wsQuery: ["WS /ws/query"],
   settings: [
     "GET /settings/admin/:tenantId",
     "GET /settings/owner",
@@ -252,9 +238,7 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
     "GET /db/:user_id/saved_trees",
     "POST /db/:user_id/save_tree/:conversation_id",
   ],
-  audit: [
-    "GET /audit/raw/:query_id",
-  ],
+  audit: ["GET /audit/raw/:query_id"],
   presets: [
     "DELETE /presets/:id",
     "GET /presets/",
@@ -266,7 +250,6 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
   ],
 };
 
-
 /**
  * Routes the app serves that no factory in this registry owns.
  *
@@ -276,13 +259,12 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
  *
  *   - the CORS preflights contributed by `cors()`
  */
-export const UNREGISTERED_ROUTES: readonly string[] = [
-  "OPTIONS /",
-  "OPTIONS /*",
-];
+export const UNREGISTERED_ROUTES: readonly string[] = ["OPTIONS /", "OPTIONS /*"];
 
 /** Routes a group registered, as `METHOD /path`, from a solo mount. */
-export function mountedRoutes(app: { routes: ReadonlyArray<{ method: string; path: string }> }): string[] {
+export function mountedRoutes(app: {
+  routes: ReadonlyArray<{ method: string; path: string }>;
+}): string[] {
   return [...new Set(app.routes.map((r) => `${r.method} ${r.path}`))].sort();
 }
 

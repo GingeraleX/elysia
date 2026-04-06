@@ -25,14 +25,29 @@ const LOCALES: Locale[] = ["en", "it", "de", "fr", "es", "pt", "nl", "sv", "ja",
 
 // Every key the router can emit — mirrors the GraphReasoningKey union.
 const ALL_KEYS: GraphReasoningKey[] = [
-  "aggregateKeyword", "visualizeKeyword", "tableRequest", "ticketRetrieval",
-  "productRetrieval", "documentRetrieval", "threadRetrieval", "messageRetrieval",
-  "noCollections", "identityGreeting", "conversationalMeta", "explicitWeb",
-  "internalBusinessData", "recoveredNonJson", "fallbackDocuments", "fallbackDefault",
+  "aggregateKeyword",
+  "visualizeKeyword",
+  "tableRequest",
+  "ticketRetrieval",
+  "productRetrieval",
+  "documentRetrieval",
+  "threadRetrieval",
+  "messageRetrieval",
+  "noCollections",
+  "identityGreeting",
+  "conversationalMeta",
+  "explicitWeb",
+  "internalBusinessData",
+  "recoveredNonJson",
+  "fallbackDocuments",
+  "fallbackDefault",
 ];
 
 /** A system decision must carry a key and leave the free-form field empty. */
-function expectSystemReasoning(d: { reasoningKey?: GraphReasoningKey; reasoning: string }, key: GraphReasoningKey) {
+function expectSystemReasoning(
+  d: { reasoningKey?: GraphReasoningKey; reasoning: string },
+  key: GraphReasoningKey,
+) {
   expect(d.reasoningKey).toBe(key);
   expect(d.reasoning).toBe("");
 }
@@ -51,13 +66,17 @@ describe("decideIntent — fast paths return a locale key, never hardcoded Engli
   });
 
   it("explicit internet phrasing → explicitWeb", async () => {
-    const d = await decideIntent("search the web for the latest news", true, "", EP, { webSearch: true });
+    const d = await decideIntent("search the web for the latest news", true, "", EP, {
+      webSearch: true,
+    });
     expect(d.tool).toBe("web_search");
     expectSystemReasoning(d, "explicitWeb");
   });
 
   it("internal business data beats the internet → internalBusinessData", async () => {
-    const d = await decideIntent("what is the pricing of our plans", true, "", EP, { webSearch: true });
+    const d = await decideIntent("what is the pricing of our plans", true, "", EP, {
+      webSearch: true,
+    });
     expect(d.tool).toBe("query");
     expectSystemReasoning(d, "internalBusinessData");
   });
@@ -75,14 +94,18 @@ describe("decideIntent — fast paths return a locale key, never hardcoded Engli
   });
 
   it("table/list request (no web) → tableRequest with a table display hint", async () => {
-    const d = await decideIntent("show me a table of the records", true, "", EP, { webSearch: false });
+    const d = await decideIntent("show me a table of the records", true, "", EP, {
+      webSearch: false,
+    });
     expect(d.tool).toBe("retrieve_structured");
     expect(d.displayHint).toBe("table");
     expectSystemReasoning(d, "tableRequest");
   });
 
   it("no collections selected → noCollections", async () => {
-    const d = await decideIntent("tell me about the product roadmap", false, "", EP, { webSearch: false });
+    const d = await decideIntent("tell me about the product roadmap", false, "", EP, {
+      webSearch: false,
+    });
     expect(d.tool).toBe("text_response");
     expectSystemReasoning(d, "noCollections");
   });
@@ -94,7 +117,10 @@ describe("decideIntent — fast paths return a locale key, never hardcoded Engli
     try {
       const d = await decideIntent(
         "compare the quarterly revenue figures in detail",
-        true, "", EP, { webSearch: true }
+        true,
+        "",
+        EP,
+        { webSearch: true },
       );
       expect(d.fallback).toBe(true);
       expect(d.tool).toBe("query");
@@ -122,7 +148,14 @@ describe("graph.reasoning locale parity — every key resolves in all ten locale
       const g = getMessages(locale).graph;
       expect(g.root.length).toBeGreaterThan(0);
       expect(g.answerSuffix.length).toBeGreaterThan(0);
-      for (const tool of ["text_response", "query", "aggregate", "visualize", "retrieve_structured", "web_search"] as const) {
+      for (const tool of [
+        "text_response",
+        "query",
+        "aggregate",
+        "visualize",
+        "retrieve_structured",
+        "web_search",
+      ] as const) {
         expect(g.tools[tool].length).toBeGreaterThan(0);
       }
       for (const key of ALL_KEYS) {

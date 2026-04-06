@@ -22,4 +22,3 @@ export class TextHandler implements EmbeddingHandler {
     return this.chunker.chunk(text);
   }
 }
-

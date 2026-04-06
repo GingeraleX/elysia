@@ -24,7 +24,12 @@ function getPlaceholderImage(category: string, keywords: string[], existingUrl: 
   if (cat.includes("staff") || cat.includes("profilo") || cat.includes("person")) {
     return `https://ui-avatars.com/api/?name=${safe}&background=2e2e2e&color=f3f3f3&bold=true`;
   }
-  if (cat.includes("chart") || cat.includes("report") || cat.includes("analytic") || cat.includes("financial")) {
+  if (
+    cat.includes("chart") ||
+    cat.includes("report") ||
+    cat.includes("analytic") ||
+    cat.includes("financial")
+  ) {
     return `https://placehold.co/600x400/1a1a1a/5ea5cf/png?text=${safe}+Report`;
   }
   return `https://placehold.co/400x400/2e2e2e/a7a5a5/png?text=${safe}`;
@@ -73,7 +78,10 @@ export function stripThinkingBlocks(text: string): string {
 // ─────────────────────────────────────────────────
 
 export function parseExtractionJson(text: string): ExtractedRecord[] {
-  const body = text.replace(/```json/gi, "").replace(/```/g, "").trim();
+  const body = text
+    .replace(/```json/gi, "")
+    .replace(/```/g, "")
+    .trim();
   if (!body) return [];
 
   // 1. Whole payload — array or single object, the shape the prompt documents.
@@ -107,11 +115,16 @@ function recordsFromJson(s: string): ExtractedRecord[] {
   if (!s) return [];
   for (const attempt of [s, repairJson(s)]) {
     let parsed: unknown;
-    try { parsed = JSON.parse(attempt); } catch { continue; }
+    try {
+      parsed = JSON.parse(attempt);
+    } catch {
+      continue;
+    }
     if (Array.isArray(parsed)) return toRecords(parsed);
     if (parsed && typeof parsed === "object") {
-      const nested = Object.values(parsed as Record<string, unknown>)
-        .find((v) => Array.isArray(v) && v.length > 0 && typeof v[0] === "object");
+      const nested = Object.values(parsed as Record<string, unknown>).find(
+        (v) => Array.isArray(v) && v.length > 0 && typeof v[0] === "object",
+      );
       if (Array.isArray(nested)) return toRecords(nested as unknown[]);
       return toRecords([parsed]);
     }
@@ -123,7 +136,11 @@ function toRecords(items: unknown[]): ExtractedRecord[] {
   const out: ExtractedRecord[] = [];
   for (const item of items) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    try { out.push(normalizeRecord(item as Partial<ExtractedRecord>)); } catch { /* skip malformed record */ }
+    try {
+      out.push(normalizeRecord(item as Partial<ExtractedRecord>));
+    } catch {
+      /* skip malformed record */
+    }
   }
   return out;
 }
@@ -137,7 +154,10 @@ function repairJson(s: string): string {
 /** Every balanced {...} block, ignoring braces inside string literals. */
 function scanObjects(s: string): string[] {
   const out: string[] = [];
-  let depth = 0, start = -1, inStr = false, esc = false;
+  let depth = 0,
+    start = -1,
+    inStr = false,
+    esc = false;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (inStr) {
@@ -146,11 +166,19 @@ function scanObjects(s: string): string[] {
       else if (c === '"') inStr = false;
       continue;
     }
-    if (c === '"') { inStr = true; continue; }
-    if (c === "{") { if (depth === 0) start = i; depth++; }
-    else if (c === "}") {
+    if (c === '"') {
+      inStr = true;
+      continue;
+    }
+    if (c === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (c === "}") {
       if (depth > 0) depth--;
-      if (depth === 0 && start >= 0) { out.push(s.slice(start, i + 1)); start = -1; }
+      if (depth === 0 && start >= 0) {
+        out.push(s.slice(start, i + 1));
+        start = -1;
+      }
     }
   }
   return out;
@@ -176,14 +204,20 @@ function normalizeRecord(r: Partial<ExtractedRecord>): ExtractedRecord {
       } else {
         pVal = parseFloat(String(rawVal)) || 0;
       }
-    } catch { pVal = 0; }
+    } catch {
+      pVal = 0;
+    }
   }
 
   // raw_details string → object
   let rawDetails: Record<string, unknown> = {};
   const rawDetailsVal: unknown = r.raw_details;
   if (typeof rawDetailsVal === "string") {
-    try { rawDetails = JSON.parse(rawDetailsVal as string); } catch { rawDetails = {}; }
+    try {
+      rawDetails = JSON.parse(rawDetailsVal as string);
+    } catch {
+      rawDetails = {};
+    }
   } else if (rawDetailsVal && typeof rawDetailsVal === "object") {
     rawDetails = rawDetailsVal as Record<string, unknown>;
   }
@@ -192,7 +226,11 @@ function normalizeRecord(r: Partial<ExtractedRecord>): ExtractedRecord {
   const chartValues: number[] = [];
   if (Array.isArray(r.chart_values)) {
     for (const v of r.chart_values) {
-      try { chartValues.push(parseFloat(String(v)) || 0); } catch { chartValues.push(0); }
+      try {
+        chartValues.push(parseFloat(String(v)) || 0);
+      } catch {
+        chartValues.push(0);
+      }
     }
   }
 
@@ -227,14 +265,16 @@ function normalizeRecord(r: Partial<ExtractedRecord>): ExtractedRecord {
     product_category: r.product_category ? String(r.product_category) : undefined,
     product_subcategory: r.product_subcategory ? String(r.product_subcategory) : undefined,
     product_price: r.product_price ? parseFloat(String(r.product_price)) || undefined : undefined,
-    product_rating: r.product_rating ? parseFloat(String(r.product_rating)) || undefined : undefined,
+    product_rating: r.product_rating
+      ? parseFloat(String(r.product_rating)) || undefined
+      : undefined,
     product_colors: Array.isArray(r.product_colors) ? r.product_colors.map(String) : undefined,
     product_tags: Array.isArray(r.product_tags) ? r.product_tags.map(String) : undefined,
     product_description: r.product_description ? String(r.product_description) : undefined,
     // Conversation / thread fields
     conversation_id: r.conversation_id ? String(r.conversation_id) : undefined,
     conversation_messages: Array.isArray(r.conversation_messages)
-      ? r.conversation_messages as ExtractedRecord["conversation_messages"]
+      ? (r.conversation_messages as ExtractedRecord["conversation_messages"])
       : undefined,
     // Single message fields
     message_author: r.message_author ? String(r.message_author) : undefined,

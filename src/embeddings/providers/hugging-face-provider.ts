@@ -50,14 +50,14 @@ export class HuggingFaceProvider implements ModelProvider {
           // `Tensor.data` is a union of typed arrays; Number() narrows each
           // element to a number without asserting a concrete buffer type.
           return Array.from(result.data, (value) => Number(value));
-        })
+        }),
       );
       return results;
     } catch (error) {
       console.error("❌ Embedding failed:", error);
       throw new Error(
         `Failed to embed texts: ${error instanceof Error ? error.message : "unknown error"}`,
-        { cause: error }
+        { cause: error },
       );
     }
   }
@@ -76,10 +76,7 @@ export class HuggingFaceProvider implements ModelProvider {
     this.isLoading = true;
     try {
       logInfo(`⏳ Loading model: ${this.modelName}`);
-      this.extractor = await pipeline(
-        "feature-extraction",
-        this.modelName
-      );
+      this.extractor = await pipeline("feature-extraction", this.modelName);
       logInfo(`✓ Model loaded: ${this.modelName}`);
     } catch (error) {
       console.error(`❌ Failed to load model ${this.modelName}:`, error);
@@ -89,4 +86,3 @@ export class HuggingFaceProvider implements ModelProvider {
     }
   }
 }
-

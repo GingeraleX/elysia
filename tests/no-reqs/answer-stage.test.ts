@@ -16,8 +16,13 @@ import {
 const WS = { data: { request: { headers: new Headers() } } };
 let unmute: () => void = () => {};
 let restore: () => void = () => {};
-beforeEach(() => { unmute = muteLogs(); });
-afterEach(() => { unmute(); restore(); });
+beforeEach(() => {
+  unmute = muteLogs();
+});
+afterEach(() => {
+  unmute();
+  restore();
+});
 
 async function answer(pieces: string[], tool = "text_response") {
   const { service } = makeService({ getTenantCollections: async () => [] });
@@ -27,7 +32,15 @@ async function answer(pieces: string[], tool = "text_response") {
   await runChatTurn({
     ws: WS,
     send: rec.send,
-    data: { user_id: "guest-fp", conversation_id: "c", query_id: "q", query: "hello", collection_names: [], tree_index: 0, locale: "en" },
+    data: {
+      user_id: "guest-fp",
+      conversation_id: "c",
+      query_id: "q",
+      query: "hello",
+      collection_names: [],
+      tree_index: 0,
+      locale: "en",
+    },
     weaviateService: service,
     quotaStore: makeQuotaStore(1),
     accountStatus: noAccount,
@@ -37,7 +50,9 @@ async function answer(pieces: string[], tool = "text_response") {
 }
 
 const answerChunks = (rec: ReturnType<typeof frameRecorder>) =>
-  rec.frames.filter((f) => f.type === "text" && typeof f.stream_id === "string" && f.stream_end !== true);
+  rec.frames.filter(
+    (f) => f.type === "text" && typeof f.stream_id === "string" && f.stream_end !== true,
+  );
 
 it("strips a thinking block and streams only the visible answer", async () => {
   const rec = await answer(["<think>", "secret plan", "</think>", "Visible answer."]);
@@ -61,14 +76,26 @@ it("ends the turn with the model error when the provider fails", async () => {
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
     String(init?.body ?? "").includes('"stream":true')
       ? new Response("boom", { status: 500 })
-      : Response.json({ choices: [{ message: { content: JSON.stringify({ tool: "text_response" }) } }] })) as typeof fetch;
-  restore = () => { globalThis.fetch = original; };
+      : Response.json({
+          choices: [{ message: { content: JSON.stringify({ tool: "text_response" }) } }],
+        })) as typeof fetch;
+  restore = () => {
+    globalThis.fetch = original;
+  };
 
   const rec = frameRecorder();
   await runChatTurn({
     ws: WS,
     send: rec.send,
-    data: { user_id: "guest-fp", conversation_id: "c", query_id: "q", query: "hello", collection_names: [], tree_index: 0, locale: "en" },
+    data: {
+      user_id: "guest-fp",
+      conversation_id: "c",
+      query_id: "q",
+      query: "hello",
+      collection_names: [],
+      tree_index: 0,
+      locale: "en",
+    },
     weaviateService: service,
     quotaStore: makeQuotaStore(1),
     accountStatus: noAccount,
@@ -86,15 +113,30 @@ it("keeps the partial answer and appends the cut-short note when a stream stalls
   const original = globalThis.fetch;
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
     String(init?.body ?? "").includes('"stream":true')
-      ? new Response(stallingBody(["Partial ", "answer"], init?.signal ?? undefined), { status: 200, headers: { "content-type": "text/event-stream" } })
-      : Response.json({ choices: [{ message: { content: JSON.stringify({ tool: "text_response" }) } }] })) as typeof fetch;
-  restore = () => { globalThis.fetch = original; };
+      ? new Response(stallingBody(["Partial ", "answer"], init?.signal ?? undefined), {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        })
+      : Response.json({
+          choices: [{ message: { content: JSON.stringify({ tool: "text_response" }) } }],
+        })) as typeof fetch;
+  restore = () => {
+    globalThis.fetch = original;
+  };
 
   const rec = frameRecorder();
   await runChatTurn({
     ws: WS,
     send: rec.send,
-    data: { user_id: "guest-fp", conversation_id: "c", query_id: "q", query: "hello", collection_names: [], tree_index: 0, locale: "en" },
+    data: {
+      user_id: "guest-fp",
+      conversation_id: "c",
+      query_id: "q",
+      query: "hello",
+      collection_names: [],
+      tree_index: 0,
+      locale: "en",
+    },
     weaviateService: service,
     quotaStore: makeQuotaStore(1),
     accountStatus: noAccount,
@@ -102,7 +144,9 @@ it("keeps the partial answer and appends the cut-short note when a stream stalls
     streamIdleTimeoutMs: 25,
   });
 
-  const chunks = rec.frames.filter((f) => f.type === "text" && typeof f.stream_id === "string" && f.stream_end !== true);
+  const chunks = rec.frames.filter(
+    (f) => f.type === "text" && typeof f.stream_id === "string" && f.stream_end !== true,
+  );
   const text = chunks.map(chunkText).join("");
   expect(text).toContain("Partial answer");
   expect(text).toContain("may be incomplete");

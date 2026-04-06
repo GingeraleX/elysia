@@ -33,7 +33,7 @@ export async function extractPage(
   context: string,
   mode: ProcessingMode,
   googleApiKey?: string,
-  settings?: Record<string, unknown>
+  settings?: Record<string, unknown>,
 ): Promise<ExtractedRecord[]> {
   if (mode === "local") {
     // Local mode: route based on MIME type — text gets decoded, images go to vision model

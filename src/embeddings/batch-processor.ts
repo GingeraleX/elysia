@@ -10,15 +10,13 @@ export class BatchProcessor {
   constructor(
     private provider: ModelProvider,
     private batchSize: number = 32,
-    private retries: RetryOptions = { maxAttempts: 3, baseDelayMs: 300 }
+    private retries: RetryOptions = { maxAttempts: 3, baseDelayMs: 300 },
   ) {}
 
   async embedObjects(pending: EmbeddedObject[]): Promise<EmbeddedObject[]> {
     const result: EmbeddedObject[] = [];
 
-    logInfo(
-      `📦 Processing ${pending.length} objects in batches of ${this.batchSize}`
-    );
+    logInfo(`📦 Processing ${pending.length} objects in batches of ${this.batchSize}`);
 
     for (let i = 0; i < pending.length; i += this.batchSize) {
       const slice = pending.slice(i, i + this.batchSize);
@@ -46,10 +44,7 @@ export class BatchProcessor {
     return result;
   }
 
-  private async withRetry<T>(
-    fn: () => Promise<T>,
-    attempt: number = 1
-  ): Promise<T> {
+  private async withRetry<T>(fn: () => Promise<T>, attempt: number = 1): Promise<T> {
     try {
       return await fn();
     } catch (error) {
@@ -63,4 +58,3 @@ export class BatchProcessor {
     }
   }
 }
-

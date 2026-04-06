@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { inferAccuracy, inferSpeed, registerProviderProfile } from "../../src/services/model-registry";
+import {
+  inferAccuracy,
+  inferSpeed,
+  registerProviderProfile,
+} from "../../src/services/model-registry";
 
 describe("provider profiles", () => {
   it("uses the local profile for local and ollama", () => {

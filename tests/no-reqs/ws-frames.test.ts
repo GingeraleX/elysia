@@ -185,7 +185,9 @@ describe("WS transport — frame order reaches the client", () => {
     // Answer chunks after the last edge and before the terminal marker.
     const answers = frames
       .map((f, index) => ({ f, index }))
-      .filter(({ f }) => f.type === "text" && (f.payload as { type?: string })?.type === "response");
+      .filter(
+        ({ f }) => f.type === "text" && (f.payload as { type?: string })?.type === "response",
+      );
     expect(answers.length).toBeGreaterThan(0);
     const lastEdge = types.lastIndexOf("edge");
     for (const { index } of answers) {
@@ -206,7 +208,13 @@ describe("WS transport — frame order reaches the client", () => {
     cleanups.push(() => {
       globalThis.fetch = original;
     });
-    const port = await boot({ chatTurn: { quotaStore: makeQuotaStore(0), accountStatus: noAccount, streamIdleTimeoutMs: 120 } });
+    const port = await boot({
+      chatTurn: {
+        quotaStore: makeQuotaStore(0),
+        accountStatus: noAccount,
+        streamIdleTimeoutMs: 120,
+      },
+    });
 
     const frames = await runTurn(port);
     const types = typesOf(frames);
@@ -227,11 +235,15 @@ describe("WS transport — frame order reaches the client", () => {
     const port = await boot();
 
     // Same route the UI calls; the refusal must arrive as HTTP, not as a throw.
-    const refused = await httpFetch(`http://127.0.0.1:${port}/collections/${KNOWN_ACCOUNT.id}/list`);
+    const refused = await httpFetch(
+      `http://127.0.0.1:${port}/collections/${KNOWN_ACCOUNT.id}/list`,
+    );
     expect(refused.status).toBe(403);
     expect(await refused.text()).toContain("tenant_mismatch");
 
-    const refusedTree = await httpFetch(`http://127.0.0.1:${port}/db/${KNOWN_ACCOUNT.id}/saved_trees`);
+    const refusedTree = await httpFetch(
+      `http://127.0.0.1:${port}/db/${KNOWN_ACCOUNT.id}/saved_trees`,
+    );
     expect(refusedTree.status).toBe(403);
 
     // A guest fingerprint is not an account, so it stays inside guest scope.
@@ -245,7 +257,11 @@ describe("WS transport — frame order reaches the client", () => {
     const model = stubModel(["never reached"]);
     cleanups.push(model.restore);
     const port = await boot({
-      chatTurn: { quotaStore: makeQuotaStore(99), accountStatus: noAccount, streamIdleTimeoutMs: 400 },
+      chatTurn: {
+        quotaStore: makeQuotaStore(99),
+        accountStatus: noAccount,
+        streamIdleTimeoutMs: 400,
+      },
     });
 
     const frames = await runTurn(port);

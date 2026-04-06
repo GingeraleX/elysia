@@ -131,10 +131,10 @@ describe("graphModel — localization", () => {
 
   it("resolves router reasoning keys to localized text", () => {
     expect(reasoningText("identityGreeting", "en")).toBe(
-      "Identity or greeting — no retrieval needed."
+      "Identity or greeting — no retrieval needed.",
     );
     expect(reasoningText("identityGreeting", "it")).toBe(
-      "Identità o saluto — nessun recupero necessario."
+      "Identità o saluto — nessun recupero necessario.",
     );
     expect(reasoningText("aggregateKeyword", "en")).toBe("Aggregation keyword detected.");
   });

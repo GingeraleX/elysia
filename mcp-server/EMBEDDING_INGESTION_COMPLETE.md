@@ -3,6 +3,7 @@
 ## 🎉 Implementation Summary
 
 Comprehensive Cursor rules and templates have been created for:
+
 1. **Intelligent Embedding Hub** - Dynamic model catalog with decoupled inference
 2. **Intelligent Ingestion Pipeline** - 5-stage pipeline for self-aware documents
 3. **Docker Compose Orchestration** - Complete stack configuration
@@ -37,9 +38,11 @@ Comprehensive Cursor rules and templates have been created for:
 ## 🔍 Rule #08: Intelligent Embedding Hub
 
 ### Purpose
+
 Dynamic catalog of embedding models with automated profiling and decoupled inference via Ollama.
 
 ### Key Features
+
 - ✅ **Model Catalog** stored as `EmbeddingProvider` objects in Weaviate
 - ✅ **Decoupled Inference** - Backend never loads models
 - ✅ **Automated Profiling** - `ModelProfilerService` tests models before activation
@@ -67,37 +70,33 @@ Dynamic catalog of embedding models with automated profiling and decoupled infer
 
 ```typescript
 // Get embedding using tenant's configured model
-const embedding = await embeddingService.getEmbeddingForTenant(
-  "sample text",
-  tenantConfig
-)
+const embedding = await embeddingService.getEmbeddingForTenant("sample text", tenantConfig);
 
 // Batch embedding (efficient)
-const embeddings = await embeddingService.embedBatch(
-  ["text1", "text2", "text3"],
-  tenantConfig
-)
+const embeddings = await embeddingService.embedBatch(["text1", "text2", "text3"], tenantConfig);
 
 // List available models
-const providers = await embeddingService.listProviders('active')
+const providers = await embeddingService.listProviders("active");
 ```
 
 ### Anti-Patterns (Enforced by Rule)
 
 ❌ Loading models in backend:
+
 ```typescript
 // WRONG - Never do this!
-import { pipeline } from '@xenova/transformers'
-const embedder = await pipeline('feature-extraction', 'model')
+import { pipeline } from "@xenova/transformers";
+const embedder = await pipeline("feature-extraction", "model");
 ```
 
 ❌ Using localhost in Docker:
+
 ```typescript
 // WRONG
-const url = "http://localhost:11434"
+const url = "http://localhost:11434";
 
 // CORRECT
-const url = "http://ollama:11434"
+const url = "http://ollama:11434";
 ```
 
 ---
@@ -105,17 +104,22 @@ const url = "http://ollama:11434"
 ## 🔄 Rule #09: Intelligent Ingestion Pipeline
 
 ### Purpose
+
 Transform raw files into self-aware, structured assets through a 5-stage automated process.
 
 ### The 5 Stages
 
 #### Stage 1: Extract
+
 Identify file type and extract raw text.
+
 - Supports: PDF, TXT, MD, Code files, CSV, JSON
 - Preserves structure and formatting
 
 #### Stage 2: Pre-Analyze (AI Metadata)
+
 Use LLM to generate metadata from **full document text**.
+
 - **Why before chunking?** LLM sees complete context
 - Generates:
   - `functional_title` - AI-generated descriptive title
@@ -126,23 +130,30 @@ Use LLM to generate metadata from **full document text**.
   - `sentiment` - Overall tone
 
 #### Stage 3: Chunk
+
 Split text into optimally-sized pieces.
+
 - **Paragraph-first** - Preserves natural boundaries
 - **Character fallback** - With overlap for context
 - Default: 700 characters with 70 char overlap
 
 #### Stage 4: Vectorize
+
 Generate embedding vectors using Embedding Hub.
+
 - Batch processing for efficiency
 - Validates vector dimensions
 
 #### Stage 5: Store
+
 Save with **Parent-Child schema** (MANDATORY).
 
 ### Weaviate Parent-Child Schema
 
 #### Parent: SourceDocument
+
 Stores AI-generated metadata and represents file as whole.
+
 ```typescript
 {
   class: "SourceDocument",
@@ -162,7 +173,9 @@ Stores AI-generated metadata and represents file as whole.
 ```
 
 #### Child: DocumentChunk
+
 Stores content chunks with vectors for semantic search.
+
 ```typescript
 {
   class: "DocumentChunk",
@@ -185,36 +198,33 @@ Stores content chunks with vectors for semantic search.
 ```typescript
 // Ingest a file
 const result = await ingestionService.processFile(
-  '/uploads/report.pdf',
-  'tenant-123',
-  tenantConfig
-)
+  "/uploads/report.pdf",
+  "tenant-123",
+  tenantConfig,
+);
 
-console.log(`Document ${result.documentId} created`)
-console.log(`Chunks: ${result.chunkCount}`)
-console.log(`Title: ${result.metadata.functional_title}`)
-console.log(`Tags: ${result.metadata.tags.join(', ')}`)
+console.log(`Document ${result.documentId} created`);
+console.log(`Chunks: ${result.chunkCount}`);
+console.log(`Title: ${result.metadata.functional_title}`);
+console.log(`Tags: ${result.metadata.tags.join(", ")}`);
 ```
 
 ### Search Ingested Documents
 
 ```typescript
 // Semantic search on chunks
-const results = await weaviateService.search('DocumentChunk', {
-  query: 'quarterly sales',
-  tenant_id: 'tenant-123',
-  limit: 5
-})
+const results = await weaviateService.search("DocumentChunk", {
+  query: "quarterly sales",
+  tenant_id: "tenant-123",
+  limit: 5,
+});
 
 // Get parent document metadata
 for (const chunk of results) {
-  const parent = await weaviateService.getObject(
-    'SourceDocument',
-    chunk.sourceDocument[0].id
-  )
-  
-  console.log(`Found in: ${parent.functional_title}`)
-  console.log(`Tags: ${parent.tags.join(', ')}`)
+  const parent = await weaviateService.getObject("SourceDocument", chunk.sourceDocument[0].id);
+
+  console.log(`Found in: ${parent.functional_title}`);
+  console.log(`Tags: ${parent.tags.join(", ")}`);
 }
 ```
 
@@ -223,11 +233,13 @@ for (const chunk of results) {
 ## 🐳 Rule #10: Docker Compose Orchestration
 
 ### Purpose
+
 Complete stack configuration with proper service communication and persistence.
 
 ### Core Principles
 
 #### 1. Service Names, Not Localhost
+
 ```yaml
 # ✅ CORRECT
 WEAVIATE_URL=http://weaviate:8080
@@ -238,9 +250,11 @@ WEAVIATE_URL=http://localhost:8080  # Fails in containers
 ```
 
 #### 2. Environment Variables
+
 All config in `.env` file, never hardcoded.
 
 #### 3. Volume Persistence
+
 - `postgres_data` - User/tenant data
 - `weaviate_data` - Vector database
 - `ollama_models` - Downloaded models
@@ -249,30 +263,30 @@ All config in `.env` file, never hardcoded.
 
 ```yaml
 services:
-  postgres:       # User/tenant/auth database
-  weaviate:       # Vector database
-  ollama:         # AI model inference
-  backend:        # Python Elysia + Node.js API
-  frontend:       # Next.js 14
+  postgres: # User/tenant/auth database
+  weaviate: # Vector database
+  ollama: # AI model inference
+  backend: # Python Elysia + Node.js API
+  frontend: # Next.js 14
 ```
 
 ### Service Communication
 
 ```typescript
 // Backend → Weaviate
-const weaviateUrl = 'http://weaviate:8080'
+const weaviateUrl = "http://weaviate:8080";
 
 // Backend → Ollama
-const ollamaUrl = 'http://ollama:11434'
+const ollamaUrl = "http://ollama:11434";
 
 // Backend → Postgres
-const dbUrl = 'postgresql://user:pass@postgres:5432/db'
+const dbUrl = "postgresql://user:pass@postgres:5432/db";
 
 // Frontend → Backend (server-side)
-const apiUrl = 'http://backend:3001'
+const apiUrl = "http://backend:3001";
 
 // Frontend → Backend (client-side)
-const apiUrl = 'http://localhost:3001'  // Or production domain
+const apiUrl = "http://localhost:3001"; // Or production domain
 ```
 
 ### Common Commands
@@ -304,6 +318,7 @@ docker-compose down -v
 ### 1. embedding-service-template.ts (5.8 KB)
 
 Complete TypeScript implementation of `EmbeddingService`:
+
 - Decoupled inference via Ollama HTTP API
 - Tenant-scoped model selection
 - Batch embedding support
@@ -311,6 +326,7 @@ Complete TypeScript implementation of `EmbeddingService`:
 - Health checking
 
 **Key Methods:**
+
 - `getEmbeddingForTenant(text, tenantConfig)`
 - `embedBatch(texts, tenantConfig)`
 - `listProviders(statusFilter?)`
@@ -319,6 +335,7 @@ Complete TypeScript implementation of `EmbeddingService`:
 ### 2. ingestion-service-template.ts (9.5 KB)
 
 Complete TypeScript implementation of `IngestionService`:
+
 - 5-stage pipeline orchestration
 - File type detection and extraction
 - AI metadata generation
@@ -328,6 +345,7 @@ Complete TypeScript implementation of `IngestionService`:
 - Error handling and cleanup
 
 **Key Methods:**
+
 - `processFile(filePath, tenantId, tenantConfig)`
 - `extractTextFromFile(filePath)`
 - `generateMetadata(text)`
@@ -337,12 +355,14 @@ Complete TypeScript implementation of `IngestionService`:
 ### 3. metadata-prompt-template.txt (1.4 KB)
 
 LLM prompt for generating document metadata:
+
 - Structured JSON output
 - 6 metadata fields
 - Clear instructions
 - Template substitution with `{{DOCUMENT_TEXT}}`
 
 **Generated Fields:**
+
 ```json
 {
   "functional_title": "Descriptive title",
@@ -363,16 +383,19 @@ LLM prompt for generating document metadata:
 Rules auto-activate when you work in matching files:
 
 **Rule #08 (Embedding Hub):**
+
 - `**/services/*Embedding*.ts`
 - `**/services/*Embedding*.py`
 - `**/services/ModelProfiler*.ts`
 
 **Rule #09 (Ingestion Pipeline):**
+
 - `**/services/*Ingestion*.ts`
 - `**/services/*Ingestion*.py`
 - `**/weaviate/schemas/*document*.ts`
 
 **Rule #10 (Docker Compose):**
+
 - `**/docker-compose*.yml`
 - `**/Dockerfile*`
 - `**/.env*`
@@ -399,6 +422,7 @@ Cursor: References .cursor/templates/metadata-prompt-template.txt
 ### 3. Enforced Patterns
 
 Cursor will now:
+
 - ✅ Use Docker service names instead of localhost
 - ✅ Never load models in backend process
 - ✅ Generate metadata before chunking
@@ -447,28 +471,24 @@ curl http://localhost:11434/api/tags              # Ollama
 
 ```typescript
 // Add models to Ollama
-await modelProfilerService.profileNewModel('nomic-embed-text')
-await modelProfilerService.profileNewModel('llama3.1:8b')
+await modelProfilerService.profileNewModel("nomic-embed-text");
+await modelProfilerService.profileNewModel("llama3.1:8b");
 
 // Check status
-const providers = await embeddingService.listProviders('active')
+const providers = await embeddingService.listProviders("active");
 ```
 
 ### Step 5: Ingest Documents
 
 ```typescript
 // Process files
-const result = await ingestionService.processFile(
-  '/path/to/file.pdf',
-  'tenant-123',
-  tenantConfig
-)
+const result = await ingestionService.processFile("/path/to/file.pdf", "tenant-123", tenantConfig);
 
 // Search
-const results = await weaviateService.search('DocumentChunk', {
-  query: 'search query',
-  tenant_id: 'tenant-123'
-})
+const results = await weaviateService.search("DocumentChunk", {
+  query: "search query",
+  tenant_id: "tenant-123",
+});
 ```
 
 ---
@@ -476,6 +496,7 @@ const results = await weaviateService.search('DocumentChunk', {
 ## 📊 Benefits Summary
 
 ### Intelligent Embedding Hub
+
 - ✅ **Dynamic model catalog** - Add/remove models without code changes
 - ✅ **Tenant choice** - Each tenant picks their model
 - ✅ **Automated profiling** - Models tested before activation
@@ -483,6 +504,7 @@ const results = await weaviateService.search('DocumentChunk', {
 - ✅ **Zero downtime** - Swap models without restart
 
 ### Intelligent Ingestion Pipeline
+
 - ✅ **Self-aware documents** - AI-generated metadata
 - ✅ **Smart chunking** - Paragraph-based with fallback
 - ✅ **Structured storage** - Parent-child relationships
@@ -490,6 +512,7 @@ const results = await weaviateService.search('DocumentChunk', {
 - ✅ **Tenant isolation** - Every layer protected
 
 ### Docker Orchestration
+
 - ✅ **Consistent environment** - Dev/staging/prod parity
 - ✅ **Easy scaling** - Scale services independently
 - ✅ **Volume persistence** - Data survives restarts
@@ -501,30 +524,35 @@ const results = await weaviateService.search('DocumentChunk', {
 ## 🎓 Learning Path
 
 **Day 1:** Docker Compose Setup
+
 - Read rule #10
 - Create docker-compose.yml
 - Start stack
 - Verify services
 
 **Day 2:** Embedding Hub
+
 - Read rule #08
 - Create EmbeddingProvider schema
 - Implement EmbeddingService
 - Profile a model
 
 **Day 3:** Ingestion Pipeline
+
 - Read rule #09
 - Create SourceDocument and DocumentChunk schemas
 - Implement IngestionService
 - Test with sample file
 
 **Day 4:** Integration
+
 - Ingest multiple documents
 - Test search functionality
 - Verify metadata quality
 - Monitor performance
 
 **Day 5:** Production Readiness
+
 - Add error handling
 - Implement monitoring
 - Set up backups
@@ -592,6 +620,7 @@ const results = await weaviateService.search('DocumentChunk', {
 **All requested components have been implemented!**
 
 You now have:
+
 - ✅ **Intelligent Embedding Hub** with dynamic catalog
 - ✅ **Intelligent Ingestion Pipeline** with AI metadata
 - ✅ **Docker Compose orchestration** for entire stack
@@ -602,6 +631,7 @@ You now have:
 **Start building your intelligent document system now!** 🚀
 
 All patterns enforce:
+
 - Docker service names (never localhost)
 - Decoupled AI inference
 - Parent-child document schema
@@ -609,4 +639,3 @@ All patterns enforce:
 - Proper error handling
 
 **The AI will guide you to build it correctly!** ✨
-

@@ -60,8 +60,16 @@ export function isWebSearchConfigured(): boolean {
 
 /** Interface locale → SearXNG `language` parameter. */
 const SEARXNG_LANGUAGES: Record<string, string> = {
-  en: "en", it: "it", de: "de", fr: "fr", es: "es",
-  pt: "pt", nl: "nl", sv: "sv", ja: "ja", zh: "zh-CN",
+  en: "en",
+  it: "it",
+  de: "de",
+  fr: "fr",
+  es: "es",
+  pt: "pt",
+  nl: "nl",
+  sv: "sv",
+  ja: "ja",
+  zh: "zh-CN",
 };
 
 /** Strip the stray markup SearXNG keeps in titles/snippets. */
@@ -88,7 +96,7 @@ function clean(value: unknown): string {
  */
 export async function searchWeb(
   query: string,
-  opts: { locale?: string; limit?: number } = {}
+  opts: { locale?: string; limit?: number } = {},
 ): Promise<WebSearchOutcome> {
   const auth = authHeader();
   if (!auth) {
@@ -136,17 +144,17 @@ export async function searchWeb(
         url,
         snippet: clean(item.content),
         engine: clean(item.engine) || undefined,
-        publishedDate:
-          clean(item.publishedDate) || clean(item.pubdate) || undefined,
+        publishedDate: clean(item.publishedDate) || clean(item.pubdate) || undefined,
       });
       if (results.length >= limit) break;
     }
 
     return { results, error: "" };
   } catch (err) {
-    const message = (err as Error)?.name === "TimeoutError"
-      ? `SearXNG timed out after ${TIMEOUT_MS / 1000}s`
-      : (err as Error).message;
+    const message =
+      (err as Error)?.name === "TimeoutError"
+        ? `SearXNG timed out after ${TIMEOUT_MS / 1000}s`
+        : (err as Error).message;
     return { results: [], error: message };
   }
 }
@@ -161,7 +169,7 @@ export async function searchWeb(
  */
 export function buildWebSearchContext(
   results: WebSearchResult[],
-  opts: { query: string; error?: string } = { query: "" }
+  opts: { query: string; error?: string } = { query: "" },
 ): string {
   const header =
     "## WEB SEARCH RESULTS (live internet)\n\n" +
@@ -169,33 +177,33 @@ export function buildWebSearchContext(
     `retrieved from the public web just now for the query "${opts.query}".`;
 
   if (results.length === 0) {
-    return `${header}\n\nNo results were returned${
-      opts.error ? ` (${opts.error})` : ""
-    }.\n\nINSTRUCTIONS FOR THIS RESPONSE:\n` +
+    return (
+      `${header}\n\nNo results were returned${
+        opts.error ? ` (${opts.error})` : ""
+      }.\n\nINSTRUCTIONS FOR THIS RESPONSE:\n` +
       "- Do NOT invent sources, URLs, dates or figures.\n" +
       "- Tell the user the web search returned nothing for this query.\n" +
-      "- Offer to rephrase the query, then answer from your own knowledge only if it is clearly framed as such.";
+      "- Offer to rephrase the query, then answer from your own knowledge only if it is clearly framed as such."
+    );
   }
 
   const blocks = results.map((r, i) => {
-    const lines = [
-      `[WEB RESULT #${i + 1}]`,
-      `> **TITLE:** ${r.title}`,
-      `> **URL:** ${r.url}`,
-    ];
+    const lines = [`[WEB RESULT #${i + 1}]`, `> **TITLE:** ${r.title}`, `> **URL:** ${r.url}`];
     if (r.publishedDate) lines.push(`> **PUBLISHED:** ${r.publishedDate}`);
     if (r.engine) lines.push(`> **ENGINE:** ${r.engine}`);
     if (r.snippet) lines.push(`> **SNIPPET:** ${r.snippet}`);
     return lines.join("\n");
   });
 
-  return `${header}\n\n${blocks.join("\n\n")}\n\n` +
+  return (
+    `${header}\n\n${blocks.join("\n\n")}\n\n` +
     "INSTRUCTIONS FOR THIS RESPONSE:\n" +
     "- Answer from these results. They are the authoritative source for this turn.\n" +
     "- Cite what you use as markdown links: [page title](https://…), using the exact URLs above.\n" +
     "- Prefer the most recent pages when the results disagree, and say which one you followed.\n" +
     "- If the results only partially cover the question, say what is missing instead of filling the gap.\n" +
-    "- Do NOT mention the search engine, the tool call, or that you were given a list of results.";
+    "- Do NOT mention the search engine, the tool call, or that you were given a list of results."
+  );
 }
 
 /** Hostname for display, `url` when it cannot be parsed. */
@@ -215,9 +223,7 @@ function hostOf(url: string): string {
  * source can be opened from the card.
  */
 export function toWebSourceCard(result: WebSearchResult): Record<string, unknown> {
-  const body = [result.snippet, `[${result.url}](${result.url})`]
-    .filter(Boolean)
-    .join("\n\n");
+  const body = [result.snippet, `[${result.url}](${result.url})`].filter(Boolean).join("\n\n");
   return {
     title: result.title,
     author: hostOf(result.url),

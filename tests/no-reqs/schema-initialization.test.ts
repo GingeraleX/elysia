@@ -126,7 +126,9 @@ afterAll(() => {
 });
 
 /** Every declared class, already present and exactly as declared. */
-function upToDateExcept(overrides: Record<string, FakeClassConfig> = {}): Map<string, FakeClassConfig> {
+function upToDateExcept(
+  overrides: Record<string, FakeClassConfig> = {},
+): Map<string, FakeClassConfig> {
   const map = new Map<string, FakeClassConfig>();
   for (const definition of Object.values(WEAVIATE_CLASSES)) {
     map.set(definition.name, {
@@ -152,7 +154,9 @@ describe("initializeSchema", () => {
     expect(listAllCalls).toBe(1);
     expect(created).toHaveLength(Object.keys(WEAVIATE_CLASSES).length);
     expect(created.map((config) => config.class).sort()).toEqual(
-      Object.values(WEAVIATE_CLASSES).map((definition) => definition.name).sort()
+      Object.values(WEAVIATE_CLASSES)
+        .map((definition) => definition.name)
+        .sort(),
     );
     expect(deleted).toEqual([]);
     expect(addedProperties).toEqual([]);
@@ -256,7 +260,10 @@ describe("initializeSchema", () => {
     });
     objects.set(
       "Role",
-      Array.from({ length: 150 }, (_, index) => ({ uuid: `uuid-${index}`, properties: { uuid: `r${index}` } }))
+      Array.from({ length: 150 }, (_, index) => ({
+        uuid: `uuid-${index}`,
+        properties: { uuid: `r${index}` },
+      })),
     );
 
     await initialize();

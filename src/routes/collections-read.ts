@@ -21,23 +21,74 @@ import { STATUS_BY_CODE } from "../http/errors";
 // Mapping types from the reference backend (elysia/util/return_types.py)
 // fields is Record<string,string> (role → default label) so Object.keys() works in the frontend editor.
 const MAPPING_TYPES: Record<string, { description: string; fields: Record<string, string> }> = {
-  "text":         { description: "Text content display",          fields: { "title": "Title", "body": "Body", "content": "Content", "summary": "Summary" } },
-  "image":        { description: "Image display with URL",         fields: { "url": "URL", "title": "Title", "description": "Description" } },
-  "table":        { description: "Tabular data display",          fields: { "title": "Title", "content": "Content", "category": "Category", "date": "Date", "author": "Author", "status": "Status", "id": "ID", "value": "Value" } },
-  "chart_bar":    { description: "Bar chart visualization",       fields: { "label": "Label", "value": "Value", "category": "Category" } },
-  "chart_line":   { description: "Line chart visualization",      fields: { "x": "X", "y": "Y", "series": "Series" } },
-  "chart_scatter":{ description: "Scatter plot visualization",    fields: { "x": "X", "y": "Y", "label": "Label" } },
-  "entity":       { description: "Named entity display",          fields: { "name": "Name", "type": "Type", "description": "Description" } },
-  "document":     { description: "Document with metadata",        fields: { "title": "Title", "content": "Content", "author": "Author", "date": "Date", "category": "Category" } },
-  "product":      { description: "Product/item display",          fields: { "name": "Name", "price": "Price", "description": "Description", "image_url": "Image" } },
-  "person":       { description: "Person/contact display",        fields: { "name": "Name", "email": "Email", "role": "Role", "company": "Company" } },
-  "event":        { description: "Event display",                 fields: { "title": "Title", "date": "Date", "location": "Location", "description": "Description" } },
-  "link":         { description: "URL/link display",              fields: { "url": "URL", "title": "Title", "description": "Description" } },
+  text: {
+    description: "Text content display",
+    fields: { title: "Title", body: "Body", content: "Content", summary: "Summary" },
+  },
+  image: {
+    description: "Image display with URL",
+    fields: { url: "URL", title: "Title", description: "Description" },
+  },
+  table: {
+    description: "Tabular data display",
+    fields: {
+      title: "Title",
+      content: "Content",
+      category: "Category",
+      date: "Date",
+      author: "Author",
+      status: "Status",
+      id: "ID",
+      value: "Value",
+    },
+  },
+  chart_bar: {
+    description: "Bar chart visualization",
+    fields: { label: "Label", value: "Value", category: "Category" },
+  },
+  chart_line: {
+    description: "Line chart visualization",
+    fields: { x: "X", y: "Y", series: "Series" },
+  },
+  chart_scatter: {
+    description: "Scatter plot visualization",
+    fields: { x: "X", y: "Y", label: "Label" },
+  },
+  entity: {
+    description: "Named entity display",
+    fields: { name: "Name", type: "Type", description: "Description" },
+  },
+  document: {
+    description: "Document with metadata",
+    fields: {
+      title: "Title",
+      content: "Content",
+      author: "Author",
+      date: "Date",
+      category: "Category",
+    },
+  },
+  product: {
+    description: "Product/item display",
+    fields: { name: "Name", price: "Price", description: "Description", image_url: "Image" },
+  },
+  person: {
+    description: "Person/contact display",
+    fields: { name: "Name", email: "Email", role: "Role", company: "Company" },
+  },
+  event: {
+    description: "Event display",
+    fields: { title: "Title", date: "Date", location: "Location", description: "Description" },
+  },
+  link: {
+    description: "URL/link display",
+    fields: { url: "URL", title: "Title", description: "Description" },
+  },
 };
 
 export default function createCollectionsReadRoutes(
   app: DecoratedApp,
-  weaviateService: CollectionReadPort & TenantPort
+  weaviateService: CollectionReadPort & TenantPort,
 ) {
   const { callerScope, collectionVisible } = createCollectionGuards(weaviateService);
 
@@ -92,7 +143,9 @@ export default function createCollectionsReadRoutes(
             try {
               const meta = JSON.parse(col.metadata_json);
               if (meta.embedder_model) embedModel = meta.embedder_model;
-            } catch { /* ignore parse errors */ }
+            } catch {
+              /* ignore parse errors */
+            }
           }
           return {
             name: col.weaviate_collection_name || col.name,
@@ -170,7 +223,21 @@ export default function createCollectionsReadRoutes(
         const { user_id, collection_name } = params;
         const scoped = await callerScope(headers, user_id);
         if (!scoped.ok) return denialResponse(scoped.denial);
-        const { page_size = 20, page_number = 1, query = "", sort_on = "", ascending = true, filter_config } = (body as { page_size?: number; page_number?: number; query?: string; sort_on?: string; ascending?: boolean; filter_config?: unknown }) || {};
+        const {
+          page_size = 20,
+          page_number = 1,
+          query = "",
+          sort_on = "",
+          ascending = true,
+          filter_config,
+        } = (body as {
+          page_size?: number;
+          page_number?: number;
+          query?: string;
+          sort_on?: string;
+          ascending?: boolean;
+          filter_config?: unknown;
+        }) || {};
 
         logInfo(`\n📄 VIEW COLLECTION: ${collection_name} (user=${user_id}, page=${page_number})`);
 
@@ -207,32 +274,35 @@ export default function createCollectionsReadRoutes(
     // GET SINGLE OBJECT
     // ============================================
 
-    .get("/collections/:user_id/get_object/:collection_name/:uuid", async ({ params, headers, set }) => {
-      try {
-        const { user_id, collection_name, uuid } = params;
-        const scoped = await callerScope(headers, user_id);
-        if (!scoped.ok) return denialResponse(scoped.denial);
-        // The object is addressed by collection name + uuid only, so the
-        // registry is what stops one tenant reading another's row.
-        if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
-          set.status = STATUS_BY_CODE.not_found;
-          return { properties: [], items: [], error: `No object found with UUID ${uuid}` };
-        }
-        logInfo(`\n🔍 GET OBJECT: ${uuid} from ${collection_name}`);
+    .get(
+      "/collections/:user_id/get_object/:collection_name/:uuid",
+      async ({ params, headers, set }) => {
+        try {
+          const { user_id, collection_name, uuid } = params;
+          const scoped = await callerScope(headers, user_id);
+          if (!scoped.ok) return denialResponse(scoped.denial);
+          // The object is addressed by collection name + uuid only, so the
+          // registry is what stops one tenant reading another's row.
+          if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
+            set.status = STATUS_BY_CODE.not_found;
+            return { properties: [], items: [], error: `No object found with UUID ${uuid}` };
+          }
+          logInfo(`\n🔍 GET OBJECT: ${uuid} from ${collection_name}`);
 
-        const result = await weaviateService.getObjectById(collection_name, uuid);
-        if (!result) {
-          set.status = STATUS_BY_CODE.not_found;
-          return { properties: [], items: [], error: `No object found with UUID ${uuid}` };
-        }
+          const result = await weaviateService.getObjectById(collection_name, uuid);
+          if (!result) {
+            set.status = STATUS_BY_CODE.not_found;
+            return { properties: [], items: [], error: `No object found with UUID ${uuid}` };
+          }
 
-        return { properties: result.properties, items: [result.item], error: "" };
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        set.status = STATUS_BY_CODE.internal;
-        return { properties: [], items: [], error: msg };
-      }
-    });
+          return { properties: result.properties, items: [result.item], error: "" };
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          set.status = STATUS_BY_CODE.internal;
+          return { properties: [], items: [], error: msg };
+        }
+      },
+    );
 
   return routes;
 }

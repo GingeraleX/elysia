@@ -13,7 +13,7 @@ Production-ready multi-file document ingestion with local embedding models.
 ✅ **Batch Processing**: Efficient bulk embedding (default 32 objects/batch)  
 ✅ **Retry Logic**: Exponential backoff on failures (3 attempts)  
 ✅ **Audit Trail**: Complete event logging (start, parse, embed, complete, errors)  
-✅ **Weaviate Integration**: Automatic batch insertion with proper schema  
+✅ **Weaviate Integration**: Automatic batch insertion with proper schema
 
 ---
 
@@ -47,14 +47,17 @@ routes/data-import.ts (POST /api/import/start) owns persistence:
 ## Model Selection Strategy
 
 ### Text & PDF Documents
+
 - **Primary**: `Xenova/all-MiniLM-L6-v2` (384 dims, fast, semantic)
 - **Fallback**: `Xenova/all-mpnet-base-v2` (768 dims, higher quality, slower)
 
 ### CSV/Structured Data
+
 - **Primary**: `Xenova/gte-small` (384 dims, optimized for tables)
 - **Fallback**: `Xenova/distiluse-base-multilingual-cased-v2` (512 dims, universal)
 
 ### Model Configuration (in `ModelRegistry.ts`)
+
 ```typescript
 MODEL_CONFIGS: {
   "hf-all-minilm": {
@@ -78,16 +81,19 @@ MODEL_CONFIGS: {
 ## File Type Handlers
 
 ### TextHandler
+
 - **Supports**: `text/plain`, `text/*`
 - **Chunking**: Paragraph-aware (max 1200 chars)
 - **Output**: Semantic paragraphs
 
 ### CsvHandler
+
 - **Supports**: `text/csv`
 - **Chunking**: Row-based (each row → 1 chunk)
 - **Output**: Structured data rows
 
 ### PdfHandler
+
 - **Supports**: `application/pdf`
 - **Chunking**: Page + paragraph-aware (max 1000 chars/chunk)
 - **Output**: PDF sections with page metadata
@@ -120,8 +126,8 @@ const result = await ingestionManager.ingestFiles(
   {
     userId: "user-123",
     organizationId: "org-456",
-    roles: ["analyst", "viewer"]
-  }
+    roles: ["analyst", "viewer"],
+  },
 );
 
 console.log(result);
@@ -208,6 +214,7 @@ Four things about this contract are worth knowing before changing either side:
 ## Configuration
 
 ### Environment Variables
+
 ```bash
 WEAVIATE_HOST=localhost:8080
 # or for Docker:
@@ -218,6 +225,7 @@ HF_HOME=/custom/cache/path
 ```
 
 ### Batch Size Tuning
+
 ```typescript
 const batcher = new BatchProcessor(provider, 32); // default
 // For GPU: 64-128
@@ -225,9 +233,10 @@ const batcher = new BatchProcessor(provider, 32); // default
 ```
 
 ### Chunking Parameters
+
 ```typescript
-new TextChunker(1200);        // max chars per text chunk
-new PdfChunker(1000);         // max chars per PDF section
+new TextChunker(1200); // max chars per text chunk
+new PdfChunker(1000); // max chars per PDF section
 // CSV: one row per chunk (always)
 ```
 
@@ -246,6 +255,7 @@ new PdfChunker(1000);         // max chars per PDF section
 ```
 
 Each record includes:
+
 - `timestamp`, `userId`, `organizationId`
 - `fileId`, `fileName` (if applicable)
 - `status` (success/failure/warning)
@@ -279,6 +289,7 @@ Embedded metadata for query-time filtering:
 - **Batch of 3 mixed files**: ~3-4s total
 
 Times vary by:
+
 - File size
 - Chunk count
 - Model dimension (384 vs 768)
@@ -290,16 +301,19 @@ Times vary by:
 ## Troubleshooting
 
 ### Model Download Issues
+
 ```bash
 # Pre-download models
 python3 -c "from transformers import AutoModel; AutoModel.from_pretrained('Xenova/all-MiniLM-L6-v2')"
 ```
 
 ### Out of Memory
+
 - Reduce batch size: `new BatchProcessor(provider, 8)`
 - Use smaller model: `hf-all-minilm` instead of `hf-all-mpnet`
 
 ### Weaviate Connection Errors
+
 ```bash
 # Check container
 docker ps | grep weaviate
@@ -307,6 +321,7 @@ docker ps | grep weaviate
 ```
 
 ### Slow Embeddings on CPU
+
 - Expected for the local transformer models on CPU
 - Consider GPU deployment or pre-embedding service
 
@@ -325,11 +340,11 @@ installed ones (pinned in `backend/package.json`), not ranges:
 }
 ```
 
-| Package | Imported by | How |
-| ------- | ----------- | --- |
-| `@huggingface/transformers` | `providers/hugging-face-provider.ts` | `pipeline` + the `FeatureExtractionPipeline` type |
-| `csv-parse` | `handlers/csv-handler.ts` | `csv-parse/sync` |
-| `pdf-parse` | `handlers/pdf-handler.ts` | a dynamic `await import("pdf-parse")` inside the handler |
+| Package                     | Imported by                          | How                                                      |
+| --------------------------- | ------------------------------------ | -------------------------------------------------------- |
+| `@huggingface/transformers` | `providers/hugging-face-provider.ts` | `pipeline` + the `FeatureExtractionPipeline` type        |
+| `csv-parse`                 | `handlers/csv-handler.ts`            | `csv-parse/sync`                                         |
+| `pdf-parse`                 | `handlers/pdf-handler.ts`            | a dynamic `await import("pdf-parse")` inside the handler |
 
 `pdf-parse` is imported lazily inside the handler, so it does not appear in a scan of that
 file's import block; the other two are static.
@@ -360,4 +375,3 @@ without a server.
 - [ ] Multi-language support in chunking
 - [ ] Embedding cache layer (Redis/SQLite)
 - [ ] Webhook notifications on ingestion complete
-

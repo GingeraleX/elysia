@@ -69,9 +69,7 @@ export function sanitiseCell(value: unknown): unknown {
   if (value === undefined) return null;
   const text = typeof value === "string" ? value : safeStringify(value);
   const redacted = redactSecrets(text);
-  return redacted.length > MAX_CELL_CHARS
-    ? `${redacted.slice(0, MAX_CELL_CHARS)}…`
-    : redacted;
+  return redacted.length > MAX_CELL_CHARS ? `${redacted.slice(0, MAX_CELL_CHARS)}…` : redacted;
 }
 
 function safeStringify(value: unknown): string {

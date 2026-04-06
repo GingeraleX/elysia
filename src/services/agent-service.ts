@@ -59,8 +59,6 @@ export interface AgentDecision {
   fallback: boolean;
 }
 
-
-
 /**
  * The decision prompt — mirrors DecisionPrompt in prompt_templates.py.
  *
@@ -73,13 +71,11 @@ function buildDecisionPrompt(
   userQuery: string,
   hasCollections: boolean,
   conversationHistory: string,
-  availableTools: ToolName[]
+  availableTools: ToolName[],
 ): { system: string; user: string } {
   const webSearch = availableTools.includes("web_search");
 
-  const toolList = availableTools
-    .map((t) => `- "${t}": ${TOOL_DESCRIPTIONS[t]}`)
-    .join("\n");
+  const toolList = availableTools.map((t) => `- "${t}": ${TOOL_DESCRIPTIONS[t]}`).join("\n");
 
   const unavailableNote = !hasCollections
     ? '\n\nNOTE: "query" and "aggregate" are UNAVAILABLE because no knowledge base collections are selected by the user.'
@@ -87,9 +83,9 @@ function buildDecisionPrompt(
 
   const webNote = webSearch
     ? "\n\nROUTING POLICY (documents vs internet):\n" +
-      "- The user's own documents, records, customers, orders, products or reports → \"query\" (or \"aggregate\"/\"visualize\"/\"retrieve_structured\").\n" +
-      "- Anything outside those documents, or that changes over time → \"web_search\".\n" +
-      "- Conversation, greetings, capability questions → \"text_response\".\n" +
+      '- The user\'s own documents, records, customers, orders, products or reports → "query" (or "aggregate"/"visualize"/"retrieve_structured").\n' +
+      '- Anything outside those documents, or that changes over time → "web_search".\n' +
+      '- Conversation, greetings, capability questions → "text_response".\n' +
       "- If the question could be answered either way, prefer the documents unless it is clearly about the outside world."
     : "";
 
@@ -179,31 +175,51 @@ const keywordRules: KeywordRule[] = [
     id: "ticket",
     requiresCollections: true,
     patterns: [/\b(issue|ticket|bug|task|pr|pull request|github)\b/i],
-    decision: { tool: "retrieve_structured", displayHint: "ticket", reasoningKey: "ticketRetrieval" },
+    decision: {
+      tool: "retrieve_structured",
+      displayHint: "ticket",
+      reasoningKey: "ticketRetrieval",
+    },
   },
   {
     id: "product",
     requiresCollections: true,
     patterns: [/\b(product|item|dress|clothing|shoe|ecommerce|catalog|shop|buy|price)\b/i],
-    decision: { tool: "retrieve_structured", displayHint: "ecommerce", reasoningKey: "productRetrieval" },
+    decision: {
+      tool: "retrieve_structured",
+      displayHint: "ecommerce",
+      reasoningKey: "productRetrieval",
+    },
   },
   {
     id: "document",
     requiresCollections: true,
     patterns: [/\b(document|doc|article|wiki|page|pdf|chapter|section)\b/i],
-    decision: { tool: "retrieve_structured", displayHint: "document", reasoningKey: "documentRetrieval" },
+    decision: {
+      tool: "retrieve_structured",
+      displayHint: "document",
+      reasoningKey: "documentRetrieval",
+    },
   },
   {
     id: "conversation",
     requiresCollections: true,
     patterns: [/\b(conversation|thread|chat|email chain|slack|channel)\b/i],
-    decision: { tool: "retrieve_structured", displayHint: "conversation", reasoningKey: "threadRetrieval" },
+    decision: {
+      tool: "retrieve_structured",
+      displayHint: "conversation",
+      reasoningKey: "threadRetrieval",
+    },
   },
   {
     id: "message",
     requiresCollections: true,
     patterns: [/\b(message|messages|dm|direct message|inbox|sent by|from:)\b/i],
-    decision: { tool: "retrieve_structured", displayHint: "message", reasoningKey: "messageRetrieval" },
+    decision: {
+      tool: "retrieve_structured",
+      displayHint: "message",
+      reasoningKey: "messageRetrieval",
+    },
   },
 ];
 
@@ -296,7 +312,10 @@ function extractTool(raw: string, allowed: ToolName[]): ToolName | null {
   if (earliest) return earliest.tool;
 
   // A bare one-word answer.
-  const bare = raw.trim().replace(/[.\s"'`]/g, "").toLowerCase();
+  const bare = raw
+    .trim()
+    .replace(/[.\s"'`]/g, "")
+    .toLowerCase();
   if (allowed.includes(bare as ToolName)) return bare as ToolName;
 
   return null;
@@ -310,9 +329,12 @@ function extractTool(raw: string, allowed: ToolName[]): ToolName | null {
 function looksExternal(q: string): boolean {
   // Internal-data wording wins: "quanti ordini ieri?" is about their records
   // even though it carries a date, and the web cannot answer it.
-  const internal = /\b(my|our|nostr[oi]|mie[io]|mio|mia|company|azienda|cliente|clienti|order|orders|ordine|ordini|invoice|fattura|fatture|report|document|documento|documenti|quanti|quante|how many)\b/i;
+  const internal =
+    /\b(my|our|nostr[oi]|mie[io]|mio|mia|company|azienda|cliente|clienti|order|orders|ordine|ordini|invoice|fattura|fatture|report|document|documento|documenti|quanti|quante|how many)\b/i;
   if (internal.test(q)) return false;
-  return /\b(news|notizie|latest|breaking|today|oggi|yesterday|ieri|current|attuale|who won|chi ha vinto|weather|meteo|bitcoin|crypto|ethereum|stock price|exchange rate)\b/i.test(q);
+  return /\b(news|notizie|latest|breaking|today|oggi|yesterday|ieri|current|attuale|who won|chi ha vinto|weather|meteo|bitcoin|crypto|ethereum|stock price|exchange rate)\b/i.test(
+    q,
+  );
 }
 
 /**
@@ -369,7 +391,7 @@ export async function decideIntent(
   hasCollections: boolean,
   conversationHistory: string,
   ep: ModelEndpoint,
-  opts: DecisionOptions = {}
+  opts: DecisionOptions = {},
 ): Promise<AgentDecision> {
   const webSearch = opts.webSearch === true;
   // Candidate list for this deployment: whatever the registry says is
@@ -392,28 +414,43 @@ export async function decideIntent(
   // that removed the direct-answer branch must not be re-entered through a
   // regex, or the picture the preset drew would disagree with the branch run.
   const identityPatterns = [
-    /^who are you/i, /^what (is|are) your name/i, /^(hi|hello|hey|ciao|salve|buongiorno)\b/i,
-    /^what can you do/i, /^help me$/i, /^what do you know/i,
+    /^who are you/i,
+    /^what (is|are) your name/i,
+    /^(hi|hello|hey|ciao|salve|buongiorno)\b/i,
+    /^what can you do/i,
+    /^help me$/i,
+    /^what do you know/i,
   ];
   if (can("text_response") && identityPatterns.some((p) => p.test(q))) {
-    return { tool: "text_response", reasoningKey: "identityGreeting", reasoning: "", fallback: false };
+    return {
+      tool: "text_response",
+      reasoningKey: "identityGreeting",
+      reasoning: "",
+      fallback: false,
+    };
   }
 
   // Conversational / meta requests (language change, style, clarification) → text_response
   // The language must be a real language name: a bare \w+ also matched ordinary
   // instructions like "Answer in two sentences using only the document", which
   // silently skipped retrieval for a perfectly good document question.
-  const LANG = "(english|italian|italiano|inglese|french|francese|german|tedesco|spanish|spagnolo|portuguese|portoghese|dutch|olandese|chinese|cinese|japanese|giapponese|arabic|arabo|russian|russo)";
+  const LANG =
+    "(english|italian|italiano|inglese|french|francese|german|tedesco|spanish|spagnolo|portuguese|portoghese|dutch|olandese|chinese|cinese|japanese|giapponese|arabic|arabo|russian|russo)";
   const conversationalPatterns = [
     new RegExp(`\\b(parlami|rispondimi|scrivi|dimmi)\\s+(in|solo\\s+in)\\s+${LANG}\\b`, "i"), // "parlami in inglese"
-    new RegExp(`\\bspeak\\s+(to\\s+me\\s+)?in\\s+${LANG}\\b`, "i"),                          // "speak to me in English"
-    new RegExp(`\\b(answer|respond|reply|write)\\s+(to\\s+me\\s+)?in\\s+${LANG}\\b`, "i"),     // "respond in Italian"
-    /^(riprova|retry|ripeti|again|try again)$/i,                    // bare retry commands
+    new RegExp(`\\bspeak\\s+(to\\s+me\\s+)?in\\s+${LANG}\\b`, "i"), // "speak to me in English"
+    new RegExp(`\\b(answer|respond|reply|write)\\s+(to\\s+me\\s+)?in\\s+${LANG}\\b`, "i"), // "respond in Italian"
+    /^(riprova|retry|ripeti|again|try again)$/i, // bare retry commands
     /^(ok|okay|va bene|capito|grazie|thanks|thank you|prego)\.?$/i, // acknowledgements
-    /^(si|sì|no|yes|nope|yep|sure|of course|certo|esatto)\.?$/i,   // affirmations
+    /^(si|sì|no|yes|nope|yep|sure|of course|certo|esatto)\.?$/i, // affirmations
   ];
   if (can("text_response") && conversationalPatterns.some((p) => p.test(q))) {
-    return { tool: "text_response", reasoningKey: "conversationalMeta", reasoning: "", fallback: false };
+    return {
+      tool: "text_response",
+      reasoningKey: "conversationalMeta",
+      reasoning: "",
+      fallback: false,
+    };
   }
 
   // Explicit internet phrasing ("search the web", "google it", "cerca online")
@@ -459,7 +496,7 @@ export async function decideIntent(
     userQuery,
     hasCollections,
     conversationHistory,
-    allowedTools
+    allowedTools,
   );
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -468,7 +505,8 @@ export async function decideIntent(
   // response_format:json_object is only supported by OpenAI-compatible cloud APIs.
   // Local inference servers (Ollama, llama-server, LM Studio) typically return 400/422
   // for this field — the prompt already enforces JSON-only output so it's not needed.
-  const isCloud = ep.provider === "openai" || ep.provider === "openrouter" || ep.provider === "anthropic";
+  const isCloud =
+    ep.provider === "openai" || ep.provider === "openrouter" || ep.provider === "anthropic";
   const isLocal = !isCloud;
 
   // Two attempts: a gateway that swaps models between calls occasionally answers
@@ -509,7 +547,9 @@ export async function decideIntent(
         throw new Error(failure);
       }
 
-      const data = await res.json() as { choices?: { message?: { content?: string; reasoning_content?: string } }[] };
+      const data = (await res.json()) as {
+        choices?: { message?: { content?: string; reasoning_content?: string } }[];
+      };
       const msg = data?.choices?.[0]?.message;
       // Some thinking models put the actual answer in reasoning_content when content is empty
       const raw = (msg?.content?.trim() || msg?.reasoning_content?.trim()) ?? "";
@@ -550,11 +590,15 @@ export async function decideIntent(
   const canQuery = allowedTools.includes("query");
   const canWeb = allowedTools.includes("web_search");
   const fallbackTool: ToolName = canQuery
-    ? (external && canWeb ? "web_search" : "query")
+    ? external && canWeb
+      ? "web_search"
+      : "query"
     : canWeb
       ? "web_search"
       : "text_response";
-  console.warn(`[decision] routing LLM unavailable (${failure || "unknown"}) — falling back to ${fallbackTool}`);
+  console.warn(
+    `[decision] routing LLM unavailable (${failure || "unknown"}) — falling back to ${fallbackTool}`,
+  );
 
   return {
     tool: fallbackTool,
@@ -563,4 +607,3 @@ export async function decideIntent(
     fallback: true,
   };
 }
-

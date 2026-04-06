@@ -53,7 +53,7 @@ export function looksLikeInstruction(text: string): boolean {
  */
 function stripInstructionLead(text: string): string {
   const match = text.match(
-    /\b(?:what|how|why|which|who|when|where|che\s+cosa|cosa|come|perch[ée]|quale|quali|quanto|quanta|quanti|quante)\b/i
+    /\b(?:what|how|why|which|who|when|where|che\s+cosa|cosa|come|perch[ée]|quale|quali|quanto|quanta|quanti|quante)\b/i,
   );
   if (match && match.index !== undefined && match.index >= 6 && match.index < 40) {
     return text.slice(match.index);

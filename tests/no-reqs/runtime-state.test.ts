@@ -173,7 +173,7 @@ describe("RuntimeState injected into an app", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "local" }),
-      })
+      }),
     );
     expect(res.status).toBe(200);
     expect(runtime.processingMode).toBe("local");

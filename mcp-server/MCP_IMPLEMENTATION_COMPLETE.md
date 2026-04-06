@@ -5,9 +5,11 @@
 Both MCP (Model Context Protocol) servers are now **fully implemented and ready to use**:
 
 ### ✅ MCP #1: Weaviate Database Inspector (Complete)
+
 **Purpose:** Bridges the gap between your code and live Weaviate database state.
 
 **Endpoints Implemented:**
+
 - `GET /classes` - List all Weaviate classes
 - `GET /schema/{class_name}` - Get detailed schema with all properties
 - `GET /object/{class_name}/{object_id}` - Get specific object by ID
@@ -16,6 +18,7 @@ Both MCP (Model Context Protocol) servers are now **fully implemented and ready 
 - `GET /tenant/{tenant_id}/summary` - Get complete tenant data summary
 
 **Usage in Cursor:**
+
 ```
 @db list all classes
 @db show schema for TenantConfig
@@ -25,9 +28,11 @@ Both MCP (Model Context Protocol) servers are now **fully implemented and ready 
 ```
 
 ### ✅ MCP #2: Vector Debugging Toolkit (Complete)
+
 **Purpose:** Direct insight into RAG pipeline - embeddings, chunking, similarity search.
 
 **Endpoints Implemented:**
+
 - `POST /vector/chunk` - Chunk text with configurable size/overlap
 - `POST /vector/embed` - Get embeddings (OpenAI or local models)
 - `POST /vector/similar` - Find similar documents (semantic search)
@@ -35,6 +40,7 @@ Both MCP (Model Context Protocol) servers are now **fully implemented and ready 
 - `POST /vector/debug-retrieval` - Complete RAG debugging with scores
 
 **Usage in Cursor:**
+
 ```
 @vector chunk this text: "[long paragraph]"
 @vector get embedding for "sample text"
@@ -47,15 +53,15 @@ Both MCP (Model Context Protocol) servers are now **fully implemented and ready 
 
 ## 📊 Implementation Status
 
-| Component | Status | Details |
-|-----------|--------|---------|
-| **MCP #1 - Database Inspector** | ✅ Complete | 7 endpoints, full CRUD, tenant validation |
-| **MCP #2 - Vector Debugging** | ✅ Complete | 5 endpoints, chunking, embeddings, similarity |
-| **Documentation** | ✅ Complete | Comprehensive README with examples |
-| **Dependencies** | ✅ Complete | requirements.txt updated |
-| **Error Handling** | ✅ Complete | Graceful fallbacks, detailed error messages |
-| **Embedding Providers** | ✅ Complete | OpenAI + sentence-transformers |
-| **Tenant Isolation** | ✅ Complete | All queries filter by tenant_id |
+| Component                       | Status      | Details                                       |
+| ------------------------------- | ----------- | --------------------------------------------- |
+| **MCP #1 - Database Inspector** | ✅ Complete | 7 endpoints, full CRUD, tenant validation     |
+| **MCP #2 - Vector Debugging**   | ✅ Complete | 5 endpoints, chunking, embeddings, similarity |
+| **Documentation**               | ✅ Complete | Comprehensive README with examples            |
+| **Dependencies**                | ✅ Complete | requirements.txt updated                      |
+| **Error Handling**              | ✅ Complete | Graceful fallbacks, detailed error messages   |
+| **Embedding Providers**         | ✅ Complete | OpenAI + sentence-transformers                |
+| **Tenant Isolation**            | ✅ Complete | All queries filter by tenant_id               |
 
 ---
 
@@ -69,6 +75,7 @@ pip install -r requirements.txt
 ```
 
 **Required packages:**
+
 - `fastapi` - Web framework
 - `uvicorn` - ASGI server
 - `weaviate-client` - Weaviate database client
@@ -80,6 +87,7 @@ pip install -r requirements.txt
 ### 2. Configure Environment
 
 Create `.env` file:
+
 ```env
 WEAVIATE_URL=http://localhost:8080
 MCP_PORT=3001
@@ -96,6 +104,7 @@ python weaviate-inspector.py
 ```
 
 **Expected output:**
+
 ```
 🔍 Weaviate Inspector + Vector Debugging MCP Server v2.0
 📡 Weaviate URL: http://localhost:8080
@@ -115,6 +124,7 @@ python weaviate-inspector.py
 ### 4. Configure Cursor
 
 Add to Cursor settings:
+
 ```json
 {
   "cursor.mcp.servers": {
@@ -133,6 +143,7 @@ Add to Cursor settings:
 ### 5. Test It
 
 In Cursor chat:
+
 ```
 @db list all classes
 @vector chunk this text: "Test text for chunking"
@@ -145,6 +156,7 @@ In Cursor chat:
 ### Database Inspector (MCP #1)
 
 #### ✅ Zero Field Name Hallucinations
+
 ```
 You: @db show schema for Collection
 
@@ -163,6 +175,7 @@ Result: Cursor generates code with correct field names!
 ```
 
 #### ✅ Live Data Access
+
 ```
 @db get TenantConfig 'config-123' for tenant 'tenant-456'
 → See actual configuration values
@@ -171,6 +184,7 @@ Result: Cursor generates code with correct field names!
 ```
 
 #### ✅ Tenant Validation
+
 ```
 @db query Documents for tenant 'test-tenant'
 → Only returns documents for that tenant
@@ -181,6 +195,7 @@ Result: Cursor generates code with correct field names!
 ### Vector Debugging (MCP #2)
 
 #### ✅ Debug Irrelevant Results
+
 **Problem:** User queries return wrong documents.
 
 ```
@@ -198,6 +213,7 @@ Diagnosis: Need to filter by date or improve embeddings
 ```
 
 #### ✅ Test Chunking Strategies
+
 ```
 @vector chunk this text with size 256: "[long document]"
 → Shows 20 chunks, each 256 chars
@@ -209,6 +225,7 @@ Compare and choose optimal size!
 ```
 
 #### ✅ Compare Embedding Models
+
 ```
 # Test OpenAI
 @vector get embedding for "machine learning" model "text-embedding-3-small"
@@ -222,6 +239,7 @@ Compare quality vs. cost!
 ```
 
 #### ✅ Validate Full Pipeline
+
 ```
 @vector chunk and embed this text: "[test document]"
 
@@ -241,6 +259,7 @@ Result:
 **Scenario:** Users complain search returns irrelevant documents.
 
 **Solution:**
+
 ```
 Step 1: Debug current behavior
 @vector debug retrieval for query "machine learning tutorials" in tenant "user-123"
@@ -263,6 +282,7 @@ Step 5: Implement fix based on findings
 **Scenario:** Need to find optimal chunk size for documents.
 
 **Solution:**
+
 ```
 Test various sizes:
 @vector chunk this text with size 128: "[sample]"
@@ -284,6 +304,7 @@ Update code to use 512 char chunks!
 **Scenario:** Implement semantic search for collections.
 
 **Solution:**
+
 ```
 Step 1: Check schema
 @db show schema for Collection
@@ -305,6 +326,7 @@ Step 5: Deploy!
 **Scenario:** Verify tenant isolation is working correctly.
 
 **Solution:**
+
 ```
 Step 1: Check tenant A data
 @db summary for tenant "tenant-A"
@@ -330,13 +352,14 @@ Tenant isolation confirmed!
 
 ### Embedding Generation
 
-| Model | Dimensions | Speed | Quality | Cost |
-|-------|------------|-------|---------|------|
-| text-embedding-3-small | 1536 | Fast | High | $0.00002/1K tokens |
-| text-embedding-3-large | 3072 | Medium | Highest | $0.00013/1K tokens |
-| sentence-transformers/all-MiniLM-L6-v2 | 384 | Very Fast | Good | Free (local) |
+| Model                                  | Dimensions | Speed     | Quality | Cost               |
+| -------------------------------------- | ---------- | --------- | ------- | ------------------ |
+| text-embedding-3-small                 | 1536       | Fast      | High    | $0.00002/1K tokens |
+| text-embedding-3-large                 | 3072       | Medium    | Highest | $0.00013/1K tokens |
+| sentence-transformers/all-MiniLM-L6-v2 | 384        | Very Fast | Good    | Free (local)       |
 
 **Recommendation:**
+
 - **Development:** Use sentence-transformers (free, fast)
 - **Production:** Use OpenAI text-embedding-3-small (best quality/cost ratio)
 
@@ -359,11 +382,13 @@ Tenant isolation confirmed!
 ### Issue: Server Won't Start
 
 **Symptoms:**
+
 ```
 ImportError: No module named 'fastapi'
 ```
 
 **Solution:**
+
 ```bash
 cd backend/mcp-server
 pip install -r requirements.txt
@@ -374,12 +399,15 @@ pip install -r requirements.txt
 ### Issue: OpenAI Embeddings Fail
 
 **Symptoms:**
+
 ```
 OpenAI API error: Authentication failed
 ```
 
 **Solution:**
+
 1. Set environment variable:
+
    ```bash
    export OPENAI_API_KEY="your-key-here"
    ```
@@ -394,10 +422,13 @@ OpenAI API error: Authentication failed
 ### Issue: Cursor Can't Connect
 
 **Symptoms:**
+
 - Cursor doesn't recognize `@db` or `@vector` commands
 
 **Solution:**
+
 1. Verify server is running:
+
    ```bash
    curl http://localhost:3001/
    ```
@@ -411,6 +442,7 @@ OpenAI API error: Authentication failed
 ### Issue: No Results from Similarity Search
 
 **Symptoms:**
+
 ```
 {
   "num_results": 0
@@ -418,12 +450,15 @@ OpenAI API error: Authentication failed
 ```
 
 **Solution:**
+
 1. Check documents exist:
+
    ```
    @db query Documents for tenant "your-tenant"
    ```
 
 2. Verify documents have embeddings:
+
    ```
    @db get Document 'doc-id' for tenant 'your-tenant'
    ```
@@ -437,6 +472,7 @@ OpenAI API error: Authentication failed
 ## 📚 Files Created/Modified
 
 ### Core Implementation
+
 - ✅ `backend/mcp-server/weaviate-inspector.py` (650+ lines)
   - MCP #1: Database Inspector (7 endpoints)
   - MCP #2: Vector Debugging (5 endpoints)
@@ -444,11 +480,13 @@ OpenAI API error: Authentication failed
   - Error handling and fallbacks
 
 ### Dependencies
+
 - ✅ `backend/mcp-server/requirements.txt`
   - All necessary packages listed
   - Version requirements specified
 
 ### Documentation
+
 - ✅ `backend/mcp-server/README.md` (comprehensive)
   - Installation instructions
   - Configuration guide
@@ -457,6 +495,7 @@ OpenAI API error: Authentication failed
   - Troubleshooting section
 
 ### Setup Scripts
+
 - ✅ `backend/mcp-server/setup.bat` (Windows)
 - ✅ `backend/mcp-server/setup.sh` (Linux/Mac)
 
@@ -467,6 +506,7 @@ OpenAI API error: Authentication failed
 ### What Works Now
 
 ✅ **Database Inspection**
+
 - List all Weaviate classes
 - Get detailed schemas
 - Retrieve specific objects
@@ -475,6 +515,7 @@ OpenAI API error: Authentication failed
 - Tenant summaries
 
 ✅ **Vector Debugging**
+
 - Chunk text (configurable)
 - Generate embeddings (2 providers)
 - Semantic similarity search
@@ -482,11 +523,13 @@ OpenAI API error: Authentication failed
 - Complete RAG debugging
 
 ✅ **Multi-Tenancy**
+
 - All queries respect tenant boundaries
 - Tenant validation on all operations
 - Cross-tenant data leakage prevented
 
 ✅ **Production Ready**
+
 - Error handling
 - Graceful fallbacks
 - Detailed error messages
@@ -498,6 +541,7 @@ OpenAI API error: Authentication failed
 ## 🎯 Next Steps
 
 ### 1. Start the Server
+
 ```bash
 cd D:\Enviria\backend\mcp-server
 pip install -r requirements.txt
@@ -505,21 +549,25 @@ python weaviate-inspector.py
 ```
 
 ### 2. Configure Cursor
+
 Add MCP server to Cursor settings (see above)
 
 ### 3. Test Basic Functionality
+
 ```
 @db list all classes
 @vector chunk this text: "Test"
 ```
 
 ### 4. Test with Real Data
+
 ```
 @db summary for tenant "your-tenant-id"
 @vector debug retrieval for query "test query" in tenant "your-tenant-id"
 ```
 
 ### 5. Integrate into Development Workflow
+
 - Use `@db` before writing Weaviate queries
 - Use `@vector` to debug RAG issues
 - Test chunking strategies
@@ -532,6 +580,7 @@ Add MCP server to Cursor settings (see above)
 **Both MCP servers are complete and production-ready!**
 
 You now have:
+
 - ✅ Real-time database schema inspection
 - ✅ Complete vector debugging toolkit
 - ✅ Zero field name hallucinations
@@ -541,4 +590,3 @@ You now have:
 - ✅ Semantic search debugging
 
 **Start using them now to supercharge your RAG development!** 🚀
-

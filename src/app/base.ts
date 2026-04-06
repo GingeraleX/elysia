@@ -29,12 +29,12 @@ import type { ChatTurnDeps } from "../services/chat-turn";
 
 /** cors + jwt, on a fresh instance: the lineage every route factory extends. */
 export function createBase(jwtSecret: string) {
-  return new Elysia()
-    .use(cors())
-    .use(jwt({
+  return new Elysia().use(cors()).use(
+    jwt({
       name: "jwt",
       secret: jwtSecret,
-    }));
+    }),
+  );
 }
 
 /** Application with cors and jwt: what route modules accept. */

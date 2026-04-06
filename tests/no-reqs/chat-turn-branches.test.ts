@@ -33,25 +33,28 @@ function turn(opts: {
   quotaStore?: ReturnType<typeof makeQuotaStore>;
 }) {
   const rec = frameRecorder();
-  return { rec, run: runChatTurn({
-    ws: WS,
-    send: rec.send,
-    data: {
-      user_id: "guest-fingerprint-abc",
-      conversation_id: "conv-1",
-      query_id: "q-1",
-      query: opts.query,
-      collection_names: opts.collectionNames ?? [],
-      locale: "en",
-    },
-    weaviateService: opts.service ?? makeService().service,
-    quotaStore: opts.quotaStore ?? makeQuotaStore(1),
-    accountStatus: noAccount,
-    presetLookup: noPresets,
-    // No model download in a branch test: retrieval falls back to BM25, which
-    // is what the assertions inspect anyway.
-    embedQuery: async () => undefined,
-  }) };
+  return {
+    rec,
+    run: runChatTurn({
+      ws: WS,
+      send: rec.send,
+      data: {
+        user_id: "guest-fingerprint-abc",
+        conversation_id: "conv-1",
+        query_id: "q-1",
+        query: opts.query,
+        collection_names: opts.collectionNames ?? [],
+        locale: "en",
+      },
+      weaviateService: opts.service ?? makeService().service,
+      quotaStore: opts.quotaStore ?? makeQuotaStore(1),
+      accountStatus: noAccount,
+      presetLookup: noPresets,
+      // No model download in a branch test: retrieval falls back to BM25, which
+      // is what the assertions inspect anyway.
+      embedQuery: async () => undefined,
+    }),
+  };
 }
 
 describe("chat turn branches", () => {
@@ -62,7 +65,11 @@ describe("chat turn branches", () => {
     const model = stubModel(["Here ", "are ", "the ", "rows."]);
     restoreModel = model.restore;
 
-    await turn({ query: "show me a table of records", collectionNames: ["Visible", "Ghost"], service }).run;
+    await turn({
+      query: "show me a table of records",
+      collectionNames: ["Visible", "Ghost"],
+      service,
+    }).run;
 
     const touched = [...calls.paginated, ...calls.semantic].map((c) => c.collection_name);
     expect(touched.length).toBeGreaterThan(0);
@@ -77,7 +84,14 @@ describe("chat turn branches", () => {
     await runChatTurn({
       ws: WS,
       send: progress.send,
-      data: { user_id: "guest-fingerprint-abc", conversation_id: "c", query_id: "q", query: "hello", collection_names: [], locale: "en" },
+      data: {
+        user_id: "guest-fingerprint-abc",
+        conversation_id: "c",
+        query_id: "q",
+        query: "hello",
+        collection_names: [],
+        locale: "en",
+      },
       weaviateService: service,
       quotaStore: makeQuotaStore(999),
       accountStatus: noAccount,
@@ -107,7 +121,9 @@ describe("chat turn branches", () => {
     expect(types.indexOf("graph")).toBeLessThan(types.indexOf("edge"));
     expect(types.indexOf("edge")).toBeLessThan(types.findIndex((t) => t === "text/end"));
 
-    const chunks = rec.frames.filter((f) => f.type === "text" && typeof f.stream_id === "string" && f.stream_end !== true);
+    const chunks = rec.frames.filter(
+      (f) => f.type === "text" && typeof f.stream_id === "string" && f.stream_end !== true,
+    );
     expect(chunks.length).toBeGreaterThan(0);
     expect(chunks.map((c) => Number(c.stream_index))).toEqual(chunks.map((_, i) => i));
     expect(chunks.map(chunkText).join("")).toContain("No data here.");
@@ -121,7 +137,9 @@ describe("chat turn branches", () => {
     const { rec, run } = turn({ query: "what can you do", service });
     await run;
 
-    const chunks = rec.frames.filter((f) => f.type === "text" && typeof f.stream_id === "string" && f.stream_end !== true);
+    const chunks = rec.frames.filter(
+      (f) => f.type === "text" && typeof f.stream_id === "string" && f.stream_end !== true,
+    );
     expect(chunks.length).toBeGreaterThan(0);
     const last = chunkText(chunks[chunks.length - 1] ?? {});
     expect(last).toContain("wasn't able to generate a response");

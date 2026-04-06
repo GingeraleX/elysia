@@ -16,9 +16,8 @@
  * it actually lives.
  */
 
-import type { Elysia} from "elysia";
+import type { Elysia } from "elysia";
 import { jwtVerify } from "jose";
-
 
 /**
  * JWT payload structure
@@ -89,10 +88,7 @@ export async function verifyToken(token: string): Promise<JWTPayload | null> {
   const secret = process.env.JWT_SECRET;
   if (!secret) return null;
   try {
-    const { payload } = await jwtVerify(
-      token,
-      new TextEncoder().encode(secret)
-    );
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(secret));
     return asJwtPayload(payload);
   } catch {
     // Invalid signature, expired, malformed — treat as guest
@@ -203,4 +199,3 @@ export default {
   extractToken,
   verifyToken,
 };
-

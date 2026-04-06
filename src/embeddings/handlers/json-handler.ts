@@ -58,4 +58,3 @@ export class JsonHandler implements EmbeddingHandler {
     }
   }
 }
-

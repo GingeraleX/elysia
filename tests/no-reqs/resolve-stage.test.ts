@@ -22,7 +22,12 @@ describe("resolve stage", () => {
       ],
     });
     const rec = frameRecorder();
-    const result = await resolveTurn({ ...base, service, emit: rec.send, requestedCollections: ["Gone"] });
+    const result = await resolveTurn({
+      ...base,
+      service,
+      emit: rec.send,
+      requestedCollections: ["Gone"],
+    });
     expect(result.admitted).toBe(true);
     if (result.admitted) expect(result.collectionNames).toEqual(["Alpha", "Beta"]);
   });
@@ -35,7 +40,12 @@ describe("resolve stage", () => {
       ],
     });
     const rec = frameRecorder();
-    const result = await resolveTurn({ ...base, service, emit: rec.send, requestedCollections: ["Beta"] });
+    const result = await resolveTurn({
+      ...base,
+      service,
+      emit: rec.send,
+      requestedCollections: ["Beta"],
+    });
     if (result.admitted) expect(result.collectionNames).toEqual(["Beta"]);
   });
 

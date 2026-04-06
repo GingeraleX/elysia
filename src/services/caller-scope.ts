@@ -53,8 +53,7 @@ export interface CallerScope {
 }
 
 export type ScopeResult =
-  | { ok: true; scope: CallerScope }
-  | { ok: false; status: 401 | 403; denial: ScopeDenial };
+  { ok: true; scope: CallerScope } | { ok: false; status: 401 | 403; denial: ScopeDenial };
 
 export interface ScopeUserRow {
   id: string;
@@ -84,10 +83,7 @@ export function denialStatus(denial: ScopeDenial): 401 | 403 {
   return denial === "unauthenticated" ? STATUS_BY_CODE.unauthorized : STATUS_BY_CODE.forbidden;
 }
 
-export async function resolveCallerScope(
-  input: ScopeInput,
-  deps: ScopeDeps
-): Promise<ScopeResult> {
+export async function resolveCallerScope(input: ScopeInput, deps: ScopeDeps): Promise<ScopeResult> {
   const claimed = (input.claimedUserId ?? "").trim();
   const token = extractToken(input.authorization);
 
@@ -160,10 +156,7 @@ export async function resolveCallerScope(
  * on purpose: a route that resolves a caller does not thereby get to write
  * collections, and this is the type that says so.
  */
-export type ScopeTenantPort = Pick<
-  WeaviateService,
-  "resolveTenantForUser" | "getShowcaseTenantId"
->;
+export type ScopeTenantPort = Pick<WeaviateService, "resolveTenantForUser" | "getShowcaseTenantId">;
 
 /** The production wiring of {@link ScopeDeps} for a route that has the service. */
 export function scopeDepsFor(deps: ScopeTenantPort): ScopeDeps {
@@ -178,12 +171,9 @@ export function scopeDepsFor(deps: ScopeTenantPort): ScopeDeps {
 }
 
 /** The shape every denied route returns, so the client can branch on `error`. */
-export function denialResponse(
-  denial: ScopeDenial,
-  message = "Not allowed"
-): Response {
+export function denialResponse(denial: ScopeDenial, message = "Not allowed"): Response {
   return Response.json(
     { error: denial, message },
-    { status: denialStatus(denial), headers: { "Cache-Control": "no-store" } }
+    { status: denialStatus(denial), headers: { "Cache-Control": "no-store" } },
   );
 }

@@ -10,12 +10,8 @@
 
 import type { DecoratedApp } from "../app/base";
 import type { ConfigPort, TenantPort } from "./route-deps";
-import type {
-  BackendConfig,
-  Settings} from "../config/defaults";
-import {
-  defaultBackendConfig
-} from "../config/defaults";
+import type { BackendConfig, Settings } from "../config/defaults";
+import { defaultBackendConfig } from "../config/defaults";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 
@@ -70,7 +66,7 @@ function treeKey(user_id: string, conversation_id: string) {
 export function peekTreeConfig(
   user_id: string,
   conversation_id: string,
-  store: TreeConfigStore = defaultTreeConfigStore
+  store: TreeConfigStore = defaultTreeConfigStore,
 ): BackendConfig | null {
   const key = treeKey(user_id, conversation_id);
   if (!store.isOverridden(key)) return null;
@@ -84,7 +80,7 @@ export function peekTreeConfig(
  */
 async function loadDefaultTreeConfig(
   weaviateService: ConfigPort & TenantPort,
-  user_id: string
+  user_id: string,
 ): Promise<BackendConfig> {
   const userTenants = await weaviateService.getUserTenants(user_id).catch(() => null);
   if (userTenants && userTenants.length > 0) {
@@ -106,130 +102,133 @@ async function loadDefaultTreeConfig(
 export default function createTreeConfigRoutes(
   app: DecoratedApp,
   weaviateService: ConfigPort & TenantPort,
-  store: TreeConfigStore = defaultTreeConfigStore
+  store: TreeConfigStore = defaultTreeConfigStore,
 ) {
-  return app
+  return (
+    app
 
-    // GET /tree/config/:user_id/:conversation_id
-    .get("/tree/config/:user_id/:conversation_id", async ({ params, set }) => {
-      try {
-        const { user_id, conversation_id } = params;
-        logInfo(`\n🌳 GET TREE CONFIG: user=${user_id} conv=${conversation_id}`);
+      // GET /tree/config/:user_id/:conversation_id
+      .get("/tree/config/:user_id/:conversation_id", async ({ params, set }) => {
+        try {
+          const { user_id, conversation_id } = params;
+          logInfo(`\n🌳 GET TREE CONFIG: user=${user_id} conv=${conversation_id}`);
 
-        const key = treeKey(user_id, conversation_id);
+          const key = treeKey(user_id, conversation_id);
 
-        // Check cache first
-        if (store.has(key)) {
-          return { error: "", config: store.get(key), overridden: store.isOverridden(key) };
+          // Check cache first
+          if (store.has(key)) {
+            return { error: "", config: store.get(key), overridden: store.isOverridden(key) };
+          }
+
+          // Fall back to user's Settings config, and seed the cache so the chat
+          // pipeline sees the same values the panel shows. Seeding is not an
+          // override — the conversation still follows Settings.
+          const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
+          store.set(key, cfg);
+          return { error: "", config: cfg, overridden: false };
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          console.error("❌ Error getting tree config:", msg);
+          set.status = STATUS_BY_CODE.internal;
+          return { error: msg, config: null };
         }
+      })
 
-        // Fall back to user's Settings config, and seed the cache so the chat
-        // pipeline sees the same values the panel shows. Seeding is not an
-        // override — the conversation still follows Settings.
-        const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
-        store.set(key, cfg);
-        return { error: "", config: cfg, overridden: false };
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        console.error("❌ Error getting tree config:", msg);
-        set.status = STATUS_BY_CODE.internal;
-        return { error: msg, config: null };
-      }
-    })
+      // POST /tree/config/:user_id/:conversation_id/new  — reset to the user's Settings config
+      .post("/tree/config/:user_id/:conversation_id/new", async ({ params, set }) => {
+        try {
+          const { user_id, conversation_id } = params;
+          logInfo(`\n✨ NEW TREE CONFIG: user=${user_id} conv=${conversation_id}`);
 
-    // POST /tree/config/:user_id/:conversation_id/new  — reset to the user's Settings config
-    .post("/tree/config/:user_id/:conversation_id/new", async ({ params, set }) => {
-      try {
-        const { user_id, conversation_id } = params;
-        logInfo(`\n✨ NEW TREE CONFIG: user=${user_id} conv=${conversation_id}`);
-
-        // Drop the per-chat override so the conversation re-inherits the
-        // Settings config — the same semantics as reset_tree_config in Python.
-        const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
-        store.set(treeKey(user_id, conversation_id), cfg);
-        store.clearOverride(treeKey(user_id, conversation_id));
-        return { error: "", config: cfg, overridden: false };
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        set.status = STATUS_BY_CODE.internal;
-        return { error: msg, config: null };
-      }
-    })
-
-    // POST /tree/config/:user_id/:conversation_id  — save / update tree config
-    .post("/tree/config/:user_id/:conversation_id", async ({ params, body, set }) => {
-      try {
-        const { user_id, conversation_id } = params;
-        const data = (body ?? {}) as {
-          style?: BackendConfig["style"];
-          agent_description?: BackendConfig["agent_description"];
-          end_goal?: BackendConfig["end_goal"];
-          branch_initialisation?: BackendConfig["branch_initialisation"];
-          settings?: Partial<Settings>;
-        };
-        logInfo(`\n💾 SAVE TREE CONFIG: user=${user_id} conv=${conversation_id}`);
-
-        const key = treeKey(user_id, conversation_id);
-        const existing: BackendConfig = store.get(key) ?? defaultBackendConfig("tree_config");
-
-        // Merge incoming settings (strip API keys per reference — tree configs don't allow key changes)
-        const incomingSettings: Partial<Settings> = { ...(data.settings || {}) };
-        delete incomingSettings.API_KEYS;
-        delete incomingSettings.WCD_URL;
-        delete incomingSettings.WCD_API_KEY;
-
-        const merged: BackendConfig = {
-          ...existing,
-          style: data.style ?? existing.style,
-          agent_description: data.agent_description ?? existing.agent_description,
-          end_goal: data.end_goal ?? existing.end_goal,
-          branch_initialisation: data.branch_initialisation ?? existing.branch_initialisation,
-          settings: { ...existing.settings, ...incomingSettings },
-        };
-
-        store.set(key, merged);
-        // The conversation now supersedes the Settings agent config — this
-        // flag is what enables the Reset button in the panel.
-        store.markOverridden(key);
-        return { error: "", config: merged, overridden: true };
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        set.status = STATUS_BY_CODE.internal;
-        return { error: msg, config: null };
-      }
-    })
-
-    // POST /tree/config/:user_id/:conversation_id/:config_id/load  — load a saved config into tree
-    .post("/tree/config/:user_id/:conversation_id/:config_id/load", async ({ params, set }) => {
-      try {
-        const { user_id, conversation_id, config_id } = params;
-        logInfo(`\n📂 LOAD CONFIG INTO TREE: user=${user_id} conv=${conversation_id} cfg=${config_id}`);
-
-        const loaded = await weaviateService.getTenantConfig(config_id);
-        if (!loaded) {
-          set.status = STATUS_BY_CODE.not_found;
-          return { error: `Config ${config_id} not found`, config: null };
+          // Drop the per-chat override so the conversation re-inherits the
+          // Settings config — the same semantics as reset_tree_config in Python.
+          const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
+          store.set(treeKey(user_id, conversation_id), cfg);
+          store.clearOverride(treeKey(user_id, conversation_id));
+          return { error: "", config: cfg, overridden: false };
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          set.status = STATUS_BY_CODE.internal;
+          return { error: msg, config: null };
         }
+      })
 
-        // Strip API keys — tree configs don't inherit user key changes
-        const treeSettings: Settings = { ...loaded.backend.settings };
-        treeSettings.API_KEYS = {};
+      // POST /tree/config/:user_id/:conversation_id  — save / update tree config
+      .post("/tree/config/:user_id/:conversation_id", async ({ params, body, set }) => {
+        try {
+          const { user_id, conversation_id } = params;
+          const data = (body ?? {}) as {
+            style?: BackendConfig["style"];
+            agent_description?: BackendConfig["agent_description"];
+            end_goal?: BackendConfig["end_goal"];
+            branch_initialisation?: BackendConfig["branch_initialisation"];
+            settings?: Partial<Settings>;
+          };
+          logInfo(`\n💾 SAVE TREE CONFIG: user=${user_id} conv=${conversation_id}`);
 
-        const treeConfig: BackendConfig = {
-          ...loaded.backend,
-          id: "tree_config",
-          name: "Tree Config",
-          settings: treeSettings,
-        };
+          const key = treeKey(user_id, conversation_id);
+          const existing: BackendConfig = store.get(key) ?? defaultBackendConfig("tree_config");
 
-        store.set(treeKey(user_id, conversation_id), treeConfig);
-        store.markOverridden(treeKey(user_id, conversation_id));
-        return { error: "", config: treeConfig, overridden: true };
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        set.status = STATUS_BY_CODE.internal;
-        return { error: msg, config: null };
-      }
-    });
+          // Merge incoming settings (strip API keys per reference — tree configs don't allow key changes)
+          const incomingSettings: Partial<Settings> = { ...(data.settings || {}) };
+          delete incomingSettings.API_KEYS;
+          delete incomingSettings.WCD_URL;
+          delete incomingSettings.WCD_API_KEY;
+
+          const merged: BackendConfig = {
+            ...existing,
+            style: data.style ?? existing.style,
+            agent_description: data.agent_description ?? existing.agent_description,
+            end_goal: data.end_goal ?? existing.end_goal,
+            branch_initialisation: data.branch_initialisation ?? existing.branch_initialisation,
+            settings: { ...existing.settings, ...incomingSettings },
+          };
+
+          store.set(key, merged);
+          // The conversation now supersedes the Settings agent config — this
+          // flag is what enables the Reset button in the panel.
+          store.markOverridden(key);
+          return { error: "", config: merged, overridden: true };
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          set.status = STATUS_BY_CODE.internal;
+          return { error: msg, config: null };
+        }
+      })
+
+      // POST /tree/config/:user_id/:conversation_id/:config_id/load  — load a saved config into tree
+      .post("/tree/config/:user_id/:conversation_id/:config_id/load", async ({ params, set }) => {
+        try {
+          const { user_id, conversation_id, config_id } = params;
+          logInfo(
+            `\n📂 LOAD CONFIG INTO TREE: user=${user_id} conv=${conversation_id} cfg=${config_id}`,
+          );
+
+          const loaded = await weaviateService.getTenantConfig(config_id);
+          if (!loaded) {
+            set.status = STATUS_BY_CODE.not_found;
+            return { error: `Config ${config_id} not found`, config: null };
+          }
+
+          // Strip API keys — tree configs don't inherit user key changes
+          const treeSettings: Settings = { ...loaded.backend.settings };
+          treeSettings.API_KEYS = {};
+
+          const treeConfig: BackendConfig = {
+            ...loaded.backend,
+            id: "tree_config",
+            name: "Tree Config",
+            settings: treeSettings,
+          };
+
+          store.set(treeKey(user_id, conversation_id), treeConfig);
+          store.markOverridden(treeKey(user_id, conversation_id));
+          return { error: "", config: treeConfig, overridden: true };
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          set.status = STATUS_BY_CODE.internal;
+          return { error: msg, config: null };
+        }
+      })
+  );
 }
-

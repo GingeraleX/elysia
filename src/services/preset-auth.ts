@@ -52,7 +52,9 @@ const WRITE_ACTIONS: PresetAction[] = ["create", "update", "delete", "setDefault
 const isWrite = (action: PresetAction): boolean => WRITE_ACTIONS.includes(action);
 
 const normalise = (value: string | null | undefined): string =>
-  String(value ?? "").trim().toUpperCase();
+  String(value ?? "")
+    .trim()
+    .toUpperCase();
 
 export function authorizePresetAction(input: {
   viewer: PresetViewer | null;
@@ -117,7 +119,7 @@ export function authorizePresetAction(input: {
  */
 export function filterForScope<T extends { id: string; is_default: boolean }>(
   presets: T[],
-  scope: "full" | "default-only"
+  scope: "full" | "default-only",
 ): T[] {
   if (scope === "full") return presets;
   const fallback = presets.filter((p) => p.is_default);

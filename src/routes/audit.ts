@@ -53,19 +53,13 @@ const MESSAGE: Record<RawAuditDenialReason, (m: Messages) => string> = {
  * Is raw audit switched on for this tenant? Off unless the tenant's default
  * configuration says otherwise, so a fresh deployment never serves it.
  */
-async function rawAuditEnabledFor(
-  weaviateService: ConfigPort,
-  tenantId: string
-): Promise<boolean> {
+async function rawAuditEnabledFor(weaviateService: ConfigPort, tenantId: string): Promise<boolean> {
   try {
     const configs = await weaviateService.getTenantConfigs(tenantId);
-    const config =
-      configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
+    const config = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
     if (!config?.uuid) return false;
     const loaded = await weaviateService.getTenantConfig(config.uuid);
-    const settings = loaded?.backend?.settings as
-      | Record<string, unknown>
-      | undefined;
+    const settings = loaded?.backend?.settings as Record<string, unknown> | undefined;
     return settings?.RAW_AUDIT_ENABLED === true;
   } catch {
     // Never fail open.
@@ -97,16 +91,12 @@ function json(status: number, body: unknown): Response {
   });
 }
 
-export default function createAuditRoutes(
-  app: DecoratedApp,
-  weaviateService: ConfigPort
-) {
+export default function createAuditRoutes(app: DecoratedApp, weaviateService: ConfigPort) {
   return app.group("/audit", (app) =>
     app.get("/raw/:query_id", async ({ params, query, headers }) => {
       const messages = getMessages(detectLocale(headers["accept-language"]));
       const queryId = String(params.query_id || "").trim();
-      const requestedTenantId =
-        typeof query.tenant_id === "string" ? query.tenant_id.trim() : "";
+      const requestedTenantId = typeof query.tenant_id === "string" ? query.tenant_id.trim() : "";
 
       if (!queryId) {
         return json(400, {
@@ -183,12 +173,9 @@ export default function createAuditRoutes(
           context_records: record.contextRecords,
           context_chars: record.contextChars,
           created_at: new Date(record.createdAt).toISOString(),
-          expires_in_seconds: Math.max(
-            0,
-            Math.round((RAW_AUDIT_TTL_MS - ageMs) / 1000)
-          ),
+          expires_in_seconds: Math.max(0, Math.round((RAW_AUDIT_TTL_MS - ageMs) / 1000)),
         },
       });
-    })
+    }),
   );
 }

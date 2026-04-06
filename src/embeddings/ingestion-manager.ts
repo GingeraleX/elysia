@@ -72,12 +72,12 @@ export class IngestionManager {
   constructor(
     private router: FileRouter,
     private audit: IngestionAudit,
-    private models: IngestionModelDeps = productionModelDeps
+    private models: IngestionModelDeps = productionModelDeps,
   ) {}
 
   async ingestFiles(
     files: File[],
-    userContext: UserContext
+    userContext: UserContext,
   ): Promise<{ success: boolean; summary: IngestionSummary; embeddedObjects?: EmbeddedObject[] }> {
     const startTime = Date.now();
 
@@ -89,7 +89,7 @@ export class IngestionManager {
       await this.audit.logIngestionStart(
         userContext.userId,
         userContext.organizationId,
-        files.length
+        files.length,
       );
 
       const allEmbeddedObjects: EmbeddedObject[] = [];
@@ -118,7 +118,7 @@ export class IngestionManager {
             userContext.organizationId,
             file.name,
             fileId,
-            rawChunks.length
+            rawChunks.length,
           );
 
           // Get best model for this file type
@@ -167,7 +167,7 @@ export class IngestionManager {
             fileId,
             file.name,
             embedded.length,
-            modelConfig.modelName
+            modelConfig.modelName,
           );
 
           allEmbeddedObjects.push(...embedded);
@@ -185,7 +185,7 @@ export class IngestionManager {
             userContext.userId,
             userContext.organizationId,
             error instanceof Error ? error.message : "unknown error",
-            { fileName: file.name }
+            { fileName: file.name },
           );
         }
       }
@@ -204,7 +204,7 @@ export class IngestionManager {
         userContext.userId,
         userContext.organizationId,
         summary.totalChunks,
-        duration
+        duration,
       );
 
       return {
@@ -221,7 +221,7 @@ export class IngestionManager {
         "ingestion",
         userContext.userId,
         userContext.organizationId,
-        error instanceof Error ? error.message : "unknown error"
+        error instanceof Error ? error.message : "unknown error",
       );
 
       return {
@@ -233,4 +233,3 @@ export class IngestionManager {
     }
   }
 }
-

@@ -37,7 +37,9 @@ describe("resolveWeaviateEndpoints", () => {
   });
 
   it("turns https into a secure pair on both channels", () => {
-    const endpoints = resolveWeaviateEndpoints({ WEAVIATE_URL: "https://weaviate.example.com:443" });
+    const endpoints = resolveWeaviateEndpoints({
+      WEAVIATE_URL: "https://weaviate.example.com:443",
+    });
 
     expect(endpoints.httpSecure).toBe(true);
     expect(endpoints.grpcSecure).toBe(true);
@@ -60,25 +62,32 @@ describe("resolveWeaviateEndpoints", () => {
   it("only sends an API key when one is configured", () => {
     expect(resolveWeaviateEndpoints({ WEAVIATE_URL: "http://w:8080" }).apiKey).toBeUndefined();
     expect(
-      resolveWeaviateEndpoints({ WEAVIATE_URL: "http://w:8080", WEAVIATE_API_KEY: "  secret  " }).apiKey
+      resolveWeaviateEndpoints({ WEAVIATE_URL: "http://w:8080", WEAVIATE_API_KEY: "  secret  " })
+        .apiKey,
     ).toBe("secret");
   });
 
   it("rejects a value without an http(s) scheme instead of guessing", () => {
     // `localhost:8080` and `weaviate:8080` both parse as opaque URLs, so the scheme
     // check — not the URL parser — is what turns a WEAVIATE_HOST-shaped value away.
-    expect(() => resolveWeaviateEndpoints({ WEAVIATE_URL: "localhost:8080" })).toThrow(/http or https/);
-    expect(() => resolveWeaviateEndpoints({ WEAVIATE_URL: "weaviate:8080" })).toThrow(/http or https/);
-    expect(() => resolveWeaviateEndpoints({ WEAVIATE_URL: "grpc://weaviate:8080" })).toThrow(/http or https/);
+    expect(() => resolveWeaviateEndpoints({ WEAVIATE_URL: "localhost:8080" })).toThrow(
+      /http or https/,
+    );
+    expect(() => resolveWeaviateEndpoints({ WEAVIATE_URL: "weaviate:8080" })).toThrow(
+      /http or https/,
+    );
+    expect(() => resolveWeaviateEndpoints({ WEAVIATE_URL: "grpc://weaviate:8080" })).toThrow(
+      /http or https/,
+    );
     expect(() => resolveWeaviateEndpoints({ WEAVIATE_URL: "http://" })).toThrow(/not a valid URL/);
   });
 
   it("rejects a gRPC port that could never work", () => {
     expect(() =>
-      resolveWeaviateEndpoints({ WEAVIATE_URL: "http://w:8080", WEAVIATE_GRPC_PORT: "70000" })
+      resolveWeaviateEndpoints({ WEAVIATE_URL: "http://w:8080", WEAVIATE_GRPC_PORT: "70000" }),
     ).toThrow(/WEAVIATE_GRPC_PORT/);
     expect(() =>
-      resolveWeaviateEndpoints({ WEAVIATE_URL: "http://w:8080", WEAVIATE_GRPC_PORT: "fifty" })
+      resolveWeaviateEndpoints({ WEAVIATE_URL: "http://w:8080", WEAVIATE_GRPC_PORT: "fifty" }),
     ).toThrow(/WEAVIATE_GRPC_PORT/);
   });
 });

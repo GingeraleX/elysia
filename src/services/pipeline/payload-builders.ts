@@ -1,8 +1,14 @@
 export function tryBuildBarChart(
   items: unknown[],
   collectionName: string,
-  query: string
-): { title: string; description: string; x_axis_label: string; y_axis_label: string; data: { x_labels: (string | number)[]; y_values: { [k: string]: number[] } } } | null {
+  query: string,
+): {
+  title: string;
+  description: string;
+  x_axis_label: string;
+  y_axis_label: string;
+  data: { x_labels: (string | number)[]; y_values: { [k: string]: number[] } };
+} | null {
   if (!items || items.length === 0) return null;
 
   const SKIP = new Set(["uuid", "_REF_ID", "ELYSIA_SUMMARY", "chunk_spans", "raw_details"]);
@@ -65,35 +71,50 @@ export function tryBuildBarChart(
 
 export function toDocumentPayload(
   item: Record<string, unknown>,
-  collectionName: string
+  collectionName: string,
 ): Record<string, unknown> {
   const str = (v: unknown): string =>
     typeof v === "string" ? v : typeof v === "number" ? String(v) : "";
 
   // Title: try common field names in priority order
   const title =
-    str(item.doc_title ?? item.title ?? item.name ?? item.subject ??
-        item.product_name ?? item.service_name ?? item.service ?? item.heading) ||
+    str(
+      item.doc_title ??
+        item.title ??
+        item.name ??
+        item.subject ??
+        item.product_name ??
+        item.service_name ??
+        item.service ??
+        item.heading,
+    ) ||
     str(item.content).slice(0, 80) ||
     str(item.ELYSIA_SUMMARY).slice(0, 80) ||
     "Document";
 
   // Author: try common author fields
   const author = str(
-    item.doc_author ?? item.author ?? item.ticket_author ??
-    item.message_author ?? item.created_by ?? item.owner
+    item.doc_author ??
+      item.author ??
+      item.ticket_author ??
+      item.message_author ??
+      item.created_by ??
+      item.owner,
   );
 
   // Date: try common date fields
   const date = str(
-    item.doc_date ?? item.primary_date ?? item.created_at ??
-    item.ticket_updated_at ?? item.date
+    item.doc_date ?? item.primary_date ?? item.created_at ?? item.ticket_updated_at ?? item.date,
   );
 
   // Content preview: main text field
   const content = str(
-    item.content ?? item.ELYSIA_SUMMARY ?? item.description ??
-    item.product_description ?? item.summary ?? item.body
+    item.content ??
+      item.ELYSIA_SUMMARY ??
+      item.description ??
+      item.product_description ??
+      item.summary ??
+      item.body,
   );
 
   return {

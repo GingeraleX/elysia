@@ -79,9 +79,7 @@ export function normaliseDomain(raw: string): string {
 }
 
 export class ThemeService {
-  constructor(
-    private readonly weaviate: Pick<WeaviateService, "v3Client">
-  ) {}
+  constructor(private readonly weaviate: Pick<WeaviateService, "v3Client">) {}
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -191,7 +189,7 @@ export class ThemeService {
   async createTheme(
     tenantId: string,
     _userId: string,
-    payload: { name: string; is_default: boolean; theme_json: string }
+    payload: { name: string; is_default: boolean; theme_json: string },
   ): Promise<TenantThemeRecord> {
     // This value is both the object id handed to Weaviate and the `uuid`
     // property the frontend later PUTs/DELETEs against, so it has to be a real
@@ -235,7 +233,7 @@ export class ThemeService {
   async updateTheme(
     themeId: string,
     tenantId: string,
-    patch: Partial<{ name: string; is_default: boolean; theme_json: string }>
+    patch: Partial<{ name: string; is_default: boolean; theme_json: string }>,
   ): Promise<void> {
     const now = new Date().toISOString();
 
@@ -265,7 +263,9 @@ export class ThemeService {
    */
   async setDefaultTheme(themeId: string, tenantId: string): Promise<void> {
     await this.clearDefaultThemes(tenantId, themeId);
-    await (await this.collection()).data.update({
+    await (
+      await this.collection()
+    ).data.update({
       id: themeId,
       properties: { is_default: true, updated_at: new Date().toISOString() },
     });
@@ -301,18 +301,18 @@ export class ThemeService {
       if (!colors || !typography || !layout) return {};
 
       return {
-        "--color-brand":         colors.brand ?? "",
-        "--color-brand-fg":      colors.brandForeground ?? "",
-        "--color-surface":       colors.surface ?? "",
+        "--color-brand": colors.brand ?? "",
+        "--color-brand-fg": colors.brandForeground ?? "",
+        "--color-surface": colors.surface ?? "",
         "--color-surface-muted": colors.surfaceMuted ?? "",
-        "--color-accent":        colors.accent ?? "",
-        "--color-accent-fg":     colors.accentForeground ?? "",
-        "--color-destructive":   colors.destructive ?? "",
-        "--color-border":        colors.border ?? "",
-        "--font-base-size":      `${typography.baseFontSizePx ?? 14}px`,
-        "--font-scale":          `${typography.headingScaleRatio ?? 1.25}`,
-        "--radius-base":         `${layout.borderRadiusBase ?? 6}px`,
-        "--spacing-density":     layout.spacingDensity ?? "default",
+        "--color-accent": colors.accent ?? "",
+        "--color-accent-fg": colors.accentForeground ?? "",
+        "--color-destructive": colors.destructive ?? "",
+        "--color-border": colors.border ?? "",
+        "--font-base-size": `${typography.baseFontSizePx ?? 14}px`,
+        "--font-scale": `${typography.headingScaleRatio ?? 1.25}`,
+        "--radius-base": `${layout.borderRadiusBase ?? 6}px`,
+        "--spacing-density": layout.spacingDensity ?? "default",
       };
     } catch {
       return {};

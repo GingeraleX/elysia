@@ -11,6 +11,7 @@ The Repository Brain MCP gives Cursor **god-like awareness** of your entire code
 ## ✨ Features
 
 ### 1. **Full-Text Code Search**
+
 Search across your entire codebase with natural language queries.
 
 ```
@@ -20,6 +21,7 @@ Search across your entire codebase with natural language queries.
 ```
 
 ### 2. **Symbol Signature Lookup**
+
 Find exact function/class signatures without opening files.
 
 ```
@@ -29,6 +31,7 @@ Find exact function/class signatures without opening files.
 ```
 
 ### 3. **Import/Export Tracking**
+
 Track all imports and find cross-file dependencies.
 
 ```
@@ -38,6 +41,7 @@ Track all imports and find cross-file dependencies.
 ```
 
 ### 4. **File Context Extraction**
+
 Get file content with surrounding context.
 
 ```
@@ -46,6 +50,7 @@ Get file content with surrounding context.
 ```
 
 ### 5. **Repository Statistics**
+
 Get insights about your codebase structure.
 
 ```
@@ -60,6 +65,7 @@ Get insights about your codebase structure.
 ### 1. Install Dependencies
 
 Already included in `requirements.txt`:
+
 - `fastapi` - Web server
 - `uvicorn` - ASGI server
 - `pydantic` - Data validation
@@ -68,6 +74,7 @@ Already included in `requirements.txt`:
 ### 2. Configure Environment
 
 Create/update `.env` file:
+
 ```env
 # Repository Brain Configuration
 REPO_ROOT=D:/Enviria
@@ -82,6 +89,7 @@ python repo-brain.py
 ```
 
 **First run will automatically index your repository:**
+
 ```
 🔍 Indexing repository: D:\Enviria
   Indexed 100 files...
@@ -97,6 +105,7 @@ python repo-brain.py
 ### 4. Configure Cursor
 
 Add to Cursor settings:
+
 ```json
 {
   "cursor.mcp.servers": {
@@ -129,6 +138,7 @@ Add to Cursor settings:
 **Problem:** You're implementing a feature and need to know the exact signature of a function in another file.
 
 **Solution:**
+
 ```
 @repo what is the signature for createCollection in WeaviateService
 
@@ -152,6 +162,7 @@ Now Cursor knows the exact signature and can generate code that uses it correctl
 **Problem:** You need to understand how file uploads are handled across your codebase.
 
 **Solution:**
+
 ```
 @repo find all places where we handle file uploads
 
@@ -175,6 +186,7 @@ You can now see the complete upload workflow across frontend and backend!
 **Problem:** You're refactoring auth.js and need to know which files will be affected.
 
 **Solution:**
+
 ```
 @repo find all files that import from 'auth'
 
@@ -201,6 +213,7 @@ Now you know exactly which files to test after your changes!
 **Problem:** Cursor mentions a specific line in a file but you want to see the surrounding context.
 
 **Solution:**
+
 ```
 @repo show context for backend/src/services/WeaviateService.ts line 67
 
@@ -227,16 +240,19 @@ Perfect context for understanding what's happening!
 The Repository Brain uses multiple search strategies:
 
 ### 1. **Full-Text Search (FTS5)**
+
 - Uses SQLite FTS5 for fast full-text search
 - Porter stemming for better matches
 - Supports natural language queries
 
 ### 2. **Symbol Index**
+
 - Indexed functions, classes, variables
 - Fast lookups by name
 - Type-specific queries
 
 ### 3. **Import Graph**
+
 - Tracks all import statements
 - Module dependency tracking
 - Cross-file reference finding
@@ -246,6 +262,7 @@ The Repository Brain uses multiple search strategies:
 ## 📊 What Gets Indexed
 
 ### Supported File Types
+
 - `.py` - Python files
 - `.ts`, `.tsx` - TypeScript files
 - `.js`, `.jsx` - JavaScript files
@@ -256,12 +273,14 @@ The Repository Brain uses multiple search strategies:
 ### Extracted Information
 
 #### Python Files:
+
 - Function definitions with parameters
 - Class definitions with inheritance
 - Import statements (from/import)
 - Full file content
 
 #### TypeScript/JavaScript Files:
+
 - Function declarations
 - Arrow function assignments
 - Class declarations with extends
@@ -269,6 +288,7 @@ The Repository Brain uses multiple search strategies:
 - Full file content
 
 ### Excluded Directories:
+
 - `node_modules/`
 - `__pycache__/`
 - `.git/`
@@ -311,17 +331,20 @@ echo Repository re-indexed!
 ## 📈 Performance
 
 ### Indexing Speed
+
 - **350 files:** ~5-10 seconds
 - **1000 files:** ~20-30 seconds
 - **5000 files:** ~2-3 minutes
 
 ### Search Performance
+
 - **Full-text search:** 10-50ms
 - **Symbol lookup:** 5-10ms
 - **Import tracking:** 5-10ms
 - **File content retrieval:** <1ms
 
 ### Storage
+
 - **SQLite database:** ~5-10MB for 1000 files
 - **Full-text index:** ~2-5MB additional
 
@@ -330,12 +353,15 @@ echo Repository re-indexed!
 ## 🛠️ API Endpoints
 
 ### `POST /index`
+
 Manually trigger repository re-indexing.
 
 ### `POST /search`
+
 Full-text code search across repository.
 
 **Request:**
+
 ```json
 {
   "query": "save collection weaviate",
@@ -345,6 +371,7 @@ Full-text code search across repository.
 ```
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -361,9 +388,11 @@ Full-text code search across repository.
 ```
 
 ### `POST /signature`
+
 Find function/class signatures.
 
 **Request:**
+
 ```json
 {
   "symbol": "createCollection",
@@ -372,6 +401,7 @@ Find function/class signatures.
 ```
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -391,9 +421,11 @@ Find function/class signatures.
 ```
 
 ### `POST /imports`
+
 Find all imports of a module.
 
 **Request:**
+
 ```json
 {
   "module": "next-auth",
@@ -402,6 +434,7 @@ Find all imports of a module.
 ```
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -420,9 +453,11 @@ Find all imports of a module.
 ```
 
 ### `POST /context`
+
 Get file content with context.
 
 **Request:**
+
 ```json
 {
   "file_path": "backend/src/services/WeaviateService.ts",
@@ -432,6 +467,7 @@ Get file content with context.
 ```
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -441,18 +477,20 @@ Get file content with context.
     "start_line": 62,
     "end_line": 72,
     "lines": [
-      {"line_num": 62, "content": "}"},
-      {"line_num": 67, "content": "  data: UpdateCollectionInput"},
-      {"line_num": 72, "content": "  }"}
+      { "line_num": 62, "content": "}" },
+      { "line_num": 67, "content": "  data: UpdateCollectionInput" },
+      { "line_num": 72, "content": "  }" }
     ]
   }
 }
 ```
 
 ### `GET /stats`
+
 Get repository statistics.
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -547,6 +585,7 @@ You found them all!
 **Cause:** Index not created or empty.
 
 **Solution:**
+
 ```bash
 # Re-index repository
 curl -X POST http://localhost:3002/index
@@ -563,6 +602,7 @@ python repo-brain.py
 
 **Solution:**
 Edit `repo-brain.py`:
+
 ```python
 INDEXED_EXTENSIONS = {
     ".py",
@@ -587,6 +627,7 @@ Then re-index.
 **Cause:** Large repository or complex queries.
 
 **Solution:**
+
 - Limit results: `max_results: 5`
 - Use more specific queries
 - Add file type filters: `file_types: [".ts"]`
@@ -618,22 +659,23 @@ Then re-index.
 
 ## 📊 Comparison with Cursor's Built-in Search
 
-| Feature | Cursor Built-in | Repository Brain MCP |
-|---------|----------------|----------------------|
-| Search open files | ✅ Excellent | ✅ Excellent |
-| Search closed files | ⚠️ Limited | ✅ Excellent |
-| Symbol lookup | ⚠️ Open files only | ✅ Entire repo |
-| Import tracking | ❌ No | ✅ Yes |
-| Cross-file refs | ⚠️ Limited | ✅ Yes |
-| Natural language | ✅ Good | ✅ Good |
-| Offline capable | ✅ Yes | ✅ Yes |
-| Function signatures | ⚠️ If file open | ✅ Always |
+| Feature             | Cursor Built-in    | Repository Brain MCP |
+| ------------------- | ------------------ | -------------------- |
+| Search open files   | ✅ Excellent       | ✅ Excellent         |
+| Search closed files | ⚠️ Limited         | ✅ Excellent         |
+| Symbol lookup       | ⚠️ Open files only | ✅ Entire repo       |
+| Import tracking     | ❌ No              | ✅ Yes               |
+| Cross-file refs     | ⚠️ Limited         | ✅ Yes               |
+| Natural language    | ✅ Good            | ✅ Good              |
+| Offline capable     | ✅ Yes             | ✅ Yes               |
+| Function signatures | ⚠️ If file open    | ✅ Always            |
 
 ---
 
 ## 🚀 Next Steps
 
 1. **Start the server:**
+
    ```bash
    python repo-brain.py
    ```
@@ -641,6 +683,7 @@ Then re-index.
 2. **Add to Cursor settings** (see above)
 
 3. **Test it:**
+
    ```
    @repo show statistics
    @repo find all functions in WeaviateService
@@ -666,4 +709,3 @@ The Repository Brain MCP gives you:
 ✅ **Easy integration** - Works with Cursor out of the box
 
 **Your codebase is now an open book!** 📖
-

@@ -95,7 +95,7 @@ export interface GraphBuildOptions extends RegistryOptions {
  */
 export function localizePresetGraph(
   graph: { nodes: Record<string, GraphNode>; edges: [string, string][] },
-  locale: Locale
+  locale: Locale,
 ): { nodes: Record<string, GraphNode>; edges: [string, string][] } {
   const nodes: Record<string, GraphNode> = {};
 
@@ -136,10 +136,7 @@ export function localizePresetGraph(
  * are the authored tool docstrings, and the root/branch flags let the frontend
  * lay the graph out without re-deriving the structure.
  */
-export function buildAvailableGraph(
-  opts: GraphBuildOptions,
-  locale: Locale
-): GraphPayload {
+export function buildAvailableGraph(opts: GraphBuildOptions, locale: Locale): GraphPayload {
   const nodes: Record<string, GraphNode> = {
     root: {
       id: "root",

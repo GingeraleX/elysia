@@ -22,7 +22,12 @@ import {
 const payload = {
   Get: {
     TenantConfig: [
-      { uuid: "cfg-1", is_default: true, config_name: "Default", _additional: { id: "weaviate-1" } },
+      {
+        uuid: "cfg-1",
+        is_default: true,
+        config_name: "Default",
+        _additional: { id: "weaviate-1" },
+      },
       { uuid: "cfg-2", is_default: false },
     ],
   },
@@ -84,7 +89,9 @@ describe("field coercions", () => {
     // deserialises them into Date. String-only coercion dropped the latter.
     const when = new Date("2026-11-04T07:59:02.215Z");
     expect(asIsoString({ created_at: when }, "created_at")).toBe("2026-11-04T07:59:02.215Z");
-    expect(asIsoString({ created_at: "2026-11-04T07:59:02.215Z" }, "created_at")).toBe("2026-11-04T07:59:02.215Z");
+    expect(asIsoString({ created_at: "2026-11-04T07:59:02.215Z" }, "created_at")).toBe(
+      "2026-11-04T07:59:02.215Z",
+    );
     expect(asIsoString({ created_at: 12 }, "created_at")).toBeUndefined();
     expect(asIsoString(null, "created_at")).toBeUndefined();
   });

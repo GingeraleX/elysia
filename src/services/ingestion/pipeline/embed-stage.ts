@@ -11,7 +11,7 @@ import type { EmbedDeps, EmbedOutcome, EmbeddableRecord } from "./types";
  */
 export async function embedRecords(
   records: readonly EmbeddableRecord[],
-  deps: EmbedDeps
+  deps: EmbedDeps,
 ): Promise<EmbedOutcome> {
   const texts = records.map((record) => record.content || " ");
   if (texts.length === 0) {
@@ -23,9 +23,7 @@ export async function embedRecords(
     for (const batch of chunk(texts, deps.batchSize ?? EMBED_BATCH_SIZE)) {
       const produced = await deps.embed(batch);
       if (produced.length !== batch.length) {
-        throw new Error(
-          `embedder returned ${produced.length} vectors for ${batch.length} texts`
-        );
+        throw new Error(`embedder returned ${produced.length} vectors for ${batch.length} texts`);
       }
       vectors.push(...produced);
       deps.onProgress?.(vectors.length, texts.length);

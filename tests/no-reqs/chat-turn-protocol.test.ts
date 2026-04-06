@@ -59,7 +59,8 @@ afterAll(() => {
 
 /** A `fetch` that replays a two-chunk SSE answer, and a JSON title otherwise. */
 function streamingFetch(_input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { stream?: boolean }) : {};
+  const body =
+    typeof init?.body === "string" ? (JSON.parse(init.body) as { stream?: boolean }) : {};
   if (body.stream) {
     const sse = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -71,15 +72,18 @@ function streamingFetch(_input: RequestInfo | URL, init?: RequestInit): Promise<
       },
     });
     return Promise.resolve(
-      new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } })
+      new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
     );
   }
   // Title generation (askTitle) — a bare JSON contract the sanitizer accepts.
   return Promise.resolve(
-    new Response(JSON.stringify({ choices: [{ message: { content: '{"title":"Greeting chat"}' } }] }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    })
+    new Response(
+      JSON.stringify({ choices: [{ message: { content: '{"title":"Greeting chat"}' } }] }),
+      {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      },
+    ),
   );
 }
 
@@ -112,11 +116,16 @@ function stubWeaviate(opts: {
 }
 
 /** Run one turn and capture every wire message it emits. */
-async function run(data: Record<string, unknown>, weaviateService: ChatTurnService): Promise<Sent[]> {
+async function run(
+  data: Record<string, unknown>,
+  weaviateService: ChatTurnService,
+): Promise<Sent[]> {
   const sent: Sent[] = [];
   await runChatTurn({
     ws: { data: { request: { headers: {} } } },
-    send: (m: object) => { sent.push(m as Sent); },
+    send: (m: object) => {
+      sent.push(m as Sent);
+    },
     data,
     weaviateService,
   });
@@ -138,8 +147,16 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
     const spy = spyOn(globalThis, "fetch").mockImplementation(fetchStub(streamingFetch));
     try {
       const sent = await run(
-        { user_id: "u1", conversation_id: "c1", query_id: "q1", query: "who are you", collection_names: [], processing_mode: "local", locale: "en" },
-        stubWeaviate({ collections: [] })
+        {
+          user_id: "u1",
+          conversation_id: "c1",
+          query_id: "q1",
+          query: "who are you",
+          collection_names: [],
+          processing_mode: "local",
+          locale: "en",
+        },
+        stubWeaviate({ collections: [] }),
       );
       const types = typesOf(sent);
 
@@ -184,8 +201,19 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
     const spy = spyOn(globalThis, "fetch").mockImplementation(fetchStub(streamingFetch));
     try {
       const sent = await run(
-        { user_id: "u1", conversation_id: "c1", query_id: "q2", query: "how many orders do we have", collection_names: ["Orders"], processing_mode: "local", locale: "en" },
-        stubWeaviate({ collections: ["Orders"], paginated: [{ uuid: "r1", ELYSIA_SUMMARY: "an order", total: 3 }] })
+        {
+          user_id: "u1",
+          conversation_id: "c1",
+          query_id: "q2",
+          query: "how many orders do we have",
+          collection_names: ["Orders"],
+          processing_mode: "local",
+          locale: "en",
+        },
+        stubWeaviate({
+          collections: ["Orders"],
+          paginated: [{ uuid: "r1", ELYSIA_SUMMARY: "an order", total: 3 }],
+        }),
       );
       const types = typesOf(sent);
       expect(types).not.toContain("tree_update");
@@ -195,7 +223,11 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
       const edges = edgesOf(sent);
       expect(edges).toHaveLength(2);
       expect(edges[0]).toMatchObject({ from: "root", to: "aggregate", reset_tree: true });
-      expect(edges[1]).toMatchObject({ from: "aggregate", to: "aggregate_text_response", reset_tree: false });
+      expect(edges[1]).toMatchObject({
+        from: "aggregate",
+        to: "aggregate_text_response",
+        reset_tree: false,
+      });
 
       // The tool → leaf reasoning edge precedes the answer it explains.
       const answers = answerChunkIdxs(sent);
@@ -214,8 +246,16 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
       // agnostic on the greeting fast path, while data.locale drives the graph
       // and reasoning text — isolating the locale plumbing end to end.
       const sent = await run(
-        { user_id: "u1", conversation_id: "c1", query_id: "q4", query: "who are you", collection_names: [], processing_mode: "local", locale: "it" },
-        stubWeaviate({ collections: [] })
+        {
+          user_id: "u1",
+          conversation_id: "c1",
+          query_id: "q4",
+          query: "who are you",
+          collection_names: [],
+          processing_mode: "local",
+          locale: "it",
+        },
+        stubWeaviate({ collections: [] }),
       );
       const graph = sent[typesOf(sent).indexOf("graph")].payload as GraphPayload;
       expect(graph.nodes.root.name).toBe("Radice");
@@ -236,8 +276,22 @@ describe("chatTurn persistence — flow view is structured, never transcript pol
     try {
       let saved: Turn[] | undefined;
       await run(
-        { user_id: "u1", conversation_id: "c1", query_id: "q3", query: "how many orders do we have", collection_names: ["Orders"], processing_mode: "local", locale: "en" },
-        stubWeaviate({ collections: ["Orders"], paginated: [{ uuid: "r1", ELYSIA_SUMMARY: "an order", total: 3 }], onSaved: (t) => { saved = t; } })
+        {
+          user_id: "u1",
+          conversation_id: "c1",
+          query_id: "q3",
+          query: "how many orders do we have",
+          collection_names: ["Orders"],
+          processing_mode: "local",
+          locale: "en",
+        },
+        stubWeaviate({
+          collections: ["Orders"],
+          paginated: [{ uuid: "r1", ELYSIA_SUMMARY: "an order", total: 3 }],
+          onSaved: (t) => {
+            saved = t;
+          },
+        }),
       );
 
       expect(saved).toBeDefined();

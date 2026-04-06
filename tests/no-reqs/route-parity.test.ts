@@ -52,24 +52,12 @@ type Assert<T extends true> = T;
 type _T0 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["collectionsRead"]> ? false : true
 >;
-type _T1 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["db"]> ? false : true
->;
-type _T2 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["feedback"]> ? false : true
->;
-type _T3 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["presets"]> ? false : true
->;
-type _T4 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["settings"]> ? false : true
->;
-type _T5 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["theme"]> ? false : true
->;
-type _T6 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["adminUsers"]> ? false : true
->;
+type _T1 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["db"]> ? false : true>;
+type _T2 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["feedback"]> ? false : true>;
+type _T3 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["presets"]> ? false : true>;
+type _T4 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["settings"]> ? false : true>;
+type _T5 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["theme"]> ? false : true>;
+type _T6 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["adminUsers"]> ? false : true>;
 type _T7 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["modelCatalog"]> ? false : true
 >;
@@ -79,30 +67,18 @@ type _T8 = Assert<
 type _T9 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["systemConfig"]> ? false : true
 >;
-type _T10 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["api"]> ? false : true
->;
-type _T11 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["util"]> ? false : true
->;
-type _T12 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["audit"]> ? false : true
->;
+type _T10 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["api"]> ? false : true>;
+type _T11 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["util"]> ? false : true>;
+type _T12 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["audit"]> ? false : true>;
 type _T13 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["treeConfig"]> ? false : true
 >;
-type _T14 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["tools"]> ? false : true
->;
+type _T14 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["tools"]> ? false : true>;
 type _T15 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["dataImport"]> ? false : true
 >;
-type _T16 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["auth"]> ? false : true
->;
-type _T17 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["init"]> ? false : true
->;
+type _T16 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["auth"]> ? false : true>;
+type _T17 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["init"]> ? false : true>;
 type _T18 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["userConfig"]> ? false : true
 >;
@@ -112,9 +88,7 @@ type _T19 = Assert<
 type _T20 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["wsProcessCollection"]> ? false : true
 >;
-type _T21 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["wsQuery"]> ? false : true
->;
+type _T21 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["wsQuery"]> ? false : true>;
 type _T22 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["collectionsMetadata"]> ? false : true
 >;

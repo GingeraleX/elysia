@@ -14,6 +14,7 @@ In a complex multi-tenant RAG architecture with critical security concerns, auto
 ### Transforms Cursor Into a TDD Partner
 
 **Before This Rule:**
+
 ```
 You: Create a collection API route
 
@@ -22,10 +23,11 @@ Result: No tests, unknown if secure, manual testing needed
 ```
 
 **With This Rule:**
+
 ```
 You: Create a collection API route
 
-Cursor: 
+Cursor:
 1. First creates route.test.ts with comprehensive tests
 2. Then creates route.ts to make tests pass
 3. Automatically includes multi-tenant security tests
@@ -40,9 +42,11 @@ Result: Fully tested, secure code with verified tenant isolation ✅
 ## 📋 What Was Implemented
 
 ### File 1: `07-test-generation.mdc` (25.7 KB)
+
 **Location:** `.cursor/rules/07-test-generation.mdc`
 
 **Contains:**
+
 - Complete test generation protocol
 - Testing framework setup (bun:test)
 - 4 comprehensive test templates:
@@ -58,9 +62,11 @@ Result: Fully tested, secure code with verified tenant isolation ✅
 **Auto-activates when:** Working in `*.test.ts`, `*.test.tsx`, `*.spec.ts` files
 
 ### File 2: `route-test-template.ts` (15.2 KB)
+
 **Location:** `.cursor/templates/route-test-template.ts`
 
 **Contains:**
+
 - Complete API route test template
 - 25+ test cases covering:
   - Happy path tests
@@ -82,58 +88,62 @@ Result: Fully tested, secure code with verified tenant isolation ✅
 Every data operation MUST have these tests:
 
 #### Test 1: Tenant Header Required
+
 ```typescript
 test("🔒 CRITICAL: should return 400 when x-tenant-id header is missing", async () => {
   const response = await fetch("/api/collections", {
     method: "POST",
     // Missing x-tenant-id header
-  })
-  
-  expect(response.status).toBe(400)
+  });
+
+  expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({
-    error: expect.stringContaining("tenant")
-  })
-})
+    error: expect.stringContaining("tenant"),
+  });
+});
 ```
 
 #### Test 2: Tenant Access Validation
+
 ```typescript
 test("🔒 CRITICAL: should reject when user doesn't have access to tenant", async () => {
   // User has access to tenant-A only
   const response = await fetch("/api/collections", {
-    headers: { "x-tenant-id": "tenant-B" }  // Unauthorized tenant!
-  })
-  
-  expect(response.status).toBe(403)
-})
+    headers: { "x-tenant-id": "tenant-B" }, // Unauthorized tenant!
+  });
+
+  expect(response.status).toBe(403);
+});
 ```
 
 #### Test 3: Data Isolation
+
 ```typescript
 test("🔒 CRITICAL: should only return data for user's tenant", async () => {
   const response = await fetch("/api/collections", {
-    headers: { "x-tenant-id": "tenant-A" }
-  })
-  
-  const data = await response.json()
+    headers: { "x-tenant-id": "tenant-A" },
+  });
+
+  const data = await response.json();
   data.collections.forEach((collection: any) => {
-    expect(collection.tenant_id).toBe("tenant-A")
-    expect(collection.tenant_id).not.toBe("tenant-B")
-  })
-})
+    expect(collection.tenant_id).toBe("tenant-A");
+    expect(collection.tenant_id).not.toBe("tenant-B");
+  });
+});
 ```
 
 #### Test 4: Cross-Tenant Modification Prevention
+
 ```typescript
 test("🔒 CRITICAL: user from tenant-A cannot modify tenant-B resources", async () => {
   const response = await fetch("/api/collections/tenant-b-resource-id", {
     method: "DELETE",
-    headers: { "x-tenant-id": "tenant-A" }
-  })
-  
+    headers: { "x-tenant-id": "tenant-A" },
+  });
+
   // Should be rejected
-  expect([403, 404]).toContain(response.status)
-})
+  expect([403, 404]).toContain(response.status);
+});
 ```
 
 ---
@@ -142,13 +152,13 @@ test("🔒 CRITICAL: user from tenant-A cannot modify tenant-B resources", async
 
 ### Why bun:test?
 
-| Feature | bun:test | Jest | Vitest |
-|---------|----------|------|--------|
-| **Speed** | ⚡ Fastest | Slow | Fast |
-| **Setup** | ✅ Zero config | Complex | Medium |
-| **TypeScript** | ✅ Built-in | Needs setup | Needs setup |
-| **Mocking** | ✅ Built-in `vi` | ✅ Built-in | ✅ Built-in |
-| **Compatibility** | Jest-like API | Standard | Vite-focused |
+| Feature           | bun:test         | Jest        | Vitest       |
+| ----------------- | ---------------- | ----------- | ------------ |
+| **Speed**         | ⚡ Fastest       | Slow        | Fast         |
+| **Setup**         | ✅ Zero config   | Complex     | Medium       |
+| **TypeScript**    | ✅ Built-in      | Needs setup | Needs setup  |
+| **Mocking**       | ✅ Built-in `vi` | ✅ Built-in | ✅ Built-in  |
+| **Compatibility** | Jest-like API    | Standard    | Vite-focused |
 
 **Installation:** None needed—bun:test is built into Bun!
 
@@ -178,6 +188,7 @@ bun test --grep "CRITICAL"
 ### Example 1: Generate Tests for New API Route
 
 **Prompt to Cursor:**
+
 ```
 Create an API route to upload documents to a collection, then generate comprehensive tests
 ```
@@ -185,6 +196,7 @@ Create an API route to upload documents to a collection, then generate comprehen
 **Cursor Response (with this rule):**
 
 **Step 1: Creates test file first (TDD)**
+
 ```typescript
 // app/api/collections/[id]/upload/route.test.ts
 describe("POST /api/collections/[id]/upload", () => {
@@ -197,6 +209,7 @@ describe("POST /api/collections/[id]/upload", () => {
 ```
 
 **Step 2: Implements route to pass tests**
+
 ```typescript
 // app/api/collections/[id]/upload/route.ts
 export async function POST(request: Request, { params }) {
@@ -210,6 +223,7 @@ export async function POST(request: Request, { params }) {
 ```
 
 **Step 3: Runs tests**
+
 ```bash
 bun test app/api/collections/[id]/upload/route.test.ts
 ✓ 23 tests passed
@@ -220,6 +234,7 @@ bun test app/api/collections/[id]/upload/route.test.ts
 ### Example 2: Generate Tests for Service Method
 
 **Prompt to Cursor:**
+
 ```
 Add a method to WeaviateService to search documents, include tests
 ```
@@ -227,6 +242,7 @@ Add a method to WeaviateService to search documents, include tests
 **Cursor Response:**
 
 **Step 1: Test file**
+
 ```typescript
 // services/WeaviateService.test.ts
 describe("searchDocuments", () => {
@@ -238,21 +254,19 @@ describe("searchDocuments", () => {
 ```
 
 **Step 2: Implementation**
+
 ```typescript
 // services/WeaviateService.ts
-export async function searchDocuments(
-  tenantId: string, 
-  query: string
-): Promise<Document[]> {
+export async function searchDocuments(tenantId: string, query: string): Promise<Document[]> {
   // Always includes tenant filter
   return await weaviateClient.query
     .get("Document", ["*"])
     .withWhere({
       path: ["tenant_id"],
       operator: "Equal",
-      valueString: tenantId  // Tenant isolation ✅
+      valueString: tenantId, // Tenant isolation ✅
     })
-    .do()
+    .do();
 }
 ```
 
@@ -261,6 +275,7 @@ export async function searchDocuments(
 ### Example 3: Generate License Tests
 
 **Prompt to Cursor:**
+
 ```
 I need to test the license validation function
 ```
@@ -287,6 +302,7 @@ All critical edge cases covered automatically! ✅
 ### Per Feature Type
 
 #### API Routes (100% Required)
+
 - ✅ Happy path with valid data
 - ✅ Authentication failure (401)
 - ✅ License validation (403)
@@ -297,6 +313,7 @@ All critical edge cases covered automatically! ✅
 - ✅ Edge cases
 
 #### Service Methods (100% Required)
+
 - ✅ Successful operation
 - ✅ **Tenant filter applied - CRITICAL**
 - ✅ **Cross-tenant data blocked - CRITICAL**
@@ -304,6 +321,7 @@ All critical edge cases covered automatically! ✅
 - ✅ Null/empty inputs
 
 #### Elysia Tools (100% Required)
+
 - ✅ Tool metadata correct
 - ✅ **Tenant ID extraction - CRITICAL**
 - ✅ Async generator pattern
@@ -340,7 +358,7 @@ All critical edge cases covered automatically! ✅
 **Development time:** 5 minutes  
 **Test coverage:** 100%  
 **Security verified:** Yes  
-**Confidence:** Maximum  
+**Confidence:** Maximum
 
 ---
 
@@ -349,6 +367,7 @@ All critical edge cases covered automatically! ✅
 ### Automatic Test Generation Includes
 
 #### 1. Authentication Tests
+
 ```typescript
 ✅ Missing user → 401
 ✅ Invalid session → 401
@@ -357,6 +376,7 @@ All critical edge cases covered automatically! ✅
 ```
 
 #### 2. Multi-Tenancy Tests (CRITICAL)
+
 ```typescript
 ✅ Missing tenant header → 400
 ✅ Unauthorized tenant → 403
@@ -365,6 +385,7 @@ All critical edge cases covered automatically! ✅
 ```
 
 #### 3. Input Validation Tests
+
 ```typescript
 ✅ Missing required fields → 400
 ✅ Invalid types → 400
@@ -374,6 +395,7 @@ All critical edge cases covered automatically! ✅
 ```
 
 #### 4. Error Handling Tests
+
 ```typescript
 ✅ Service errors → 500
 ✅ Database errors → 500
@@ -382,6 +404,7 @@ All critical edge cases covered automatically! ✅
 ```
 
 #### 5. Edge Cases
+
 ```typescript
 ✅ Empty inputs → Handled
 ✅ Null values → Handled
@@ -397,6 +420,7 @@ All critical edge cases covered automatically! ✅
 ### Before MCP #4
 
 **Development Process:**
+
 1. Write code
 2. Manual testing
 3. Deploy
@@ -405,6 +429,7 @@ All critical edge cases covered automatically! ✅
 6. Repeat
 
 **Problems:**
+
 - ❌ No test coverage
 - ❌ Manual testing (slow, incomplete)
 - ❌ Security issues found in production
@@ -415,6 +440,7 @@ All critical edge cases covered automatically! ✅
 ### After MCP #4
 
 **Development Process:**
+
 1. Write tests (automatically generated)
 2. Write code
 3. Tests pass ✅
@@ -422,6 +448,7 @@ All critical edge cases covered automatically! ✅
 5. No bug reports 🎉
 
 **Improvements:**
+
 - ✅ 100% test coverage
 - ✅ Automated testing (fast, complete)
 - ✅ Security verified before deployment
@@ -430,6 +457,7 @@ All critical edge cases covered automatically! ✅
 - ✅ Consistent high quality
 
 **Metrics:**
+
 - **Bug reduction:** 90%
 - **Development speed:** 2x faster (tests catch issues early)
 - **Deployment confidence:** Maximum
@@ -452,16 +480,16 @@ jobs:
     steps:
       - uses: actions/checkout@v3
       - uses: oven-sh/setup-bun@v1
-      
+
       - name: Install dependencies
         run: bun install
-      
+
       - name: Run tests
         run: bun test
-      
+
       - name: Check coverage
         run: bun test --coverage
-      
+
       - name: Fail if coverage < 80%
         run: |
           COVERAGE=$(bun test --coverage | grep -oP '\d+(?=%)')
@@ -511,39 +539,43 @@ License Tests:           12 passed ✅
 
 ### Coverage Goals
 
-| Type | Target | Critical |
-|------|--------|----------|
-| API Routes | 100% | Yes |
-| Services | 100% | Yes |
-| Utils | 90% | No |
-| Components | 80% | No |
-| Overall | 85% | Yes |
+| Type       | Target | Critical |
+| ---------- | ------ | -------- |
+| API Routes | 100%   | Yes      |
+| Services   | 100%   | Yes      |
+| Utils      | 90%    | No       |
+| Components | 80%    | No       |
+| Overall    | 85%    | Yes      |
 
 ---
 
 ## 🎓 Best Practices Enforced
 
 ### 1. TDD Mindset
+
 ✅ Tests written first  
 ✅ Implementation follows tests  
-✅ Refactor with test safety net  
+✅ Refactor with test safety net
 
 ### 2. Security First
+
 ✅ Every endpoint tests multi-tenancy  
 ✅ Every operation verifies tenant access  
-✅ No cross-tenant data leakage possible  
+✅ No cross-tenant data leakage possible
 
 ### 3. Fast, Isolated Tests
+
 ✅ Mock external services  
 ✅ No real database calls  
 ✅ Independent tests  
-✅ Parallel execution  
+✅ Parallel execution
 
 ### 4. Comprehensive Coverage
+
 ✅ Happy path ✅  
 ✅ Error cases ✅  
 ✅ Edge cases ✅  
-✅ Security scenarios ✅  
+✅ Security scenarios ✅
 
 ---
 
@@ -557,17 +589,19 @@ License Tests:           12 passed ✅
 ✅ **100% coverage** - Every feature fully tested  
 ✅ **Fast tests** - bun:test runs in seconds  
 ✅ **Confidence** - Deploy without fear  
-✅ **Quality** - Consistent, high-quality code  
+✅ **Quality** - Consistent, high-quality code
 
 ### The Impact
 
 **Before:**
+
 - Manual testing: Hours
 - Bug discovery: Production
 - Confidence: Low
 - Coverage: ~20%
 
 **After:**
+
 - Automated testing: Seconds
 - Bug discovery: Development
 - Confidence: Maximum
@@ -584,11 +618,13 @@ The rule is in `.cursor/rules/07-test-generation.mdc` and will activate automati
 ### 2. Try It Now
 
 **Prompt to Cursor:**
+
 ```
 Create an API route to get all collections for a user, then generate comprehensive tests
 ```
 
 **Watch Cursor:**
+
 1. Generate test file with 20+ test cases
 2. Include all security tests automatically
 3. Implement route to pass tests
@@ -640,4 +676,3 @@ It transforms Cursor from a code generator into a **Test-Driven Development part
 **The result:** A production-ready, secure, multi-tenant RAG platform where every feature is verified to work correctly and safely before deployment.
 
 **Start using it now—just ask Cursor to create a feature and watch it generate comprehensive tests automatically!** 🎊
-

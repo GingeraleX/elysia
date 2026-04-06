@@ -106,7 +106,7 @@ export function plan(opts: {
 
   if (opts.flash?.model) slotInputs.push({ slotType: "flash", input: opts.flash });
   if (opts.brain?.model) slotInputs.push({ slotType: "brain", input: opts.brain });
-  if (opts.ocr?.model)   slotInputs.push({ slotType: "ocr",   input: opts.ocr });
+  if (opts.ocr?.model) slotInputs.push({ slotType: "ocr", input: opts.ocr });
 
   for (const { slotType, input } of slotInputs) {
     const spec = resolveSwapModel(input.model);
@@ -156,16 +156,16 @@ export function plan(opts: {
         if (step < MIN_CTX_K * 1024) continue;
 
         const newKv = computeKvGb(spec, step);
-          const savings = slotResult.kvGb - newKv;
-          if (savings > 0.05) {
-            remediations.push({
-              action: "reduce_ctx",
-              slot: slotResult.slot,
-              newCtx: step,
-              savingsGb: parseFloat(savings.toFixed(2)),
-              message: `Reduce ${slotResult.slot} context from ${slotResult.ctx} → ${step} tokens (saves ~${savings.toFixed(1)} GB KV)`,
-              shortLabel: `${slotResult.slot.charAt(0).toUpperCase() + slotResult.slot.slice(1)} ctx ${fmtK(slotResult.ctx)} → ${fmtK(step)}  saves ${savings.toFixed(1)} GB`,
-            });
+        const savings = slotResult.kvGb - newKv;
+        if (savings > 0.05) {
+          remediations.push({
+            action: "reduce_ctx",
+            slot: slotResult.slot,
+            newCtx: step,
+            savingsGb: parseFloat(savings.toFixed(2)),
+            message: `Reduce ${slotResult.slot} context from ${slotResult.ctx} → ${step} tokens (saves ~${savings.toFixed(1)} GB KV)`,
+            shortLabel: `${slotResult.slot.charAt(0).toUpperCase() + slotResult.slot.slice(1)} ctx ${fmtK(slotResult.ctx)} → ${fmtK(step)}  saves ${savings.toFixed(1)} GB`,
+          });
           simTotal -= savings;
           // Update simulated KV for further checks
           slotResult.kvGb = newKv;
@@ -288,14 +288,10 @@ export interface PlanWithNglResult extends PlanResult {
  * @param availableVramGb  VRAM budget for this slot in GB
  * @returns  -ngl value: 999 = all on GPU, 0 = all on CPU, intermediate = partial spill
  */
-export function computeNgl(
-  weightGb: number,
-  numLayers: number,
-  availableVramGb: number,
-): number {
-  if (numLayers === 0) return 0;                     // transformers — no -ngl
-  if (availableVramGb <= 0) return 0;                // no VRAM budget at all
-  if (availableVramGb >= weightGb) return 999;       // full offload — all layers fit
+export function computeNgl(weightGb: number, numLayers: number, availableVramGb: number): number {
+  if (numLayers === 0) return 0; // transformers — no -ngl
+  if (availableVramGb <= 0) return 0; // no VRAM budget at all
+  if (availableVramGb >= weightGb) return 999; // full offload — all layers fit
   const fraction = Math.min(1, availableVramGb / weightGb);
   return Math.max(1, Math.floor(fraction * numLayers));
 }
@@ -332,14 +328,14 @@ export function planWithNgl(opts: {
   // Resolve specs for each slot
   const flashSpec = opts.flash?.model ? resolveSwapModel(opts.flash.model) : null;
   const brainSpec = opts.brain?.model ? resolveSwapModel(opts.brain.model) : null;
-  const ocrSpec   = opts.ocr?.model   ? resolveSwapModel(opts.ocr.model)   : null;
+  const ocrSpec = opts.ocr?.model ? resolveSwapModel(opts.ocr.model) : null;
 
   const flashGb = flashSpec ? parseVramGb(flashSpec.vram) : 0;
   const brainGb = brainSpec ? parseVramGb(brainSpec.vram) : 0;
-  const ocrGb   = ocrSpec   ? parseVramGb(ocrSpec.vram)   : 0;
+  const ocrGb = ocrSpec ? parseVramGb(ocrSpec.vram) : 0;
 
   // Flash + Brain claim their full VRAM first
-  const priorityUsedGb  = flashGb + brainGb;
+  const priorityUsedGb = flashGb + brainGb;
   const availableForOcr = Math.max(0, hardCapGb - priorityUsedGb);
 
   const nglPerSlot: NglAllocation[] = [];
@@ -363,8 +359,8 @@ export function planWithNgl(opts: {
 
     // Build a spill warning when OCR is partially or fully on CPU
     if (!fullyOffloaded && ocrSpec.runtime !== "transformers" && numLayers > 0) {
-      const gpuLayers      = Math.min(ngl, numLayers);
-      const cpuLayers      = numLayers - gpuLayers;
+      const gpuLayers = Math.min(ngl, numLayers);
+      const cpuLayers = numLayers - gpuLayers;
       const gpuFractionPct = Math.round((gpuLayers / numLayers) * 100);
       // Rough degradation estimate: CPU-side matrix ops are ~8–10× slower.
       // Each 1% of layers moved to CPU ≈ ~0.7% slower (linear approximation).

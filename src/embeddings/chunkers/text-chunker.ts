@@ -10,7 +10,7 @@ export class TextChunker {
 
   chunk(text: string): RawChunk[] {
     const chunks: RawChunk[] = [];
-    
+
     // Split by paragraphs (double newline)
     const paragraphs = text.split(/\n\n+/).filter((p) => p.trim());
 
@@ -53,4 +53,3 @@ export class TextChunker {
     return chunks;
   }
 }
-

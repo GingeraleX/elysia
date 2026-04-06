@@ -108,17 +108,12 @@ export type CollectionLifecyclePort = Pick<
  * it declares it on its own capability type above instead of widening these.
  */
 export type UnclaimedCollectionMethods =
-  | "findCollectionMetadata"
-  | "semanticSearch"
-  | "createDocument";
+  "findCollectionMetadata" | "semanticSearch" | "createDocument";
 
 /** Feedback rows attached to an answer. */
 export type FeedbackPort = Pick<
   WeaviateService,
-  "saveFeedback"
-  | "deleteFeedback"
-  | "getFeedbackMetadata"
-  | "listFeedback"
+  "saveFeedback" | "deleteFeedback" | "getFeedbackMetadata" | "listFeedback"
 >;
 
 /**
@@ -129,7 +124,4 @@ export type FeedbackPort = Pick<
  * `weaviate-client` v3 replaces; when that lands this port should disappear
  * rather than grow.
  */
-export type ClientPort = Pick<
-  WeaviateService,
-  "v3Client" | "waitForWeaviate" | "initializeSchema"
->;
+export type ClientPort = Pick<WeaviateService, "v3Client" | "waitForWeaviate" | "initializeSchema">;

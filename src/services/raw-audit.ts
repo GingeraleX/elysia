@@ -51,15 +51,10 @@ export interface RawAuditViewer {
 }
 
 export type RawAuditDenialReason =
-  | "unauthenticated"
-  | "not_approved"
-  | "no_tenant"
-  | "tenant_mismatch"
-  | "disabled";
+  "unauthenticated" | "not_approved" | "no_tenant" | "tenant_mismatch" | "disabled";
 
 export type RawAuditDecision =
-  | { allowed: true; tenantId: string }
-  | { allowed: false; reason: RawAuditDenialReason };
+  { allowed: true; tenantId: string } | { allowed: false; reason: RawAuditDenialReason };
 
 /**
  * Decide whether this viewer may read raw audit for a tenant.
@@ -122,7 +117,7 @@ export function redactSecrets(text: string): string {
       // `api_key: "…"`, `apiKey=…`, `password: "…"`, `secret=…`
       .replace(
         /\b(api[_-]?key|apikey|password|passwd|secret|token)(["']?\s*[:=]\s*["']?)[^\s"',}]{4,}/gi,
-        "$1$2[redacted]"
+        "$1$2[redacted]",
       )
       // Credentials embedded in a URL.
       .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s:@/]+:[^\s@/]+@/gi, "$1[redacted]@")
@@ -182,7 +177,7 @@ export function recordRawAudit(input: RawAuditInput): void {
 export function getRawAudit(
   tenantId: string,
   queryId: string,
-  now: number = Date.now()
+  now: number = Date.now(),
 ): RawAuditRecord | null {
   if (!tenantId || !queryId) return null;
   const key = keyOf(tenantId, queryId);
