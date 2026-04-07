@@ -1,6 +1,7 @@
 {
   "name": "@enviria/backend",
   "version": "0.4.0",
+  "type": "module",
   "scripts": {
     "test": "bun test",
     "test:coverage": "bun test --coverage",
@@ -21,7 +22,8 @@
     "@enviria/contracts": "workspace:*",
     "@google/genai": "2.32.0",
     "@huggingface/transformers": "4.3.2",
-    "@prisma/client": "6.19.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "csv-parse": "6.2.1",
     "elysia": "1.4.30",
     "jose": "6.2.15",
@@ -33,8 +35,9 @@
   "devDependencies": {
     "@types/bun": "1.4.4",
     "@typescript/native": "npm:typescript@^7.0.2",
+    "dotenv": "18.0.9",
     "prettier": "3.9.10",
-    "prisma": "6.19.3",
+    "prisma": "7.10.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }

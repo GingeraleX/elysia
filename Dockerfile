@@ -41,6 +41,7 @@ RUN bun install --frozen-lockfile
 # The shared contracts package is TypeScript source consumed by the bundle.
 COPY packages/contracts ./packages/contracts
 COPY backend/prisma ./backend/prisma
+COPY backend/prisma.config.ts ./backend/prisma.config.ts
 
 # `prisma generate` validates the datasource block, so the schema needs a URL to
 # read. This one is never used: generate does not connect, and the runner gets
@@ -49,7 +50,9 @@ COPY backend/prisma ./backend/prisma
 ARG DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build"
 
 WORKDIR /app/backend
-# Generate Prisma client for Linux (query engine binary compiled here).
+# Prisma 7 generates plain TypeScript into backend/generated (schema.prisma's
+# generator.output) and reads the datasource URL from prisma.config.ts, which is
+# therefore required before generate, not only before migration.
 RUN DATABASE_URL=$DATABASE_URL bunx prisma generate
 
 # Copy TypeScript source (ONLY in this stage — discarded after bundle)
@@ -83,16 +86,13 @@ COPY frontend/package.json ./frontend/
 COPY packages/contracts/package.json ./packages/contracts/
 RUN bun install --frozen-lockfile --filter=@enviria/backend
 
-# Prisma schema + migrations (needed by migrate deploy at startup)
+# Prisma schema, its CLI config and the migration history (needed by migrate
+# deploy at startup). The generated client is NOT copied: Prisma 7 emits plain
+# TypeScript, and it is already inlined in dist/server.js.
 COPY backend/prisma ./backend/prisma
+COPY backend/prisma.config.ts ./backend/prisma.config.ts
 
 WORKDIR /app/backend
-
-# Generate the client in the image that runs it. It cannot be copied out of the
-# builder: `prisma generate` writes into the workspace store, and the paths that
-# point at it are symlinks into node_modules/.bun.
-ARG DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build"
-RUN DATABASE_URL=$DATABASE_URL bunx prisma generate
 
 # The obfuscated bundle (no TypeScript)
 COPY --from=builder /app/backend/dist/server.js ./server.js

@@ -34,6 +34,9 @@ pnpm-debug.log*
 
 # Prisma — the generated client is disposable, the migration history is not.
 .prisma/
+# Prisma 7 generates plain TypeScript into this directory (schema.prisma's
+# generator.output); it is rebuilt by `bunx prisma generate` on every install.
+/generated/
 
 # Testing
 /coverage

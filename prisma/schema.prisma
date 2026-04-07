@@ -1,10 +1,16 @@
 generator client {
-  provider = "prisma-client-js"
+  // Prisma 7: the Rust engine is gone, so the client is plain generated
+  // TypeScript and `output` is mandatory — it is no longer written into
+  // node_modules. It lives outside src/ so the lint, format and
+  // type-suppression gates (all scoped to src/ and tests/) never read it.
+  provider = "prisma-client"
+  output   = "../generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  // The URL is supplied by prisma.config.ts (Prisma 7 moved it out of the
+  // schema); the runtime client gets it through the pg driver adapter.
 }
 
 // ============================================
