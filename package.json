@@ -32,8 +32,9 @@
   },
   "devDependencies": {
     "@types/bun": "1.4.4",
+    "@typescript/native": "npm:typescript@^7.0.2",
     "prettier": "3.9.10",
     "prisma": "6.19.3",
-    "typescript": "6.0.3"
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }
