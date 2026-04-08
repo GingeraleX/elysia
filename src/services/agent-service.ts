@@ -29,10 +29,11 @@
 import type { ModelEndpoint } from "./model-registry";
 import type { GraphReasoningKey } from "./graph-model";
 import {
-  TOOL_DESCRIPTIONS,
+  TOOL_SPECS,
   disabledToolsFor,
   registeredToolNames,
   type ToolName,
+  type ToolSpec,
 } from "./tool-registry";
 
 export type { ToolName };
@@ -60,34 +61,82 @@ export interface AgentDecision {
 }
 
 /**
- * The decision prompt — mirrors DecisionPrompt in prompt_templates.py.
+ * Build the routing prompt from the catalog it is handed.
  *
- * Uses JSON mode / structured output. Expected response:
- *   { "tool": "query"|"aggregate"|"text_response", "reasoning": "..." }
- *
- * Falls back to "query" on parse failure so the system is always safe.
+ * Every tool-dependent sentence — the offered list, the "unavailable because
+ * no collections" note, and the documents-vs-internet policy — is derived from
+ * the specs rather than written per tool id. A new registry row therefore
+ * reaches the model without editing this function; the default catalog
+ * reproduces the previous wording byte for byte, which is what the default
+ * catalog test pins.
  */
-function buildDecisionPrompt(
-  userQuery: string,
-  hasCollections: boolean,
-  conversationHistory: string,
-  availableTools: ToolName[],
-): { system: string; user: string } {
-  const webSearch = availableTools.includes("web_search");
+export function buildRoutingPrompt(input: {
+  userQuery: string;
+  hasCollections: boolean;
+  conversationHistory: string;
+  availableTools: readonly string[];
+  /** The full catalog, so tools that exist but are not offered can be named. */
+  specs?: readonly ToolSpec[];
+}): { system: string; user: string } {
+  const {
+    userQuery,
+    hasCollections,
+    conversationHistory,
+    availableTools,
+    specs = Object.values(TOOL_SPECS),
+  } = input;
 
-  const toolList = availableTools.map((t) => `- "${t}": ${TOOL_DESCRIPTIONS[t]}`).join("\n");
+  const offered = availableTools
+    .map((id) => specs.find((spec) => spec.id === id))
+    .filter((spec): spec is ToolSpec => spec !== undefined);
 
-  const unavailableNote = !hasCollections
-    ? '\n\nNOTE: "query" and "aggregate" are UNAVAILABLE because no knowledge base collections are selected by the user.'
-    : "";
+  const quoted = (list: readonly ToolSpec[]) => list.map((spec) => `"${spec.id}"`).join("/");
+  const listOf = (list: readonly ToolSpec[]) => {
+    const ids = list.map((spec) => `"${spec.id}"`);
+    if (ids.length <= 1) return ids.join("");
+    return `${ids.slice(0, -1).join(", ")} and ${ids[ids.length - 1]}`;
+  };
+  const ofCategory = (category: ToolSpec["category"]) =>
+    offered.filter((spec) => spec.category === category);
 
-  const webNote = webSearch
-    ? "\n\nROUTING POLICY (documents vs internet):\n" +
-      '- The user\'s own documents, records, customers, orders, products or reports → "query" (or "aggregate"/"visualize"/"retrieve_structured").\n' +
-      '- Anything outside those documents, or that changes over time → "web_search".\n' +
-      '- Conversation, greetings, capability questions → "text_response".\n' +
-      "- If the question could be answered either way, prefer the documents unless it is clearly about the outside world."
-    : "";
+  const toolList = offered.map((spec) => `- "${spec.id}": ${spec.description}`).join("\n");
+
+  // A dependency the deployment does not satisfy is stated once, naming every
+  // tool it removes — including tools added after this code was written.
+  const unavailable = specs.filter((spec) => spec.requiresCollections && !hasCollections);
+  const unavailableNote =
+    unavailable.length > 0
+      ? `\n\nNOTE: ${listOf(unavailable)} are UNAVAILABLE because no knowledge base collections are selected by the user.`
+      : "";
+
+  // Catalog order is the routing order: the first collection-backed tool is the
+  // default document path, the rest are the alternatives a request can name.
+  const documentTools = offered.filter((spec) => spec.requiresCollections);
+  const [primaryDocument, ...alternativeDocuments] = documentTools;
+  const web = ofCategory("web");
+  const lines: string[] = [];
+  if (primaryDocument) {
+    const alternatives =
+      alternativeDocuments.length > 0 ? ` (or ${quoted(alternativeDocuments)})` : "";
+    lines.push(
+      `- The user's own documents, records, customers, orders, products or reports → "${primaryDocument.id}"${alternatives}.`,
+    );
+  }
+  if (web.length > 0) {
+    lines.push(`- Anything outside those documents, or that changes over time → ${quoted(web)}.`);
+  }
+  const responses = ofCategory("response");
+  if (responses.length > 0) {
+    lines.push(`- Conversation, greetings, capability questions → ${quoted(responses)}.`);
+  }
+  if (web.length > 0) {
+    lines.push(
+      "- If the question could be answered either way, prefer the documents unless it is clearly about the outside world.",
+    );
+  }
+
+  const policyNote =
+    web.length > 0 ? `\n\nROUTING POLICY (documents vs internet):\n${lines.join("\n")}` : "";
 
   const historySection = conversationHistory
     ? `\n\nRecent conversation:\n${conversationHistory}`
@@ -97,7 +146,7 @@ function buildDecisionPrompt(
     system: `You are a routing agent for an AI assistant. Your ONLY job is to select the best tool for the user's request.
 
 Available tools:
-${toolList}${unavailableNote}${webNote}
+${toolList}${unavailableNote}${policyNote}
 
 Respond with ONLY valid JSON in this exact format:
 {"tool": "<tool_name>", "reasoning": "<one sentence why>"}
@@ -492,12 +541,12 @@ export async function decideIntent(
   }
 
   // Everything else → ask the decision agent (base/fast model)
-  const { system, user } = buildDecisionPrompt(
+  const { system, user } = buildRoutingPrompt({
     userQuery,
     hasCollections,
     conversationHistory,
-    allowedTools,
-  );
+    availableTools: allowedTools,
+  });
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (ep.apiKey) headers["Authorization"] = `Bearer ${ep.apiKey}`;

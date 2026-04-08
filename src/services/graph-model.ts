@@ -22,6 +22,7 @@ import {
   isToolEnabledFor,
   registeredTools,
   TOOL_SPECS,
+  isToolName,
   type RegistryOptions,
   type ToolName,
 } from "./tool-registry";
@@ -100,23 +101,22 @@ export function localizePresetGraph(
   const nodes: Record<string, GraphNode> = {};
 
   for (const [id, node] of Object.entries(graph.nodes)) {
-    const tool = TOOL_SPECS[id as ToolName];
     if (id === "root") {
       nodes[id] = { ...node, name: rootLabel(locale) };
       continue;
     }
-    if (tool) {
+    if (isToolName(id)) {
       nodes[id] = {
         ...node,
         name: toolNodeLabel(id, locale),
         // The docstring is the authored contract the router reads, so it is
         // never paraphrased per locale.
-        description: tool.description,
+        description: TOOL_SPECS[id].description,
       };
       continue;
     }
     const base = id.endsWith("_text_response") ? id.slice(0, -"_text_response".length) : "";
-    if (base && TOOL_SPECS[base as ToolName]) {
+    if (isToolName(base)) {
       nodes[id] = { ...node, name: leafLabel(base, locale) };
       continue;
     }
@@ -153,6 +153,7 @@ export function buildAvailableGraph(opts: GraphBuildOptions, locale: Locale): Gr
     // A tool this user disabled is not offered to the agent, so it must not
     // appear in the available graph either — the picture has to match what the
     // router can actually pick.
+    if (!isToolName(spec.id)) continue;
     if (!isToolEnabledFor(opts.userId, spec.id)) continue;
 
     const tool: ToolName = spec.id;

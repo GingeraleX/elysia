@@ -27,6 +27,7 @@ import {
   TOOL_SPECS,
   disabledToolsFor,
   isToolEnabledFor,
+  isToolName,
   registeredTools,
   setToolEnabled,
   type ToolName,
@@ -35,7 +36,7 @@ import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 
 function isValidTool(id: unknown): id is ToolName {
-  return typeof id === "string" && id in TOOL_SPECS;
+  return isToolName(id);
 }
 
 export default function createToolsRoutes(app: DecoratedApp) {
@@ -60,7 +61,7 @@ export default function createToolsRoutes(app: DecoratedApp) {
           available:
             (!spec.requiresWebSearch || webSearch) &&
             // … and enabled for this caller.
-            !disabled.includes(spec.id),
+            !(isToolName(spec.id) && disabled.includes(spec.id)),
           outcomes: spec.outcomes,
         }));
 
@@ -149,5 +150,6 @@ export default function createToolsRoutes(app: DecoratedApp) {
 function enabledTools(userId: string): ToolName[] {
   return Object.values(TOOL_SPECS)
     .map((spec) => spec.id)
+    .filter(isToolName)
     .filter((id) => isToolEnabledFor(userId, id));
 }

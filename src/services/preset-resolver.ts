@@ -32,7 +32,7 @@ import {
   parsePresetGraph,
   type PresetGraph,
 } from "./preset-validation";
-import { TOOL_SPECS, type ToolName } from "./tool-registry";
+import { isToolName, type ToolName } from "./tool-registry";
 
 /** Why a requested preset was not used, and the canonical one ran instead. */
 export type PresetFallbackReason =
@@ -66,7 +66,7 @@ export interface PresetTurnRequest {
 
 /** Tool ids a graph exposes. Only ids the registry knows count as tools. */
 export function presetToolIds(graph: PresetGraph): ToolName[] {
-  return Object.keys(graph.nodes).filter((id): id is ToolName => id in TOOL_SPECS);
+  return Object.keys(graph.nodes).filter((id): id is ToolName => isToolName(id));
 }
 
 /** The canonical preset as a turn result — also the fallback of last resort. */

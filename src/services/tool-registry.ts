@@ -16,11 +16,13 @@
  * actually pick again.
  */
 
-export type ToolName =
-  "text_response" | "query" | "aggregate" | "visualize" | "retrieve_structured" | "web_search";
-
 export interface ToolSpec {
-  id: ToolName;
+  /**
+   * Machine id. `ToolName` is derived from the registry's keys, so this is a
+   * plain string and each row keeps its literal type through `satisfies` —
+   * which is what makes a new tool a one-row change.
+   */
+  id: string;
   /** Human-readable name for the UI / route consumers. */
   label: string;
   category: "response" | "retrieval" | "analysis" | "web";
@@ -36,7 +38,12 @@ export interface ToolSpec {
   outcomes: string[];
 }
 
-export const TOOL_SPECS: Record<ToolName, ToolSpec> = {
+/**
+ * The catalog. `satisfies` (not an annotation) is what keeps each `id` a literal
+ * type: `ToolName` below is derived from these keys, so adding a row extends the
+ * union everywhere and nothing else has to be edited to declare the tool.
+ */
+export const TOOL_SPECS = {
   text_response: {
     id: "text_response",
     label: "Text Response",
@@ -125,12 +132,15 @@ export const TOOL_SPECS: Record<ToolName, ToolSpec> = {
     requiresWebSearch: true,
     outcomes: ["web_search_text_response"],
   },
-};
+} satisfies Record<string, ToolSpec>;
 
-/** Tool name → docstring, for the decision prompt. */
-export const TOOL_DESCRIPTIONS: Record<ToolName, string> = Object.fromEntries(
-  Object.values(TOOL_SPECS).map((spec) => [spec.id, spec.description]),
-) as Record<ToolName, string>;
+/** Every machine id, derived from the catalog — never a second list to keep in sync. */
+export type ToolName = keyof typeof TOOL_SPECS;
+
+/** Runtime narrowing for ids that cross a boundary (request bodies, stored turns). */
+export function isToolName(value: unknown): value is ToolName {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(TOOL_SPECS, value);
+}
 
 export interface RegistryOptions {
   hasCollections: boolean;
@@ -142,8 +152,11 @@ export interface RegistryOptions {
  * missing is not offered to the agent at all (adding it would let the model
  * choose something the pipeline cannot run).
  */
-export function registeredTools(opts: RegistryOptions): ToolSpec[] {
-  return Object.values(TOOL_SPECS).filter((spec) => {
+export function registeredTools(
+  opts: RegistryOptions,
+  specs: readonly ToolSpec[] = Object.values(TOOL_SPECS),
+): ToolSpec[] {
+  return specs.filter((spec) => {
     if (spec.requiresWebSearch && !opts.webSearch) return false;
     if (spec.requiresCollections && !opts.hasCollections) return false;
     return true;
@@ -151,7 +164,7 @@ export function registeredTools(opts: RegistryOptions): ToolSpec[] {
 }
 
 export function registeredToolNames(opts: RegistryOptions): ToolName[] {
-  return registeredTools(opts).map((spec) => spec.id);
+  return registeredTools(opts).map((spec) => spec.id as ToolName);
 }
 
 /**
@@ -183,8 +196,7 @@ export function isToolEnabledFor(userId: string | undefined, tool: ToolName): bo
 
 /** Leaf node ids a tool can land on — used to reconstruct the flow view. */
 export function outcomesFor(tool: string): string[] {
-  const spec = TOOL_SPECS[tool as ToolName];
-  return spec ? spec.outcomes : [];
+  return isToolName(tool) ? TOOL_SPECS[tool].outcomes : [];
 }
 
 /** Canonical leaf id for a tool + decision (Elysia's `end` node). */

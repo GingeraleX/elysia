@@ -20,7 +20,7 @@ import type { DecoratedApp } from "../app/base";
 import { requireOwner } from "./admin-users";
 import type { ConversationPort } from "./route-deps";
 import { isBrokenTitle, sanitizeTitle } from "../services/conversation-title";
-import { TOOL_SPECS, primaryOutcome, type ToolName } from "../services/tool-registry";
+import { TOOL_SPECS, isToolName, primaryOutcome, type ToolName } from "../services/tool-registry";
 import { STATUS_BY_CODE } from "../http/errors";
 
 interface AuditIssue {
@@ -74,7 +74,7 @@ interface DiagContext {
 }
 
 function isValidToolName(tool: unknown): tool is ToolName {
-  return typeof tool === "string" && tool in TOOL_SPECS;
+  return isToolName(tool);
 }
 
 /** Structural check + problem list for one stored transcript. */
