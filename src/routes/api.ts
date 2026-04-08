@@ -1,9 +1,11 @@
 /**
- * Multi-Tenancy API Routes
+ * Runtime control plane.
  *
- * These routes demonstrate multi-tenancy patterns
- * All main endpoints are in index.ts
- * This file is reserved for future API organization
+ * Processing mode, GPU stack mode, slot swaps and the model library — the
+ * endpoints that change how this process runs, as opposed to the ones that
+ * serve tenant data. The mutating handlers still reach `services/runtime/*`
+ * directly (a RuntimeControlPort is the next step), so they are not yet
+ * substitutable from a test double.
  */
 
 import type { DecoratedApp } from "../app/base";
