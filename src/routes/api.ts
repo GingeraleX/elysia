@@ -8,14 +8,17 @@
  * substitutable from a test double.
  */
 
+import { t } from "elysia";
 import type { DecoratedApp } from "../app/base";
 import type { CollectionLifecyclePort, CollectionMetadataPort } from "./route-deps";
-import type { ProcessingMode, SlotType } from "../services/model-registry";
+import type { SlotType } from "../services/model-registry";
 import {
   ONLINE_CONFIG,
   PROVIDER_URLS,
   buildModelsResponse,
   MODEL_SWAP_CATALOG,
+  PROCESSING_MODES,
+  isProcessingMode,
   resolveSwapModel,
   getSlotCatalog,
   LOCAL_ROUTER_PORTS,
@@ -26,9 +29,40 @@ import { ingestionActive } from "../services/slot-state";
 import { plan as planStack } from "../services/resource-planner";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
-import type { RuntimeState, SlotKey, StackMode } from "../services/runtime/runtime-state";
+import type { RuntimeState, SlotKey } from "../services/runtime/runtime-state";
+import { STACK_MODES, isStackMode } from "../services/runtime/runtime-state";
 import { probeSsh, spawnSlotSwap, spawnStackRestart } from "../services/runtime/process-supervisor";
 import { applyModelConfig } from "../services/runtime/model-runtime";
+
+/**
+ * Body schemas for the control-plane endpoints.
+ *
+ * These are type declarations as much as validation: Elysia derives the
+ * handler's `body` type from the schema, which is what removed the
+ * `body as { … }` assertions this file used to carry. Enum membership stays in
+ * the handler because a rejected mode has to answer with the endpoint's own
+ * `{ success: false, error }` body and 400, not a generic validation 422.
+ */
+const TOGGLE_MODE_BODY = t.Object({ mode: t.Optional(t.String()) });
+
+const SWAP_SLOT_BODY = t.Object({
+  model: t.Optional(t.String()),
+  ctx_size: t.Optional(t.Number()),
+});
+
+const STACK_MODE_BODY = t.Object({
+  mode: t.Optional(t.String()),
+  base_model: t.Optional(t.String()),
+  complex_model: t.Optional(t.String()),
+  ocr_model: t.Optional(t.String()),
+  flash_temperature: t.Optional(t.Number()),
+  brain_temperature: t.Optional(t.Number()),
+  ocr_temperature: t.Optional(t.Number()),
+  flash_ctx: t.Optional(t.Number()),
+  brain_ctx: t.Optional(t.Number()),
+  ocr_ctx: t.Optional(t.Number()),
+  force: t.Optional(t.Boolean()),
+});
 
 /** Host of a provider's endpoint — "" for providers without a fixed URL (azure). */
 function providerHost(provider: string): string {
@@ -109,28 +143,35 @@ export const createApiRoutes = (
   });
 
   // POST /api/custom/toggle-mode
-  const toggleMode = modeStatus.post("/api/custom/toggle-mode", ({ body, set }) => {
-    const { mode } = body as { mode?: ProcessingMode };
+  const toggleMode = modeStatus.post(
+    "/api/custom/toggle-mode",
+    ({ body, set }) => {
+      const { mode } = body;
 
-    if (!mode || !["cloud", "local"].includes(mode)) {
-      set.status = STATUS_BY_CODE.invalid_input;
-      return { success: false, error: 'Invalid mode. Use "cloud" or "local".' };
-    }
+      if (!isProcessingMode(mode)) {
+        set.status = STATUS_BY_CODE.invalid_input;
+        return {
+          success: false,
+          error: `Invalid mode. Use ${PROCESSING_MODES.map((m) => `"${m}"`).join(" or ")}.`,
+        };
+      }
 
-    const previous = runtime.processingMode;
-    runtime.setProcessingMode(mode);
+      const previous = runtime.processingMode;
+      runtime.setProcessingMode(mode);
 
-    logInfo(`\n🔄 Processing mode changed: ${previous} → ${runtime.processingMode}`);
+      logInfo(`\n🔄 Processing mode changed: ${previous} → ${runtime.processingMode}`);
 
-    return {
-      success: true,
-      mode: runtime.processingMode,
-      label:
-        runtime.processingMode === "cloud"
-          ? "☁️ Online — Gemini 2.0 Flash + Gemini 2.5 Pro"
-          : "🖥️ Offline — Qwen 3.5 Flash + Qwen 3.5 Pro (local GPU)",
-    };
-  });
+      return {
+        success: true,
+        mode: runtime.processingMode,
+        label:
+          runtime.processingMode === "cloud"
+            ? "☁️ Online — Gemini 2.0 Flash + Gemini 2.5 Pro"
+            : "🖥️ Offline — Qwen 3.5 Flash + Qwen 3.5 Pro (local GPU)",
+      };
+    },
+    { body: TOGGLE_MODE_BODY },
+  );
 
   // GET /api/custom/stack-mode — current GPU stack state + control-plane config status
   const stackModeStatus = toggleMode.get("/api/custom/stack-mode", () => {
@@ -174,197 +215,183 @@ export const createApiRoutes = (
   // Set AGENTS_SCRIPT env var for local bash execution, or SSH_AGENTS_CMD for remote GPU machines:
   //   AGENTS_SCRIPT=/workspace/enviria/local-ai/start_agents.sh          ← local / WSL
   //   SSH_AGENTS_CMD=ssh c01-ts /workspace/enviria/local-ai/start_agents.sh  ← remote over SSH
-  const stackModeControl = stackModeStatus.post("/api/custom/stack-mode", async ({ body, set }) => {
-    const {
-      mode,
-      base_model,
-      complex_model,
-      ocr_model,
-      flash_temperature,
-      brain_temperature,
-      ocr_temperature,
-      flash_ctx,
-      brain_ctx,
-      ocr_ctx,
-      force,
-    } = body as {
-      mode?: StackMode;
-      base_model?: string;
-      complex_model?: string;
-      ocr_model?: string;
-      flash_temperature?: number;
-      brain_temperature?: number;
-      ocr_temperature?: number;
-      flash_ctx?: number;
-      brain_ctx?: number;
-      ocr_ctx?: number;
-      force?: boolean;
-    };
-
-    if (
-      !mode ||
-      !["conversation", "ingestion", "ingestion-full", "ocr-solo", "big_brain", "flash"].includes(
+  const stackModeControl = stackModeStatus.post(
+    "/api/custom/stack-mode",
+    async ({ body, set }) => {
+      const {
         mode,
-      )
-    ) {
-      set.status = STATUS_BY_CODE.invalid_input;
-      return {
-        success: false,
-        error:
-          'mode must be "conversation" | "ingestion" | "ingestion-full" | "ocr-solo" | "big_brain" | "flash"',
-      };
-    }
+        base_model,
+        complex_model,
+        ocr_model,
+        flash_temperature,
+        brain_temperature,
+        ocr_temperature,
+        flash_ctx,
+        brain_ctx,
+        ocr_ctx,
+        force,
+      } = body;
 
-    // ── Ingestion lock — block stack restarts while ingestion is running ──
-    if (ingestionActive) {
-      set.status = STATUS_BY_CODE.conflict;
-      return {
-        success: false,
-        error: "Ingestion is in progress — cannot restart stack until it completes.",
-      };
-    }
+      if (!isStackMode(mode)) {
+        set.status = STATUS_BY_CODE.invalid_input;
+        return {
+          success: false,
+          error: `mode must be ${STACK_MODES.map((m) => `"${m}"`).join(" | ")}`,
+        };
+      }
 
-    // ── Skip-if-same-mode (no overrides → no restart needed) ──────────────
-    // `force: true` bypasses the skip — needed when the UI detects slots are
-    // "Not running" but the backend already thinks it's in the requested mode
-    // (e.g. initial page load where runtime.stackMode defaulted to "conversation").
-    if (!force && mode === runtime.stackMode && !base_model && !complex_model && !ocr_model) {
-      return {
-        success: true,
-        stack_mode: runtime.stackMode,
-        spawned: false,
-        message: `Already in ${mode} mode — no restart needed.`,
-      };
-    }
+      // ── Ingestion lock — block stack restarts while ingestion is running ──
+      if (ingestionActive) {
+        set.status = STATUS_BY_CODE.conflict;
+        return {
+          success: false,
+          error: "Ingestion is in progress — cannot restart stack until it completes.",
+        };
+      }
 
-    // ── Resolve optional model alias overrides → GGUF filenames ──────────
-    const flashSpec = base_model ? resolveSwapModel(base_model) : null;
-    const brainSpec = complex_model ? resolveSwapModel(complex_model) : null;
-    const ocrSpec = ocr_model ? resolveSwapModel(ocr_model) : null;
+      // ── Skip-if-same-mode (no overrides → no restart needed) ──────────────
+      // `force: true` bypasses the skip — needed when the UI detects slots are
+      // "Not running" but the backend already thinks it's in the requested mode
+      // (e.g. initial page load where runtime.stackMode defaulted to "conversation").
+      if (!force && mode === runtime.stackMode && !base_model && !complex_model && !ocr_model) {
+        return {
+          success: true,
+          stack_mode: runtime.stackMode,
+          spawned: false,
+          message: `Already in ${mode} mode — no restart needed.`,
+        };
+      }
 
-    const modelEnvOverrides: Record<string, string> = {};
-    if (flashSpec?.gguf) modelEnvOverrides["FLASH_MODEL"] = flashSpec.gguf;
-    // Brain is not loaded in ingestion / ocr-solo modes — don't pass BRAIN_MODEL or it
-    // confuses start_agents.sh env-snapshot logic and wastes SSH command space.
-    const brainStarted = mode !== "ingestion" && mode !== "ocr-solo";
-    if (brainSpec?.gguf && brainStarted) modelEnvOverrides["BRAIN_MODEL"] = brainSpec.gguf;
-    // In big_brain mode, the complex model IS the big brain — pass as BIG_BRAIN_MODEL
-    // so start_agents.sh loads the user's chosen complex model instead of the default 32B.
-    if (mode === "big_brain" && brainSpec?.gguf) {
-      modelEnvOverrides["BIG_BRAIN_MODEL"] = brainSpec.gguf;
-      if (brainSpec.mmproj) modelEnvOverrides["BIG_BRAIN_MMPROJ"] = brainSpec.mmproj;
-    }
-    if (ocrSpec?.gguf) modelEnvOverrides["OCR_MODEL"] = ocrSpec.gguf;
-    if (ocrSpec?.mmproj) modelEnvOverrides["OCR_MMPROJ"] = ocrSpec.mmproj;
-    // Inference tuning — temperature and context window
-    if (flash_temperature !== undefined)
-      modelEnvOverrides["FLASH_TEMP"] = String(flash_temperature);
-    if (brain_temperature !== undefined)
-      modelEnvOverrides["BRAIN_TEMP"] = String(brain_temperature);
-    if (ocr_temperature !== undefined) modelEnvOverrides["OCR_TEMP"] = String(ocr_temperature);
-    if (flash_ctx !== undefined) modelEnvOverrides["FLASH_CTX"] = String(flash_ctx);
-    if (brain_ctx !== undefined) modelEnvOverrides["BRAIN_CTX"] = String(brain_ctx);
-    if (ocr_ctx !== undefined) modelEnvOverrides["OCR_CTX"] = String(ocr_ctx);
+      // ── Resolve optional model alias overrides → GGUF filenames ──────────
+      const flashSpec = base_model ? resolveSwapModel(base_model) : null;
+      const brainSpec = complex_model ? resolveSwapModel(complex_model) : null;
+      const ocrSpec = ocr_model ? resolveSwapModel(ocr_model) : null;
 
-    if (Object.keys(modelEnvOverrides).length > 0) {
-      logInfo("📦  Model overrides for stack restart:", modelEnvOverrides);
-    }
+      const modelEnvOverrides: Record<string, string> = {};
+      if (flashSpec?.gguf) modelEnvOverrides["FLASH_MODEL"] = flashSpec.gguf;
+      // Brain is not loaded in ingestion / ocr-solo modes — don't pass BRAIN_MODEL or it
+      // confuses start_agents.sh env-snapshot logic and wastes SSH command space.
+      const brainStarted = mode !== "ingestion" && mode !== "ocr-solo";
+      if (brainSpec?.gguf && brainStarted) modelEnvOverrides["BRAIN_MODEL"] = brainSpec.gguf;
+      // In big_brain mode, the complex model IS the big brain — pass as BIG_BRAIN_MODEL
+      // so start_agents.sh loads the user's chosen complex model instead of the default 32B.
+      if (mode === "big_brain" && brainSpec?.gguf) {
+        modelEnvOverrides["BIG_BRAIN_MODEL"] = brainSpec.gguf;
+        if (brainSpec.mmproj) modelEnvOverrides["BIG_BRAIN_MMPROJ"] = brainSpec.mmproj;
+      }
+      if (ocrSpec?.gguf) modelEnvOverrides["OCR_MODEL"] = ocrSpec.gguf;
+      if (ocrSpec?.mmproj) modelEnvOverrides["OCR_MMPROJ"] = ocrSpec.mmproj;
+      // Inference tuning — temperature and context window
+      if (flash_temperature !== undefined)
+        modelEnvOverrides["FLASH_TEMP"] = String(flash_temperature);
+      if (brain_temperature !== undefined)
+        modelEnvOverrides["BRAIN_TEMP"] = String(brain_temperature);
+      if (ocr_temperature !== undefined) modelEnvOverrides["OCR_TEMP"] = String(ocr_temperature);
+      if (flash_ctx !== undefined) modelEnvOverrides["FLASH_CTX"] = String(flash_ctx);
+      if (brain_ctx !== undefined) modelEnvOverrides["BRAIN_CTX"] = String(brain_ctx);
+      if (ocr_ctx !== undefined) modelEnvOverrides["OCR_CTX"] = String(ocr_ctx);
 
-    const agentsScript = process.env.AGENTS_SCRIPT; // e.g. /workspace/enviria/local-ai/start_agents.sh
-    const sshAgentsCmd = process.env.SSH_AGENTS_CMD; // e.g. ssh c01-ts /workspace/enviria/local-ai/start_agents.sh
-    const agentsRouterCtrl = process.env.AGENTS_ROUTER_CONTROL_URL?.replace(/\/+$/, "");
+      if (Object.keys(modelEnvOverrides).length > 0) {
+        logInfo("📦  Model overrides for stack restart:", modelEnvOverrides);
+      }
 
-    // Warn loudly — both set is a misconfiguration (SSH takes precedence, local is ignored)
-    if (agentsScript && sshAgentsCmd) {
-      console.warn(
-        "⚠️  POST /api/custom/stack-mode: Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set. SSH_AGENTS_CMD is used; AGENTS_SCRIPT is ignored.",
-      );
-    }
+      const agentsScript = process.env.AGENTS_SCRIPT; // e.g. /workspace/enviria/local-ai/start_agents.sh
+      const sshAgentsCmd = process.env.SSH_AGENTS_CMD; // e.g. ssh c01-ts /workspace/enviria/local-ai/start_agents.sh
+      const agentsRouterCtrl = process.env.AGENTS_ROUTER_CONTROL_URL?.replace(/\/+$/, "");
 
-    // ── Priority 1: Router control API (Docker — backend can't SSH to host) ──
-    if (agentsRouterCtrl) {
-      try {
-        const ctrlRes = await fetch(`${agentsRouterCtrl}/control/restart-stack`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode, ...modelEnvOverrides }),
-          signal: AbortSignal.timeout(5000),
-        });
-        if (ctrlRes.ok) {
-          const ctrlBody = (await ctrlRes.json()) as Record<string, unknown>;
-          runtime.setStackMode(mode);
-          const modelWarnings = Array.isArray(ctrlBody.model_warnings)
-            ? (ctrlBody.model_warnings as string[])
-            : [];
-          if (modelWarnings.length > 0) {
-            console.warn(`⚠️  Stack restart model warnings for mode=${mode}:`, modelWarnings);
-          }
-          return {
-            success: true,
-            stack_mode: runtime.stackMode,
-            spawned: !!ctrlBody.spawned,
-            scripts_configured: true,
-            ssh_mode: false,
-            message: String(ctrlBody.message ?? `Stack restart via router control API`),
-            model_warnings: modelWarnings,
-          };
-        }
-        console.error(
-          `⚠️  Router control API returned ${ctrlRes.status} — falling through to SSH/script`,
-        );
-      } catch (e) {
-        console.error(
-          "⚠️  Router control API unreachable — falling through to SSH/script:",
-          String(e),
+      // Warn loudly — both set is a misconfiguration (SSH takes precedence, local is ignored)
+      if (agentsScript && sshAgentsCmd) {
+        console.warn(
+          "⚠️  POST /api/custom/stack-mode: Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set. SSH_AGENTS_CMD is used; AGENTS_SCRIPT is ignored.",
         );
       }
-      // If router control was the only option (Docker deploy — no SSH/script fallback),
-      // don't silently succeed. Return a clear error so the frontend can guide the user.
+
+      // ── Priority 1: Router control API (Docker — backend can't SSH to host) ──
+      if (agentsRouterCtrl) {
+        try {
+          const ctrlRes = await fetch(`${agentsRouterCtrl}/control/restart-stack`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode, ...modelEnvOverrides }),
+            signal: AbortSignal.timeout(5000),
+          });
+          if (ctrlRes.ok) {
+            const ctrlBody = (await ctrlRes.json()) as Record<string, unknown>;
+            runtime.setStackMode(mode);
+            const modelWarnings = Array.isArray(ctrlBody.model_warnings)
+              ? (ctrlBody.model_warnings as string[])
+              : [];
+            if (modelWarnings.length > 0) {
+              console.warn(`⚠️  Stack restart model warnings for mode=${mode}:`, modelWarnings);
+            }
+            return {
+              success: true,
+              stack_mode: runtime.stackMode,
+              spawned: !!ctrlBody.spawned,
+              scripts_configured: true,
+              ssh_mode: false,
+              message: String(ctrlBody.message ?? `Stack restart via router control API`),
+              model_warnings: modelWarnings,
+            };
+          }
+          console.error(
+            `⚠️  Router control API returned ${ctrlRes.status} — falling through to SSH/script`,
+          );
+        } catch (e) {
+          console.error(
+            "⚠️  Router control API unreachable — falling through to SSH/script:",
+            String(e),
+          );
+        }
+        // If router control was the only option (Docker deploy — no SSH/script fallback),
+        // don't silently succeed. Return a clear error so the frontend can guide the user.
+        if (!agentsScript && !sshAgentsCmd) {
+          runtime.setStackMode(mode);
+          return {
+            success: false,
+            stack_mode: runtime.stackMode,
+            spawned: false,
+            scripts_configured: true,
+            router_control_configured: true,
+            error:
+              "Router control API unreachable — is temp_router.py running? Start it with: cd /workspace/enviria/local-ai && python3 temp_router.py",
+          };
+        }
+      }
+
       if (!agentsScript && !sshAgentsCmd) {
         runtime.setStackMode(mode);
         return {
-          success: false,
+          success: true,
           stack_mode: runtime.stackMode,
           spawned: false,
-          scripts_configured: true,
-          router_control_configured: true,
-          error:
-            "Router control API unreachable — is temp_router.py running? Start it with: cd /workspace/enviria/local-ai && python3 temp_router.py",
+          scripts_configured: false,
+          message:
+            "State updated in memory only. Set SSH_AGENTS_CMD (remote GPU) or AGENTS_SCRIPT (local GPU) in backend/.env to enable automatic stack restart.",
         };
       }
-    }
 
-    if (!agentsScript && !sshAgentsCmd) {
-      runtime.setStackMode(mode);
-      return {
-        success: true,
-        stack_mode: runtime.stackMode,
-        spawned: false,
-        scripts_configured: false,
-        message:
-          "State updated in memory only. Set SSH_AGENTS_CMD (remote GPU) or AGENTS_SCRIPT (local GPU) in backend/.env to enable automatic stack restart.",
-      };
-    }
-
-    try {
-      // SSH or local script; the supervisor owns the command building and the
-      // detached/unref'd launch, so this route only decides and reports.
-      spawnStackRestart(mode, modelEnvOverrides);
-      runtime.setStackMode(mode);
-      return {
-        success: true,
-        stack_mode: runtime.stackMode,
-        spawned: true,
-        scripts_configured: true,
-        ssh_mode: !!sshAgentsCmd,
-        message: `Stack restarting in ${mode} mode — takes 30–90 s. Poll /api/custom/model-status to track slot readiness.`,
-      };
-    } catch (err) {
-      console.error("❌ Failed to spawn stack restart:", err);
-      set.status = STATUS_BY_CODE.internal;
-      return { success: false, spawn_error: String(err), error: String(err) };
-    }
-  });
+      try {
+        // SSH or local script; the supervisor owns the command building and the
+        // detached/unref'd launch, so this route only decides and reports.
+        spawnStackRestart(mode, modelEnvOverrides);
+        runtime.setStackMode(mode);
+        return {
+          success: true,
+          stack_mode: runtime.stackMode,
+          spawned: true,
+          scripts_configured: true,
+          ssh_mode: !!sshAgentsCmd,
+          message: `Stack restarting in ${mode} mode — takes 30–90 s. Poll /api/custom/model-status to track slot readiness.`,
+        };
+      } catch (err) {
+        console.error("❌ Failed to spawn stack restart:", err);
+        set.status = STATUS_BY_CODE.internal;
+        return { success: false, spawn_error: String(err), error: String(err) };
+      }
+    },
+    { body: STACK_MODE_BODY },
+  );
 
   // GET /api/custom/model-status
   // Probes local inference via temp_router /v1/models (works over SSH tunnel).
@@ -715,99 +742,103 @@ export const createApiRoutes = (
   //
   // Requires: SWAP_SCRIPT env var pointing to local-ai/swap_slot.sh on the GPU machine.
   //   For SSH-tunneled setups, use SSH_SWAP_CMD="ssh gpu-host /workspace/enviria/local-ai/swap_slot.sh"
-  const swapSlot = modelCatalog.post("/api/custom/swap-slot-model", ({ body, set }) => {
-    const { model, ctx_size } = body as { model?: string; ctx_size?: number };
-    if (!model) {
-      set.status = STATUS_BY_CODE.invalid_input;
-      return { success: false, error: "model is required (key or alias)" };
-    }
+  const swapSlot = modelCatalog.post(
+    "/api/custom/swap-slot-model",
+    ({ body, set }) => {
+      const { model, ctx_size } = body;
+      if (!model) {
+        set.status = STATUS_BY_CODE.invalid_input;
+        return { success: false, error: "model is required (key or alias)" };
+      }
 
-    const spec = resolveSwapModel(model);
-    if (!spec) {
-      set.status = STATUS_BY_CODE.not_found;
-      return {
-        success: false,
-        error: `Unknown model "${model}". Use GET /api/custom/model-catalog to see available models.`,
-        available: Object.keys(MODEL_SWAP_CATALOG),
-      };
-    }
+      const spec = resolveSwapModel(model);
+      if (!spec) {
+        set.status = STATUS_BY_CODE.not_found;
+        return {
+          success: false,
+          error: `Unknown model "${model}". Use GET /api/custom/model-catalog to see available models.`,
+          available: Object.keys(MODEL_SWAP_CATALOG),
+        };
+      }
 
-    // Validate and apply custom context size if provided
-    const effectiveCtx =
-      ctx_size && ctx_size >= 2048 && ctx_size <= spec.modelMaxCtx ? ctx_size : spec.ctxSize;
+      // Validate and apply custom context size if provided
+      const effectiveCtx =
+        ctx_size && ctx_size >= 2048 && ctx_size <= spec.modelMaxCtx ? ctx_size : spec.ctxSize;
 
-    const swapScript = process.env.SWAP_SCRIPT; // e.g. /workspace/enviria/local-ai/swap_slot.sh
-    const sshSwapCmd = process.env.SSH_SWAP_CMD; // e.g. ssh gpu-host /workspace/enviria/local-ai/swap_slot.sh
+      const swapScript = process.env.SWAP_SCRIPT; // e.g. /workspace/enviria/local-ai/swap_slot.sh
+      const sshSwapCmd = process.env.SSH_SWAP_CMD; // e.g. ssh gpu-host /workspace/enviria/local-ai/swap_slot.sh
 
-    if (!swapScript && !sshSwapCmd) {
-      // No swap script configured — just update the in-memory state.
-      // The alias routing already works (temp_router routes to :port), but the
-      // physical GGUF won't change until manual restart.
-      logInfo(
-        `⚠️  swap-slot-model: No SWAP_SCRIPT/SSH_SWAP_CMD configured. Alias set to ${spec.alias} but physical GGUF unchanged.`,
-      );
-      return {
-        success: true,
-        alias: spec.alias,
-        slot: spec.slot,
-        port: spec.port,
-        spawned: false,
-        message: `Alias updated to ${spec.alias}. Set SWAP_SCRIPT or SSH_SWAP_CMD env var to enable physical GGUF swap.`,
-        spec: {
-          label: spec.label,
+      if (!swapScript && !sshSwapCmd) {
+        // No swap script configured — just update the in-memory state.
+        // The alias routing already works (temp_router routes to :port), but the
+        // physical GGUF won't change until manual restart.
+        logInfo(
+          `⚠️  swap-slot-model: No SWAP_SCRIPT/SSH_SWAP_CMD configured. Alias set to ${spec.alias} but physical GGUF unchanged.`,
+        );
+        return {
+          success: true,
+          alias: spec.alias,
+          slot: spec.slot,
+          port: spec.port,
+          spawned: false,
+          message: `Alias updated to ${spec.alias}. Set SWAP_SCRIPT or SSH_SWAP_CMD env var to enable physical GGUF swap.`,
+          spec: {
+            label: spec.label,
+            gguf: spec.gguf,
+            mmproj: spec.mmproj,
+            vram: spec.vram,
+            runtime: spec.runtime,
+            ctxSize: effectiveCtx,
+            modelMaxCtx: spec.modelMaxCtx,
+          },
+        };
+      }
+
+      // Build swap command arguments (the supervisor takes them as a typed object)
+      const allAliases = Object.values(MODEL_SWAP_CATALOG)
+        .filter((s) => s.slot === spec.slot)
+        .map((s) => s.alias)
+        .join(" ");
+
+      try {
+        // swap_slot.sh <port> <gguf> [mmproj] [aliases] [ctx] [batch] [extra_flags]
+        const outcome = spawnSlotSwap({
+          port: spec.port,
           gguf: spec.gguf,
-          mmproj: spec.mmproj,
-          vram: spec.vram,
-          runtime: spec.runtime,
-          ctxSize: effectiveCtx,
-          modelMaxCtx: spec.modelMaxCtx,
-        },
-      };
-    }
+          mmproj: spec.mmproj ?? "",
+          aliases: allAliases,
+          ctx: effectiveCtx,
+          batch: spec.batchSize,
+          extraFlags: spec.extraFlags,
+        });
 
-    // Build swap command arguments (the supervisor takes them as a typed object)
-    const allAliases = Object.values(MODEL_SWAP_CATALOG)
-      .filter((s) => s.slot === spec.slot)
-      .map((s) => s.alias)
-      .join(" ");
+        logInfo(
+          `🔄  swap-slot-model: Swapping ${spec.slot} slot to ${spec.label} (port ${spec.port}, pid=${outcome.pid})`,
+        );
 
-    try {
-      // swap_slot.sh <port> <gguf> [mmproj] [aliases] [ctx] [batch] [extra_flags]
-      const outcome = spawnSlotSwap({
-        port: spec.port,
-        gguf: spec.gguf,
-        mmproj: spec.mmproj ?? "",
-        aliases: allAliases,
-        ctx: effectiveCtx,
-        batch: spec.batchSize,
-        extraFlags: spec.extraFlags,
-      });
-
-      logInfo(
-        `🔄  swap-slot-model: Swapping ${spec.slot} slot to ${spec.label} (port ${spec.port}, pid=${outcome.pid})`,
-      );
-
-      return {
-        success: true,
-        alias: spec.alias,
-        slot: spec.slot,
-        port: spec.port,
-        spawned: true,
-        message: `Swapping ${spec.slot} slot → ${spec.label}. Takes 10–60s depending on model size. Poll /api/custom/model-status.`,
-        spec: {
-          label: spec.label,
-          gguf: spec.gguf,
-          mmproj: spec.mmproj,
-          vram: spec.vram,
-          runtime: spec.runtime,
-        },
-      };
-    } catch (err) {
-      console.error("❌ Failed to spawn swap:", err);
-      set.status = STATUS_BY_CODE.internal;
-      return { success: false, error: String(err) };
-    }
-  });
+        return {
+          success: true,
+          alias: spec.alias,
+          slot: spec.slot,
+          port: spec.port,
+          spawned: true,
+          message: `Swapping ${spec.slot} slot → ${spec.label}. Takes 10–60s depending on model size. Poll /api/custom/model-status.`,
+          spec: {
+            label: spec.label,
+            gguf: spec.gguf,
+            mmproj: spec.mmproj,
+            vram: spec.vram,
+            runtime: spec.runtime,
+          },
+        };
+      } catch (err) {
+        console.error("❌ Failed to spawn swap:", err);
+        set.status = STATUS_BY_CODE.internal;
+        return { success: false, error: String(err) };
+      }
+    },
+    { body: SWAP_SLOT_BODY },
+  );
 
   // POST /api/custom/plan-stack  { flash?, brain?, ocr?, flash_ctx?, brain_ctx?, ocr_ctx?, gpu_gb, safety_pct?, stack_mode? }
   // Pure computation — returns PlanResult (fits, perSlot, remediations). No spawning.

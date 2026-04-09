@@ -19,8 +19,25 @@ import { resolveSwapModel } from "../model-registry";
 import { logInfo } from "../pipeline-logger";
 
 /** Which GPU stack `start_agents.sh` was last asked to bring up. */
-export type StackMode =
-  "conversation" | "ingestion" | "ingestion-full" | "ocr-solo" | "big_brain" | "flash";
+export const STACK_MODES = [
+  "conversation",
+  "ingestion",
+  "ingestion-full",
+  "ocr-solo",
+  "big_brain",
+  "flash",
+] as const;
+
+export type StackMode = (typeof STACK_MODES)[number];
+
+/**
+ * Runtime narrowing for a stack mode crossing a boundary. The route validates
+ * the body with TypeBox, but the enum is checked here so a rejection carries
+ * the endpoint's own `{ success: false, error }` body instead of a generic 422.
+ */
+export function isStackMode(value: unknown): value is StackMode {
+  return typeof value === "string" && STACK_MODES.some((mode) => mode === value);
+}
 
 /** The three llama-server slots, each with a fixed port. */
 export type SlotKey = "flash" | "brain" | "ocr";

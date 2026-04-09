@@ -10,7 +10,14 @@
  *   - get_available_models() / get_available_providers()
  */
 
-export type ProcessingMode = "cloud" | "local";
+export const PROCESSING_MODES = ["cloud", "local"] as const;
+
+export type ProcessingMode = (typeof PROCESSING_MODES)[number];
+
+/** Runtime narrowing for a processing mode crossing a request boundary. */
+export function isProcessingMode(value: unknown): value is ProcessingMode {
+  return typeof value === "string" && PROCESSING_MODES.some((mode) => mode === value);
+}
 
 // ─────────────────────────────────────────────────
 // FROM config.py: api_key_to_provider
