@@ -20,7 +20,11 @@ import { createModelCatalogRoutes } from "./model-catalog";
 import { createDiagnosticsRoutes } from "./diagnostics";
 import createSystemConfigRoutes from "./system-config";
 import { createApiRoutes } from "./api";
-import createUtilRoutes from "./util";
+import createUtilStarterRoutes from "./util/starters";
+import createUtilFollowUpRoutes from "./util/follow-ups";
+import createUtilNerRoutes from "./util/ner";
+import createUtilTitleRoutes from "./util/title";
+import createUtilDebugRoutes from "./util/debug";
 import createAuditRoutes from "./audit";
 import createTreeConfigRoutes from "./tree-config";
 import createDataImportRoutes from "./data-import";
@@ -76,7 +80,11 @@ export const ROUTE_FACTORIES = {
     createCollectionsImportRoutes(c.app, c.weaviateService),
   dataImport: (c: RouteFactoryContext) => createDataImportRoutes(c.app, c.weaviateService),
   feedback: (c: RouteFactoryContext) => createFeedbackRoutes(c.app, c.weaviateService),
-  util: (c: RouteFactoryContext) => createUtilRoutes(c.app, c.weaviateService),
+  utilStarters: (c: RouteFactoryContext) => createUtilStarterRoutes(c.app, c.weaviateService),
+  utilFollowUps: (c: RouteFactoryContext) => createUtilFollowUpRoutes(c.app, c.weaviateService),
+  utilNer: (c: RouteFactoryContext) => createUtilNerRoutes(c.app),
+  utilTitle: (c: RouteFactoryContext) => createUtilTitleRoutes(c.app, c.weaviateService),
+  utilDebug: (c: RouteFactoryContext) => createUtilDebugRoutes(c.app),
   tools: (c: RouteFactoryContext) => createToolsRoutes(c.app),
   diagnostics: (c: RouteFactoryContext) => createDiagnosticsRoutes(c.app, c.weaviateService),
   api: (c: RouteFactoryContext) => createApiRoutes(c.app, c.weaviateService, c.runtime),
@@ -193,13 +201,11 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
     "POST /feedback/add",
     "POST /feedback/remove",
   ],
-  util: [
-    "POST /util/debug",
-    "POST /util/follow_up_suggestions",
-    "POST /util/ner",
-    "POST /util/starters",
-    "POST /util/title",
-  ],
+  utilStarters: ["POST /util/starters"],
+  utilFollowUps: ["POST /util/follow_up_suggestions"],
+  utilNer: ["POST /util/ner"],
+  utilTitle: ["POST /util/title"],
+  utilDebug: ["POST /util/debug"],
   tools: [
     "GET /tools/available",
     "POST /tools/:user_id/add",
