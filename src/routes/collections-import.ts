@@ -661,16 +661,20 @@ export default function createCollectionsImportRoutes(
       // STAGE 4: DISCARD
       // ============================================
 
-      .post("/api/import/discard", async ({ body, set }) => {
-        try {
-          const { upload_id, tenant_id } = body as { upload_id: string; tenant_id: string };
-          const uploadPath = path.join(tempDir, tenant_id, upload_id);
-          if (fs.existsSync(uploadPath)) fs.rmSync(uploadPath, { recursive: true });
-          return { success: true, upload_id };
-        } catch (error) {
-          set.status = STATUS_BY_CODE.internal;
-          return { success: false, error: String(error) };
-        }
-      })
+      .post(
+        "/api/import/discard",
+        async ({ body, set }) => {
+          try {
+            const { upload_id, tenant_id } = body;
+            const uploadPath = path.join(tempDir, tenant_id, upload_id);
+            if (fs.existsSync(uploadPath)) fs.rmSync(uploadPath, { recursive: true });
+            return { success: true, upload_id };
+          } catch (error) {
+            set.status = STATUS_BY_CODE.internal;
+            return { success: false, error: String(error) };
+          }
+        },
+        { body: t.Object({ upload_id: t.String(), tenant_id: t.String() }) },
+      )
   );
 }

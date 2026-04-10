@@ -3,6 +3,7 @@
  * Mirrors: elysia/api/routes/feedback.py
  */
 import { fail, unavailable } from "../http/errors";
+import { t } from "elysia";
 import type { DecoratedApp } from "../app/base";
 import type { FeedbackPort, TenantPort } from "./route-deps";
 import { extractToken, verifyToken } from "../middleware/tenancy";
@@ -11,75 +12,91 @@ import { isSuperAdminEmail } from "../middleware/super-admin";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 
+/**
+ * A vote names a user, but the scope decides whether that user is the caller;
+ * the schema only guarantees the four fields are present and well-typed.
+ */
+const FEEDBACK_VOTE_BODY = t.Object({
+  user_id: t.String({ minLength: 1 }),
+  conversation_id: t.String({ minLength: 1 }),
+  query_id: t.String({ minLength: 1 }),
+  feedback: t.Number(),
+});
+
+const FEEDBACK_CLEAR_BODY = t.Object({
+  user_id: t.String({ minLength: 1 }),
+  conversation_id: t.String({ minLength: 1 }),
+  query_id: t.String({ minLength: 1 }),
+});
+
 export default function createFeedbackRoutes(
   app: DecoratedApp,
   weaviateService: FeedbackPort & TenantPort,
 ) {
   return (
     app
-      .post("/feedback/add", async ({ body, headers, set }) => {
-        try {
-          const { user_id, conversation_id, query_id, feedback } = body as {
-            user_id: string;
-            conversation_id: string;
-            query_id: string;
-            feedback: number;
-          };
-          // The body names a user; the scope decides whether it may. A member can
-          // only vote as themselves, a guest only as their own fingerprint.
-          const scoped = await resolveCallerScope(
-            { authorization: headers.authorization, claimedUserId: user_id, action: "write" },
-            scopeDepsFor(weaviateService),
-          );
-          if (!scoped.ok) return denialResponse(scoped.denial);
-          logInfo(
-            `\n👍 ADD FEEDBACK: user=${scoped.scope.userId} conv=${conversation_id} query=${query_id}`,
-          );
+      .post(
+        "/feedback/add",
+        async ({ body, headers, set }) => {
+          try {
+            const { user_id, conversation_id, query_id, feedback } = body;
+            // The body names a user; the scope decides whether it may. A member can
+            // only vote as themselves, a guest only as their own fingerprint.
+            const scoped = await resolveCallerScope(
+              { authorization: headers.authorization, claimedUserId: user_id, action: "write" },
+              scopeDepsFor(weaviateService),
+            );
+            if (!scoped.ok) return denialResponse(scoped.denial);
+            logInfo(
+              `\n👍 ADD FEEDBACK: user=${scoped.scope.userId} conv=${conversation_id} query=${query_id}`,
+            );
 
-          await weaviateService.saveFeedback({
-            user_id: scoped.scope.userId,
-            conversation_id,
-            query_id,
-            feedback,
-          });
-          return { error: "" };
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "Failed to add feedback";
-          console.error("❌ Error adding feedback:", message);
-          const mapped = fail(unavailable(message, error), set);
-          return { error: mapped.message };
-        }
-      })
+            await weaviateService.saveFeedback({
+              user_id: scoped.scope.userId,
+              conversation_id,
+              query_id,
+              feedback,
+            });
+            return { error: "" };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "Failed to add feedback";
+            console.error("❌ Error adding feedback:", message);
+            const mapped = fail(unavailable(message, error), set);
+            return { error: mapped.message };
+          }
+        },
+        { body: FEEDBACK_VOTE_BODY },
+      )
 
-      .post("/feedback/remove", async ({ body, headers, set }) => {
-        try {
-          const { user_id, conversation_id, query_id } = body as {
-            user_id: string;
-            conversation_id: string;
-            query_id: string;
-          };
-          const scoped = await resolveCallerScope(
-            { authorization: headers.authorization, claimedUserId: user_id, action: "write" },
-            scopeDepsFor(weaviateService),
-          );
-          if (!scoped.ok) return denialResponse(scoped.denial);
-          logInfo(
-            `\n👎 REMOVE FEEDBACK: user=${scoped.scope.userId} conv=${conversation_id} query=${query_id}`,
-          );
+      .post(
+        "/feedback/remove",
+        async ({ body, headers, set }) => {
+          try {
+            const { user_id, conversation_id, query_id } = body;
+            const scoped = await resolveCallerScope(
+              { authorization: headers.authorization, claimedUserId: user_id, action: "write" },
+              scopeDepsFor(weaviateService),
+            );
+            if (!scoped.ok) return denialResponse(scoped.denial);
+            logInfo(
+              `\n👎 REMOVE FEEDBACK: user=${scoped.scope.userId} conv=${conversation_id} query=${query_id}`,
+            );
 
-          await weaviateService.deleteFeedback({
-            user_id: scoped.scope.userId,
-            conversation_id,
-            query_id,
-          });
-          return { error: "" };
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "Failed to remove feedback";
-          console.error("❌ Error removing feedback:", message);
-          const mapped = fail(unavailable(message, error), set);
-          return { error: mapped.message };
-        }
-      })
+            await weaviateService.deleteFeedback({
+              user_id: scoped.scope.userId,
+              conversation_id,
+              query_id,
+            });
+            return { error: "" };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "Failed to remove feedback";
+            console.error("❌ Error removing feedback:", message);
+            const mapped = fail(unavailable(message, error), set);
+            return { error: mapped.message };
+          }
+        },
+        { body: FEEDBACK_CLEAR_BODY },
+      )
 
       /**
        * List votes with the snapshot the evaluation page renders.

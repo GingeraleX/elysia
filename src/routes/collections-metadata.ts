@@ -19,6 +19,7 @@ import { createCollectionGuards } from "./collections-guards";
 import { denialResponse } from "../services/caller-scope";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { asJsonObject } from "../http/json-object";
 
 export default function createCollectionsMetadataRoutes(
   app: DecoratedApp,
@@ -71,7 +72,13 @@ export default function createCollectionsMetadataRoutes(
               set.status = STATUS_BY_CODE.not_found;
               return { metadata: {}, error: `Collection ${collection_name} not found` };
             }
-            const updates = body as Record<string, unknown>;
+            const updates = asJsonObject(body ?? {});
+            if (!updates) {
+              // 422 is what the schema-validated bodies answer for the same class
+              // of mistake, so a client sees one status for "body is wrong".
+              set.status = 422;
+              return { metadata: {}, error: "Metadata must be a JSON object" };
+            }
             logInfo(`\n✏️  UPDATE METADATA: ${collection_name}`);
 
             const updated = await weaviateService.updateCollectionMetadata(

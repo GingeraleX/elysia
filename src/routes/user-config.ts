@@ -14,7 +14,6 @@ import { t } from "elysia";
 import type { DecoratedApp } from "../app/base";
 import type { ConfigPort, TenantPort } from "./route-deps";
 import { defaultBackendConfig, defaultFrontendConfig } from "../config/defaults";
-import type { FrontendConfig } from "../config/defaults";
 import { STATUS_BY_CODE } from "../http/errors";
 import { detectLocale, getMessages } from "../locales";
 import { accounts } from "../repositories/account-repository";
@@ -545,7 +544,7 @@ export function createUserConfigRoutes(
               id: defaultMeta.uuid,
               tenant_id: tenantId,
               user_id,
-              frontend: body as Partial<FrontendConfig>,
+              frontend: body,
             });
 
             return { error: "" };

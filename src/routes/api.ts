@@ -29,6 +29,7 @@ import { ingestionActive } from "../services/slot-state";
 import { plan as planStack } from "../services/resource-planner";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { asJsonObject } from "../http/json-object";
 import type { RuntimeState, SlotKey } from "../services/runtime/runtime-state";
 import { STACK_MODES, isStackMode } from "../services/runtime/runtime-state";
 import { probeSsh, spawnSlotSwap, spawnStackRestart } from "../services/runtime/process-supervisor";
@@ -989,8 +990,14 @@ export const createApiRoutes = (
   // POST /api/default_config
   // Returns system defaults merged with any request body overrides.
   // Mirrors the config shape expected by the frontend importer.
-  return deleteCollection.post("/api/default_config", ({ body }) => {
-    const overrides = (body as Record<string, unknown>) ?? {};
+  // The overrides are caller-chosen keys, so the body is checked as an object
+  // (`asJsonObject`) instead of through a schema that would reshape a stray array.
+  return deleteCollection.post("/api/default_config", ({ body, set }) => {
+    const overrides = asJsonObject(body ?? {});
+    if (!overrides) {
+      set.status = 422;
+      return { error: "Request body must be a JSON object" };
+    }
 
     const defaults = {
       processing_mode: runtime.processingMode,

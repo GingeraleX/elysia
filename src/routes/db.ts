@@ -10,9 +10,20 @@
  */
 
 import type { DecoratedApp } from "../app/base";
+import { t } from "elysia";
 import type { ConversationPort, TenantPort } from "./route-deps";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
 import { STATUS_BY_CODE } from "../http/errors";
+
+/**
+ * A conversation saves a title and the tree itself. Both are optional because a
+ * client may save an empty conversation, and `rebuild` stays `unknown[]` on
+ * purpose: the tree is the model's own JSON, stored opaquely.
+ */
+const SAVE_TREE_BODY = t.Object({
+  title: t.Optional(t.String()),
+  rebuild: t.Optional(t.Array(t.Unknown())),
+});
 
 export default function createDbRoutes(
   app: DecoratedApp,
@@ -98,8 +109,7 @@ export default function createDbRoutes(
         "/:user_id/save_tree/:conversation_id",
         async ({ params, body, headers: reqHeaders, set }) => {
           const { user_id, conversation_id } = params;
-          const { title = "Untitled", rebuild = [] } =
-            (body as { title?: string; rebuild?: unknown[] }) ?? {};
+          const { title = "Untitled", rebuild = [] } = body ?? {};
 
           try {
             // Guests persist under the showcase tenant, keyed by their device
@@ -128,6 +138,8 @@ export default function createDbRoutes(
             return { error: msg };
           }
         },
+        // Absent body keeps the old defaults rather than failing the save.
+        { body: t.Optional(SAVE_TREE_BODY) },
       )
 
       // ── DELETE /:user_id/delete_tree/:conversation_id ─────────────────────

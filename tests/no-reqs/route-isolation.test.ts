@@ -503,6 +503,87 @@ describe("feedback writes", () => {
   });
 });
 
+// ── request bodies ──────────────────────────────────────────────────────────
+//
+// These handlers used to read `body as { … }`, which asserts a shape instead of
+// checking it: a missing field reached the service as `undefined`, and a string
+// vote was stored as one. Each body is a TypeBox schema now, so the boundary
+// answers 422 and nothing is written.
+describe("request bodies are validated before the handler runs", () => {
+  it("rejects a vote without a query id", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(feedbackRoutes, service);
+    const res = await post(app, "/feedback/add", {
+      user_id: "guest-fp",
+      conversation_id: "c",
+      feedback: 1,
+    });
+    expect(res.status).toBe(422);
+    expect(calls.some((c) => c.method === "saveFeedback")).toBe(false);
+  });
+
+  it("rejects a vote whose value is not a number", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(feedbackRoutes, service);
+    const res = await post(app, "/feedback/add", {
+      user_id: "guest-fp",
+      conversation_id: "c",
+      query_id: "q",
+      feedback: "1",
+    });
+    expect(res.status).toBe(422);
+    expect(calls.some((c) => c.method === "saveFeedback")).toBe(false);
+  });
+
+  it("rejects a retraction without a query id", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(feedbackRoutes, service);
+    const res = await post(app, "/feedback/remove", { user_id: "guest-fp", conversation_id: "c" });
+    expect(res.status).toBe(422);
+    expect(calls.some((c) => c.method === "deleteFeedback")).toBe(false);
+  });
+
+  it("rejects a tree whose title is not a string", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(dbRoutes, service);
+    const res = await post(
+      app,
+      "/db/user-a/save_tree/conv-3",
+      { title: 42, rebuild: [] },
+      bearer(await token("user-a")),
+    );
+    expect(res.status).toBe(422);
+    expect(calls.some((c) => c.method === "saveTree")).toBe(false);
+  });
+
+  it("rejects a tree whose rebuild is not an array", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith(dbRoutes, service);
+    const res = await post(
+      app,
+      "/db/user-a/save_tree/conv-5",
+      { title: "T", rebuild: "nodes" },
+      bearer(await token("user-a")),
+    );
+    expect(res.status).toBe(422);
+    expect(calls.some((c) => c.method === "saveTree")).toBe(false);
+  });
+
+  it("rejects a metadata patch that is not an object", async () => {
+    const { service, calls } = fakeService();
+    const app = appWith([collectionsRoutes, collectionsMetadataRoutes], service);
+    const res = await app.handle(
+      new Request("http://test.local/collections/user-a/metadata/Invoices", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...bearer(await token("user-a")) },
+        body: JSON.stringify(["summary"]),
+      }),
+    );
+    expect(res.status).toBe(422);
+    expect(calls.some((c) => c.method === "updateCollectionMetadata")).toBe(false);
+  });
+});
+
 // ── presets ─────────────────────────────────────────────────────────────────
 describe("presets", () => {
   it("🔒 CRITICAL: authoring metadata needs a token", async () => {
