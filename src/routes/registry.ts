@@ -27,7 +27,10 @@ import createUtilTitleRoutes from "./util/title";
 import createUtilDebugRoutes from "./util/debug";
 import createAuditRoutes from "./audit";
 import createTreeConfigRoutes from "./tree-config";
-import createDataImportRoutes from "./data-import";
+import createImportStartRoutes from "./imports/start";
+import createImportStatusRoutes from "./imports/status";
+import createImportProcessRoutes from "./imports/process";
+import createImportSupportedTypesRoutes from "./imports/supported-types";
 import createToolsRoutes from "./tools";
 
 /**
@@ -78,7 +81,10 @@ export const ROUTE_FACTORIES = {
     createCollectionsMetadataRoutes(c.app, c.weaviateService),
   collectionsImport: (c: RouteFactoryContext) =>
     createCollectionsImportRoutes(c.app, c.weaviateService),
-  dataImport: (c: RouteFactoryContext) => createDataImportRoutes(c.app, c.weaviateService),
+  importStart: (c: RouteFactoryContext) => createImportStartRoutes(c.app, c.weaviateService),
+  importStatus: (c: RouteFactoryContext) => createImportStatusRoutes(c.app),
+  importProcess: (c: RouteFactoryContext) => createImportProcessRoutes(c.app, c.weaviateService),
+  importSupportedTypes: (c: RouteFactoryContext) => createImportSupportedTypesRoutes(c.app),
   feedback: (c: RouteFactoryContext) => createFeedbackRoutes(c.app, c.weaviateService),
   utilStarters: (c: RouteFactoryContext) => createUtilStarterRoutes(c.app, c.weaviateService),
   utilFollowUps: (c: RouteFactoryContext) => createUtilFollowUpRoutes(c.app, c.weaviateService),
@@ -189,12 +195,10 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
     "POST /api/import/discard",
     "POST /api/import/upload",
   ],
-  dataImport: [
-    "GET /api/import/status/:importId",
-    "GET /api/import/supported-types",
-    "POST /api/import/start",
-    "POST /collections/:user_id/:collectionName/process",
-  ],
+  importStart: ["POST /api/import/start"],
+  importStatus: ["GET /api/import/status/:importId"],
+  importProcess: ["POST /collections/:user_id/:collectionName/process"],
+  importSupportedTypes: ["GET /api/import/supported-types"],
   feedback: [
     "GET /feedback/list",
     "GET /feedback/metadata/:user_id",

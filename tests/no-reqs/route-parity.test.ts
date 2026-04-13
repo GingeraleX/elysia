@@ -82,8 +82,17 @@ type _T13 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["treeConfig"]> ? false : true
 >;
 type _T14 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["tools"]> ? false : true>;
-type _T15 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["dataImport"]> ? false : true
+type _V0 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["importStart"]> ? false : true
+>;
+type _V1 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["importStatus"]> ? false : true
+>;
+type _V2 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["importProcess"]> ? false : true
+>;
+type _V3 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["importSupportedTypes"]> ? false : true
 >;
 type _T16 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["auth"]> ? false : true>;
 type _T17 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["init"]> ? false : true>;

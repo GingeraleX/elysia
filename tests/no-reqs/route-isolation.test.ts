@@ -195,7 +195,8 @@ let dbRoutes: RouteFactory;
 let feedbackRoutes: RouteFactory;
 let presetsRoutes: RouteFactory;
 let auditRoutes: RouteFactory;
-let dataImportRoutes: RouteFactory;
+let importStartRoutes: RouteFactory;
+let importProcessRoutes: RouteFactory;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = SECRET;
@@ -205,7 +206,8 @@ beforeAll(async () => {
   feedbackRoutes = (await import("../../src/routes/feedback")).default;
   presetsRoutes = (await import("../../src/routes/presets")).default;
   auditRoutes = (await import("../../src/routes/audit")).default;
-  dataImportRoutes = (await import("../../src/routes/data-import")).default;
+  importStartRoutes = (await import("../../src/routes/imports/start")).default;
+  importProcessRoutes = (await import("../../src/routes/imports/process")).default;
 });
 
 const originalSecret = process.env.JWT_SECRET;
@@ -696,7 +698,7 @@ describe("POST /api/import/start", () => {
 
   it("🔒 CRITICAL: refuses a guest who names an account", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importStartRoutes, service);
     const res = await start(app, {
       user_id: "user-a",
       collection_name: "Probe",
@@ -711,7 +713,7 @@ describe("POST /api/import/start", () => {
 
   it("🔒 CRITICAL: refuses a member who names another user", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importStartRoutes, service);
     const res = await start(
       app,
       { user_id: "user-b", collection_name: "Probe", data_records: [] },
@@ -723,7 +725,7 @@ describe("POST /api/import/start", () => {
 
   it("🔒 CRITICAL: refuses a body tenant_id that is not the caller's", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importStartRoutes, service);
     const res = await start(
       app,
       { tenant_id: TENANT_B, collection_name: "Probe", data_records: [] },
@@ -736,7 +738,7 @@ describe("POST /api/import/start", () => {
 
   it("🔒 CRITICAL: refuses a write by an unapproved account", async () => {
     const { service } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importStartRoutes, service);
     const res = await start(
       app,
       { tenant_id: TENANT_A, collection_name: "Probe", data_records: [] },
@@ -748,7 +750,7 @@ describe("POST /api/import/start", () => {
 
   it("admits a member on their own tenant, and says so with a 400", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importStartRoutes, service);
     const res = await start(
       app,
       { user_id: "user-a", tenant_id: TENANT_A, collection_name: "Probe", data_records: [] },
@@ -764,7 +766,7 @@ describe("POST /api/import/start", () => {
 
   it("admits a guest in the guest scope", async () => {
     const { service } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importStartRoutes, service);
     const res = await start(app, {
       user_id: "guest-fingerprint",
       collection_name: "Probe",
@@ -776,7 +778,7 @@ describe("POST /api/import/start", () => {
 
   it("lets an OWNER name another user's tenant", async () => {
     const { service } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importStartRoutes, service);
     const res = await start(
       app,
       { user_id: "user-b", tenant_id: TENANT_B, collection_name: "Probe", data_records: [] },
@@ -798,7 +800,7 @@ describe("POST /collections/:user_id/:collectionName/process", () => {
 
   it("🔒 CRITICAL: refuses a guest who names an account", async () => {
     const { service } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importProcessRoutes, service);
     const res = await process(app, "user-a");
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe("tenant_mismatch");
@@ -806,7 +808,7 @@ describe("POST /collections/:user_id/:collectionName/process", () => {
 
   it("🔒 CRITICAL: refuses a member who names another user", async () => {
     const { service } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importProcessRoutes, service);
     const res = await process(app, "user-b", bearer(await token("user-a")));
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe("tenant_mismatch");
@@ -814,7 +816,7 @@ describe("POST /collections/:user_id/:collectionName/process", () => {
 
   it("🔒 CRITICAL: refuses a write by an unapproved account", async () => {
     const { service } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importProcessRoutes, service);
     const res = await process(app, "pending", bearer(await token("pending")));
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe("forbidden");
@@ -822,7 +824,7 @@ describe("POST /collections/:user_id/:collectionName/process", () => {
 
   it("serves a member naming themselves", async () => {
     const { service, calls } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importProcessRoutes, service);
     const res = await process(app, "user-a", bearer(await token("user-a")));
     expect(res.status).toBe(200);
     expect(((await res.json()) as { success: boolean }).success).toBe(true);
@@ -832,7 +834,7 @@ describe("POST /collections/:user_id/:collectionName/process", () => {
 
   it("serves a guest in the guest scope", async () => {
     const { service } = fakeService();
-    const app = appWith(dataImportRoutes, service);
+    const app = appWith(importProcessRoutes, service);
     const res = await process(app, "guest-fingerprint");
     expect(res.status).toBe(200);
     expect(((await res.json()) as { success: boolean }).success).toBe(true);

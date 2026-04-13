@@ -48,21 +48,21 @@ void mock.module("../../src/services/prisma", () => ({
 // compile error here rather than a silent divergence in the double.
 type IngestionDouble = Pick<IngestionManager, "ingestFiles">;
 
-type DataImportFactory = (
+type ImportStartFactory = (
   app: DecoratedApp,
   service: WeaviateService,
   ingestion: IngestionDouble,
 ) => unknown;
 
-let dataImportRoutes: DataImportFactory;
+let importStartRoutes: ImportStartFactory;
 
 const originalFetch = globalThis.fetch;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = SECRET;
   process.env.WEAVIATE_URL = "http://weaviate.test:8080";
-  const module = await import("../../src/routes/data-import");
-  dataImportRoutes = module.default;
+  const module = await import("../../src/routes/imports/start");
+  importStartRoutes = module.default;
 });
 
 // ── the three REST calls the handler makes ──────────────────────────────────
@@ -180,7 +180,7 @@ function harness() {
 }
 
 function mount(app: DecoratedApp, service: unknown, ingestion: IngestionDouble): void {
-  dataImportRoutes(app, service as WeaviateService, ingestion);
+  importStartRoutes(app, service as WeaviateService, ingestion);
 }
 
 function metadataJson(record: Record<string, unknown>): {
