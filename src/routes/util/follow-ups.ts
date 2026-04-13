@@ -22,17 +22,7 @@ export default function createUtilFollowUpRoutes(
         "/util/follow_up_suggestions",
         async ({ body }) => {
           // Resolved outside try so the error fallback below can use localized strings
-          const {
-            user_id,
-            conversation_id,
-            collection_names,
-            locale = "",
-          } = body as {
-            user_id: string;
-            conversation_id: string;
-            collection_names?: string;
-            locale?: string;
-          };
+          const { user_id, conversation_id, collection_names, locale = "" } = body;
 
           // Auxiliary LLM text (suggestions/titles) follows the UI language,
           // unlike chat answers which follow the language of the question.

@@ -18,15 +18,7 @@ export default function createUtilTitleRoutes(
     "/util/title",
     async ({ body, set }) => {
       try {
-        const {
-          messages,
-          user_id,
-          locale = "",
-        } = body as {
-          messages?: { role: string; content: string }[];
-          user_id?: string;
-          locale?: string;
-        };
+        const { messages, user_id, locale = "" } = body;
 
         // Title follows the UI language (see follow_up_suggestions)
         const resolvedLocale = detectLocale(locale);
@@ -83,7 +75,9 @@ export default function createUtilTitleRoutes(
     },
     {
       body: t.Object({
-        messages: t.Array(t.Object({ role: t.String(), content: t.String() })),
+        // Presence is the handler's own 400 ("messages array required"), so the
+        // schema checks the shape of a list that was sent, not that one was.
+        messages: t.Optional(t.Array(t.Object({ role: t.String(), content: t.String() }))),
         model: t.Optional(t.String()),
         user_id: t.Optional(t.String()),
         locale: t.Optional(t.String()),

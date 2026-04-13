@@ -101,17 +101,7 @@ export default function createUtilStarterRoutes(
       .post(
         "/util/starters",
         async ({ body }) => {
-          const {
-            user_id,
-            collection_names,
-            locale = "",
-            refresh = false,
-          } = body as {
-            user_id: string;
-            collection_names?: string;
-            locale?: string;
-            refresh?: boolean;
-          };
+          const { user_id, collection_names, locale = "", refresh = false } = body;
 
           const resolvedLocale = detectLocale(locale);
           const wsMsg = getMessages(resolvedLocale);

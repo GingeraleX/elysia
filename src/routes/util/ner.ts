@@ -153,8 +153,8 @@ export default function createUtilNerRoutes(app: DecoratedApp) {
         "/util/ner",
         ({ body }) => {
           try {
-            const { text } = body as { text: string };
-            const { entity_spans, noun_spans } = runNer(text ?? "");
+            const { text } = body;
+            const { entity_spans, noun_spans } = runNer(text);
             return { text, entity_spans, noun_spans, error: "" };
           } catch (error) {
             return { text: "", entity_spans: [], noun_spans: [], error: String(error) };

@@ -6,6 +6,7 @@
  */
 import type { DecoratedApp } from "../../app/base";
 import { STATUS_BY_CODE } from "../../http/errors";
+import { asJsonObject } from "../../http/json-object";
 import { LOCAL_ROUTER_BASE_URL } from "../../services/model-registry";
 
 export default function createUtilDebugRoutes(app: DecoratedApp) {
@@ -25,7 +26,18 @@ export default function createUtilDebugRoutes(app: DecoratedApp) {
             return { error: "Unauthorized", timestamp: new Date().toISOString() };
           }
 
-          const context = (body as { context?: unknown })?.context ?? null;
+          // The context is caller-chosen keys echoed back, so it is checked as an
+          // object: a schema would have reshaped an array into index keys instead
+          // of telling the caller its body was wrong.
+          const payload = asJsonObject(body ?? {});
+          if (!payload) {
+            set.status = 422;
+            return {
+              error: "Request body must be a JSON object",
+              timestamp: new Date().toISOString(),
+            };
+          }
+          const context = payload.context ?? null;
           return {
             timestamp: new Date().toISOString(),
             env: {
