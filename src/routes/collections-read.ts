@@ -12,11 +12,27 @@
  * answers, and every route below asks it before touching a collection name.
  */
 import type { DecoratedApp } from "../app/base";
+import { t } from "elysia";
 import type { CollectionReadPort, TenantPort } from "./route-deps";
 import { createCollectionGuards } from "./collections-guards";
 import { denialResponse } from "../services/caller-scope";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+
+/**
+ * A page request for one collection. Every field is optional and the handler
+ * supplies the defaults: the frontend sends all of them, but a caller that sends
+ * none still reads the first page instead of failing.
+ */
+const VIEW_BODY = t.Object({
+  page_size: t.Optional(t.Number()),
+  page_number: t.Optional(t.Number()),
+  query: t.Optional(t.String()),
+  sort_on: t.Optional(t.String()),
+  ascending: t.Optional(t.Boolean()),
+  // The filter tree is passed through to the query builder, which validates it.
+  filter_config: t.Optional(t.Unknown()),
+});
 
 // Mapping types from the reference backend (elysia/util/return_types.py)
 // fields is Record<string,string> (role → default label) so Object.keys() works in the frontend editor.
@@ -218,57 +234,56 @@ export default function createCollectionsReadRoutes(
     // VIEW PAGINATED COLLECTION (matches reference /{user_id}/view/{collection_name})
     // ============================================
 
-    .post("/collections/:user_id/view/:collection_name", async ({ params, body, headers, set }) => {
-      try {
-        const { user_id, collection_name } = params;
-        const scoped = await callerScope(headers, user_id);
-        if (!scoped.ok) return denialResponse(scoped.denial);
-        const {
-          page_size = 20,
-          page_number = 1,
-          query = "",
-          sort_on = "",
-          ascending = true,
-          filter_config,
-        } = (body as {
-          page_size?: number;
-          page_number?: number;
-          query?: string;
-          sort_on?: string;
-          ascending?: boolean;
-          filter_config?: unknown;
-        }) || {};
+    .post(
+      "/collections/:user_id/view/:collection_name",
+      async ({ params, body, headers, set }) => {
+        try {
+          const { user_id, collection_name } = params;
+          const scoped = await callerScope(headers, user_id);
+          if (!scoped.ok) return denialResponse(scoped.denial);
+          const {
+            page_size = 20,
+            page_number = 1,
+            query = "",
+            sort_on = "",
+            ascending = true,
+            filter_config,
+          } = body ?? {};
 
-        logInfo(`\n📄 VIEW COLLECTION: ${collection_name} (user=${user_id}, page=${page_number})`);
+          logInfo(
+            `\n📄 VIEW COLLECTION: ${collection_name} (user=${user_id}, page=${page_number})`,
+          );
 
-        // The scope already decided which tenant this caller may read: their
-        // own, or the showcase tenant when they are a guest. The collection has
-        // to be registered there — a name from another tenant is a 404, which
-        // is also what a name that does not exist gets.
-        if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
-          set.status = STATUS_BY_CODE.not_found;
-          return { properties: [], items: [], error: "Collection not found" };
+          // The scope already decided which tenant this caller may read: their
+          // own, or the showcase tenant when they are a guest. The collection has
+          // to be registered there — a name from another tenant is a 404, which
+          // is also what a name that does not exist gets.
+          if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
+            set.status = STATUS_BY_CODE.not_found;
+            return { properties: [], items: [], error: "Collection not found" };
+          }
+
+          // Fetch paginated data from the named Weaviate collection
+          const result = await weaviateService.getPaginatedCollectionData({
+            collection_name,
+            page_size,
+            page_number,
+            query,
+            sort_on,
+            ascending,
+            filter_config,
+          });
+
+          return { properties: result.properties, items: result.items, error: "" };
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          console.error("❌ Error viewing collection:", msg);
+          set.status = STATUS_BY_CODE.internal;
+          return { properties: [], items: [], error: msg };
         }
-
-        // Fetch paginated data from the named Weaviate collection
-        const result = await weaviateService.getPaginatedCollectionData({
-          collection_name,
-          page_size,
-          page_number,
-          query,
-          sort_on,
-          ascending,
-          filter_config,
-        });
-
-        return { properties: result.properties, items: result.items, error: "" };
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        console.error("❌ Error viewing collection:", msg);
-        set.status = STATUS_BY_CODE.internal;
-        return { properties: [], items: [], error: msg };
-      }
-    })
+      },
+      { body: t.Optional(VIEW_BODY) },
+    )
 
     // ============================================
     // GET SINGLE OBJECT

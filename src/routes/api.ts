@@ -65,6 +65,34 @@ const STACK_MODE_BODY = t.Object({
   force: t.Optional(t.Boolean()),
 });
 
+/**
+ * `/api/custom/plan-stack` needs a GPU size to plan against; every slot is
+ * optional because the caller may plan for a stack it has not configured yet.
+ */
+const PLAN_STACK_BODY = t.Object({
+  flash: t.Optional(t.String()),
+  brain: t.Optional(t.String()),
+  ocr: t.Optional(t.String()),
+  flash_ctx: t.Optional(t.Number()),
+  brain_ctx: t.Optional(t.Number()),
+  ocr_ctx: t.Optional(t.Number()),
+  gpu_gb: t.Number(),
+  safety_pct: t.Optional(t.Number()),
+  stack_mode: t.Optional(t.String()),
+});
+
+const APPLY_MODEL_CONFIG_BODY = t.Object({
+  flash: t.Optional(t.String()),
+  brain: t.Optional(t.String()),
+  ocr: t.Optional(t.String()),
+  flash_temperature: t.Optional(t.Number()),
+  brain_temperature: t.Optional(t.Number()),
+  ocr_temperature: t.Optional(t.Number()),
+  flash_ctx: t.Optional(t.Number()),
+  brain_ctx: t.Optional(t.Number()),
+  ocr_ctx: t.Optional(t.Number()),
+});
+
 /** Host of a provider's endpoint — "" for providers without a fixed URL (azure). */
 function providerHost(provider: string): string {
   const url = PROVIDER_URLS[provider];
@@ -845,112 +873,100 @@ export const createApiRoutes = (
   // Pure computation — returns PlanResult (fits, perSlot, remediations). No spawning.
   // Called by the frontend ModelMemoryBar on every dropdown/ctx change (debounced).
   // When stack_mode is provided, slots not active in that mode are excluded from the plan.
-  const stackPlan = swapSlot.post("/api/custom/plan-stack", ({ body }) => {
-    const { flash, brain, ocr, flash_ctx, brain_ctx, ocr_ctx, gpu_gb, safety_pct, stack_mode } =
-      body as {
-        flash?: string;
-        brain?: string;
-        ocr?: string;
-        flash_ctx?: number;
-        brain_ctx?: number;
-        ocr_ctx?: number;
-        gpu_gb: number;
-        safety_pct?: number;
-        stack_mode?: string;
-      };
+  const stackPlan = swapSlot.post(
+    "/api/custom/plan-stack",
+    ({ body }) => {
+      const { flash, brain, ocr, flash_ctx, brain_ctx, ocr_ctx, gpu_gb, safety_pct, stack_mode } =
+        body;
 
-    // ── Stack-mode slot filter ──────────────────────────────────────────
-    // Only include slots that are actually active in the current stack mode.
-    // This prevents the VRAM bar from showing OCR weight in conversation mode, etc.
-    //
-    // Stack mode → active slots:
-    //   conversation    : flash + brain
-    //   flash           : flash only
-    //   ingestion       : flash + ocr
-    //   ingestion-full  : flash + brain + ocr
-    //   ocr-solo        : ocr only
-    //   big_brain       : brain only (Qwen3-VL-32B)
-    //
-    // When stack_mode is not provided (legacy callers), include all slots.
-    let useFlash = flash;
-    let useBrain = brain;
-    let useOcr = ocr;
+      // ── Stack-mode slot filter ──────────────────────────────────────────
+      // Only include slots that are actually active in the current stack mode.
+      // This prevents the VRAM bar from showing OCR weight in conversation mode, etc.
+      //
+      // Stack mode → active slots:
+      //   conversation    : flash + brain
+      //   flash           : flash only
+      //   ingestion       : flash + ocr
+      //   ingestion-full  : flash + brain + ocr
+      //   ocr-solo        : ocr only
+      //   big_brain       : brain only (Qwen3-VL-32B)
+      //
+      // When stack_mode is not provided (legacy callers), include all slots.
+      let useFlash = flash;
+      let useBrain = brain;
+      let useOcr = ocr;
 
-    if (stack_mode) {
-      const mode = stack_mode.toLowerCase();
-      if (mode === "conversation") {
-        useOcr = undefined; // no OCR in conversation mode
-      } else if (mode === "flash") {
-        useBrain = undefined; // flash-only
-        useOcr = undefined;
-      } else if (mode === "ingestion") {
-        useBrain = undefined; // no Brain in ingestion mode
-      } else if (mode === "ocr-solo") {
-        useFlash = undefined; // OCR only
-        useBrain = undefined;
-      } else if (mode === "big_brain") {
-        useFlash = undefined; // Brain only (large model)
-        useOcr = undefined;
+      if (stack_mode) {
+        const mode = stack_mode.toLowerCase();
+        if (mode === "conversation") {
+          useOcr = undefined; // no OCR in conversation mode
+        } else if (mode === "flash") {
+          useBrain = undefined; // flash-only
+          useOcr = undefined;
+        } else if (mode === "ingestion") {
+          useBrain = undefined; // no Brain in ingestion mode
+        } else if (mode === "ocr-solo") {
+          useFlash = undefined; // OCR only
+          useBrain = undefined;
+        } else if (mode === "big_brain") {
+          useFlash = undefined; // Brain only (large model)
+          useOcr = undefined;
+        }
+        // "ingestion-full" → all three slots → no filtering needed
       }
-      // "ingestion-full" → all three slots → no filtering needed
-    }
 
-    const result = planStack({
-      flash: useFlash ? { model: useFlash, ctx: flash_ctx } : undefined,
-      brain: useBrain ? { model: useBrain, ctx: brain_ctx } : undefined,
-      ocr: useOcr ? { model: useOcr, ctx: ocr_ctx } : undefined,
-      gpuGb: gpu_gb || 24,
-      safetyPct: safety_pct,
-    });
+      const result = planStack({
+        flash: useFlash ? { model: useFlash, ctx: flash_ctx } : undefined,
+        brain: useBrain ? { model: useBrain, ctx: brain_ctx } : undefined,
+        ocr: useOcr ? { model: useOcr, ctx: ocr_ctx } : undefined,
+        gpuGb: gpu_gb || 24,
+        safetyPct: safety_pct,
+      });
 
-    return { success: true, stack_mode: stack_mode || "all", ...result };
-  });
+      return { success: true, stack_mode: stack_mode || "all", ...result };
+    },
+    { body: PLAN_STACK_BODY },
+  );
 
   // POST /api/custom/apply-model-config  { flash?, brain?, ocr? }
   // Called automatically by the config-save hook (POST /user/config) and can also
   // be called directly from the frontend when a model dropdown changes in local mode.
   // Resolves aliases → GGUFs, skips unchanged slots, calls swap_slot.sh only for
   // slots that actually changed, and persists the new choices to env.local.
-  const applyConfig = stackPlan.post("/api/custom/apply-model-config", async ({ body, set }) => {
-    if (runtime.processingMode !== "local") {
-      set.status = STATUS_BY_CODE.invalid_input;
-      return { success: false, error: "apply-model-config is only meaningful in local mode" };
-    }
-    const {
-      flash,
-      brain,
-      ocr,
-      flash_temperature,
-      brain_temperature,
-      ocr_temperature,
-      flash_ctx,
-      brain_ctx,
-      ocr_ctx,
-    } = body as {
-      flash?: string;
-      brain?: string;
-      ocr?: string;
-      flash_temperature?: number;
-      brain_temperature?: number;
-      ocr_temperature?: number;
-      flash_ctx?: number;
-      brain_ctx?: number;
-      ocr_ctx?: number;
-    };
-    const swaps = await applyModelConfig(runtime, {
-      flash,
-      brain,
-      ocr,
-      flashTemp: flash_temperature,
-      brainTemp: brain_temperature,
-      ocrTemp: ocr_temperature,
-      flashCtx: flash_ctx,
-      brainCtx: brain_ctx,
-      ocrCtx: ocr_ctx,
-    });
-    const anySpawned = swaps.some((s) => s.spawned);
-    return { success: true, spawned: anySpawned, swaps };
-  });
+  const applyConfig = stackPlan.post(
+    "/api/custom/apply-model-config",
+    async ({ body, set }) => {
+      if (runtime.processingMode !== "local") {
+        set.status = STATUS_BY_CODE.invalid_input;
+        return { success: false, error: "apply-model-config is only meaningful in local mode" };
+      }
+      const {
+        flash,
+        brain,
+        ocr,
+        flash_temperature,
+        brain_temperature,
+        ocr_temperature,
+        flash_ctx,
+        brain_ctx,
+        ocr_ctx,
+      } = body;
+      const swaps = await applyModelConfig(runtime, {
+        flash,
+        brain,
+        ocr,
+        flashTemp: flash_temperature,
+        brainTemp: brain_temperature,
+        ocrTemp: ocr_temperature,
+        flashCtx: flash_ctx,
+        brainCtx: brain_ctx,
+        ocrCtx: ocr_ctx,
+      });
+      const anySpawned = swaps.some((s) => s.spawned);
+      return { success: true, spawned: anySpawned, swaps };
+    },
+    { body: APPLY_MODEL_CONFIG_BODY },
+  );
 
   // DELETE /api/custom/delete/:collection_name
   // Mirrors remote/features/delete_collection.py
