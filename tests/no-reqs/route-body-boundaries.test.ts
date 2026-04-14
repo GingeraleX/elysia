@@ -7,7 +7,7 @@ import createImportStartRoutes from "../../src/routes/imports/start";
 import createImportProcessRoutes from "../../src/routes/imports/process";
 import createCollectionsReadRoutes from "../../src/routes/collections-read";
 import createCollectionsMetadataRoutes from "../../src/routes/collections-metadata";
-import { createApiRoutes } from "../../src/routes/api";
+import { createApiModelRoutes } from "../../src/routes/api/model-library";
 
 /**
  * The four bodies that were still asserted rather than validated, after the
@@ -58,7 +58,7 @@ function app() {
   // anything: this suite must not touch the GPU stack.
   const runtime = new RuntimeState();
   runtime.setProcessingMode("cloud");
-  return createApiRoutes(base, service(), runtime);
+  return createApiModelRoutes(base, runtime);
 }
 
 const post = (path: string, body: unknown) =>

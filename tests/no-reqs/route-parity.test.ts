@@ -67,7 +67,11 @@ type _T8 = Assert<
 type _T9 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["systemConfig"]> ? false : true
 >;
-type _T10 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["api"]> ? false : true>;
+type _W0 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["apiRuntime"]> ? false : true>;
+type _W1 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["apiModels"]> ? false : true>;
+type _W2 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["apiDeployment"]> ? false : true
+>;
 type _T11 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["utilStarters"]> ? false : true
 >;
@@ -123,6 +127,43 @@ type _T23 = Assert<
 type AppRouteRoots = keyof App["~Routes"];
 type _Root = Assert<"auth" extends AppRouteRoots ? true : false>;
 type _RootWs = Assert<"ws" extends AppRouteRoots ? true : false>;
+
+/**
+ * The control plane, path by path, against the type Eden reads.
+ *
+ * `~Routes` is a tree keyed by path segment and then by method, so each line
+ * below is a real membership test: if a route stops being chained in its module,
+ * or a module's literals stop reaching `MergedRoutes`, the key disappears and
+ * this stops compiling. It is not a tautology — the list is written by hand
+ * while `App` is derived from the factories — and it covers the twelve entries
+ * the split had to preserve across three new groups (ten `/api/custom` paths,
+ * `stack-mode` counted once per verb, and `default_config` beside them).
+ */
+type ControlPlanePaths =
+  | "agent-health"
+  | "apply-model-config"
+  | "delete"
+  | "mode-status"
+  | "model-catalog"
+  | "model-status"
+  | "plan-stack"
+  | "stack-mode"
+  | "swap-slot-model"
+  | "toggle-mode";
+type ControlPlaneCustom = keyof App["~Routes"]["api"]["custom"];
+type _ControlPlane = Assert<ControlPlanePaths extends ControlPlaneCustom ? true : false>;
+
+/** The one path whose two verbs are both part of the twelve. */
+type StackModeVerbs = keyof App["~Routes"]["api"]["custom"]["stack-mode"];
+type _StackModeGet = Assert<"get" extends StackModeVerbs ? true : false>;
+type _StackModePost = Assert<"post" extends StackModeVerbs ? true : false>;
+
+/** The path parameter survives the split as a segment, not as part of the name. */
+type DeleteSegments = keyof App["~Routes"]["api"]["custom"]["delete"];
+type _DeleteParam = Assert<":collection_name" extends DeleteSegments ? true : false>;
+
+type DefaultConfigVerbs = keyof App["~Routes"]["api"]["default_config"];
+type _DefaultConfigPost = Assert<"post" extends DefaultConfigVerbs ? true : false>;
 
 /** The boot smoke's source of truth: what a real app object carries. */
 const app = createApp();

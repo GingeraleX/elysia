@@ -19,7 +19,9 @@ import { createAdminUsersRoutes } from "./admin-users";
 import { createModelCatalogRoutes } from "./model-catalog";
 import { createDiagnosticsRoutes } from "./diagnostics";
 import createSystemConfigRoutes from "./system-config";
-import { createApiRoutes } from "./api";
+import { createApiRuntimeRoutes } from "./api/runtime-control";
+import { createApiModelRoutes } from "./api/model-library";
+import { createApiDeploymentRoutes } from "./api/deployment";
 import createUtilStarterRoutes from "./util/starters";
 import createUtilFollowUpRoutes from "./util/follow-ups";
 import createUtilNerRoutes from "./util/ner";
@@ -93,7 +95,10 @@ export const ROUTE_FACTORIES = {
   utilDebug: (c: RouteFactoryContext) => createUtilDebugRoutes(c.app),
   tools: (c: RouteFactoryContext) => createToolsRoutes(c.app),
   diagnostics: (c: RouteFactoryContext) => createDiagnosticsRoutes(c.app, c.weaviateService),
-  api: (c: RouteFactoryContext) => createApiRoutes(c.app, c.weaviateService, c.runtime),
+  apiRuntime: (c: RouteFactoryContext) => createApiRuntimeRoutes(c.app, c.runtime),
+  apiModels: (c: RouteFactoryContext) => createApiModelRoutes(c.app, c.runtime),
+  apiDeployment: (c: RouteFactoryContext) =>
+    createApiDeploymentRoutes(c.app, c.weaviateService, c.runtime),
   treeConfig: (c: RouteFactoryContext) => createTreeConfigRoutes(c.app, c.weaviateService),
   db: (c: RouteFactoryContext) => createDbRoutes(c.app, c.weaviateService),
   audit: (c: RouteFactoryContext) => createAuditRoutes(c.app, c.weaviateService),
@@ -222,20 +227,21 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
     "POST /admin/conversations/repair",
     "POST /admin/conversations/wipe",
   ],
-  api: [
-    "DELETE /api/custom/delete/:collection_name",
+  apiRuntime: [
     "GET /api/custom/agent-health",
     "GET /api/custom/mode-status",
+    "GET /api/custom/stack-mode",
+    "POST /api/custom/stack-mode",
+    "POST /api/custom/toggle-mode",
+  ],
+  apiModels: [
     "GET /api/custom/model-catalog",
     "GET /api/custom/model-status",
-    "GET /api/custom/stack-mode",
     "POST /api/custom/apply-model-config",
     "POST /api/custom/plan-stack",
-    "POST /api/custom/stack-mode",
     "POST /api/custom/swap-slot-model",
-    "POST /api/custom/toggle-mode",
-    "POST /api/default_config",
   ],
+  apiDeployment: ["DELETE /api/custom/delete/:collection_name", "POST /api/default_config"],
   treeConfig: [
     "GET /tree/config/:user_id/:conversation_id",
     "POST /tree/config/:user_id/:conversation_id",
