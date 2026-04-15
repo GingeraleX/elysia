@@ -6,7 +6,7 @@
  * object — plus an `initSlotState()` call at module scope, which meant importing
  * the route module read a file from disk. Worse, the values were imported
  * *backwards*: `services/chat-turn.ts`, `services/pipeline/route-stage.ts` and
- * `ws/process-collection-handler.ts` all reached into `routes/api` for them, so
+ * `ws/process-collection/` all reached into `routes/api` for them, so
  * the service layer depended on a route module.
  *
  * It is a class now, owned by whoever builds the application and handed to the

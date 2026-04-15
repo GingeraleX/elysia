@@ -6,7 +6,7 @@ import { createInitRoutes } from "./init";
 import { createUserConfigRoutes } from "./user-config";
 import { createPublicDiagnosticRoutes } from "./public-diagnostics";
 import { createQuerySocketRoutes } from "../ws/query-handler";
-import { createProcessCollectionSocketRoutes } from "../ws/process-collection-handler";
+import { createProcessCollectionSocketRoutes } from "../ws/process-collection/lifecycle";
 import createCollectionsReadRoutes from "./collections-read";
 import createCollectionsMetadataRoutes from "./collections-metadata";
 import createCollectionsImportRoutes from "./collections-import";

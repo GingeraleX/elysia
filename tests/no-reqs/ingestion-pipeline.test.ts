@@ -1,7 +1,7 @@
 /**
  * Stage tests for the ingestion pipeline seam.
  *
- * The stages these cover used to be inline in `ws/process-collection-handler.ts`,
+ * The stages these cover used to be inline in the ingestion websocket handler,
  * where exercising them meant a live Weaviate and a live embedding model. The
  * only things they touch now are the two callbacks the caller injects, so the
  * tests are fakes and nothing else: no network, no model, no database.

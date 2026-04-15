@@ -3,7 +3,7 @@
  *
  * This is the state that used to be two module-level `let`s and a mutable
  * object in `routes/api.ts`, which made `services/chat-turn.ts`,
- * `services/pipeline/route-stage.ts` and `ws/process-collection-handler.ts`
+ * `services/pipeline/route-stage.ts` and `ws/process-collection/`
  * import a route module to read it. It is a class now, so the rules it encodes
  * can be stated here instead of inferred from whichever import happened to run
  * first.
