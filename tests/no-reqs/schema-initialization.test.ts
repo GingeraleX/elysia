@@ -277,6 +277,23 @@ describe("initializeSchema", () => {
     expect(inserted[149].id).toBe("uuid-149");
   });
 
+  it("routes readiness through the connection module", async () => {
+    // The readiness loop moved to weaviate/connection.ts; this is the wiring
+    // proof that the service still calls it instead of talking to Weaviate
+    // itself. One attempt and no delay, so the failure is immediate.
+    const readyStub = globalThis.fetch;
+    globalThis.fetch = (async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response("down", { status: 503 })) as typeof fetch;
+    try {
+      const service = new WeaviateService("http://weaviate.test:8080");
+      await expect(service.waitForWeaviate(1, 0)).rejects.toThrow(
+        "Weaviate did not become ready after 1 attempts (0ms)",
+      );
+    } finally {
+      globalThis.fetch = readyStub;
+    }
+  });
+
   it("treats a missing class as a create, not a rebuild", async () => {
     // Everything except Tenant, which is therefore created rather than migrated.
     classes = upToDateExcept();

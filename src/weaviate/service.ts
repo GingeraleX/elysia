@@ -5,7 +5,7 @@
 
 import { Filters } from "weaviate-client";
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
-import { connectWeaviateV3, probeWeaviateGrpc } from "./client-v3";
+import { WeaviateConnection, resolveWeaviateUrl } from "./connection";
 import { WEAVIATE_CLASSES } from "./schemas";
 import type { ClassDefinition, ClassProperty } from "./schemas";
 import { asBoolean, asIsoString, asNumber, asRow, asString } from "./graphql-result";
@@ -314,7 +314,8 @@ export interface DocumentConfig {
 }
 
 export class WeaviateService {
-  private weaviateUrl: string;
+  /** Transport: the url, the one cached client, and readiness. */
+  private readonly connection: WeaviateConnection;
   /** Guests whose showcase rows are being written right now (two tabs, one seed). */
   private showcaseSeeding = new Set<string>();
   /** Tenant aggregate, behind one narrow port. */
@@ -325,13 +326,7 @@ export class WeaviateService {
   private readonly collections: CollectionRepository;
 
   constructor(weaviateUrl?: string) {
-    // Prefer explicit arg, then WEAVIATE_URL env, then WEAVIATE_HOST env, then fallback
-    this.weaviateUrl =
-      weaviateUrl ??
-      process.env.WEAVIATE_URL ??
-      (process.env.WEAVIATE_HOST
-        ? `http://${process.env.WEAVIATE_HOST}:${process.env.WEAVIATE_PORT ?? "8080"}`
-        : "http://localhost:8080");
+    this.connection = new WeaviateConnection({ url: resolveWeaviateUrl(weaviateUrl) });
 
     this.tenants = new TenantRepository({
       v3: () => this.v3(),
@@ -358,22 +353,8 @@ export class WeaviateService {
     return this.v3();
   }
 
-  /**
-   * The v3 client, connected on first use.
-   *
-   * Construction stays synchronous because the app builds this service at module
-   * scope, so the connection is opened by whoever needs it first. The promise is
-   * cached rather than the client, so two concurrent first callers cannot open two
-   * connections; a rejected attempt clears the cache so the next call retries.
-   */
-  private v3Connection: Promise<V3Client> | null = null;
-
   private v3(): Promise<V3Client> {
-    this.v3Connection ??= connectWeaviateV3().catch((error: unknown) => {
-      this.v3Connection = null;
-      throw error;
-    });
-    return this.v3Connection;
+    return this.connection.client();
   }
 
   /**
@@ -381,50 +362,7 @@ export class WeaviateService {
    * Polls the health endpoint until Weaviate is ready
    */
   async waitForWeaviate(maxAttempts: number = 30, delayMs: number = 1000): Promise<void> {
-    logInfo("🔄 Waiting for Weaviate to be ready...");
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      // HTTP readiness is the retryable condition; gRPC reachability is not. The
-      // probe below has to sit OUTSIDE this try/catch, or its throw is swallowed as
-      // "not ready yet" and retried for the full minute before reporting a timeout
-      // that names the wrong cause.
-      let httpReady: boolean;
-      try {
-        const response = await fetch(`${this.weaviateUrl}/v1/.well-known/ready`);
-        httpReady = response.ok;
-      } catch {
-        httpReady = false;
-      }
-
-      if (httpReady) {
-        logInfo(`✅ Weaviate is ready (attempt ${attempt}/${maxAttempts})`);
-        // The data layer speaks gRPC, and connectToCustom() performs an eager gRPC
-        // health check, so the channel has to be reachable before any call —
-        // including REST-shaped ones — can run. This is a hard requirement since
-        // the v2 client was removed: a closed 50051 is a total data-layer outage,
-        // and failing here names the fix instead of surfacing as a hang or a
-        // connection error inside whichever call happens to be first.
-        const grpc = await probeWeaviateGrpc();
-        if (!grpc.ready) {
-          throw new Error(
-            `Weaviate gRPC is unreachable at ${this.weaviateUrl} (${grpc.error ?? "unknown error"}). ` +
-              `Every data path uses gRPC: expose the port (default 50051) or set ` +
-              `WEAVIATE_GRPC_HOST / WEAVIATE_GRPC_PORT / WEAVIATE_GRPC_SECURE.`,
-          );
-        }
-        logInfo("✅ Weaviate gRPC reachable");
-        return;
-      }
-
-      if (attempt % 5 === 0) {
-        logInfo(`⏳ Still waiting for Weaviate... (${attempt}/${maxAttempts})`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-
-    throw new Error(
-      `Weaviate did not become ready after ${maxAttempts} attempts (${maxAttempts * delayMs}ms)`,
-    );
+    await this.connection.waitForReady(maxAttempts, delayMs);
   }
 
   /**
