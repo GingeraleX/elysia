@@ -6,8 +6,9 @@
 import { Filters } from "weaviate-client";
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
 import { WeaviateConnection, resolveWeaviateUrl } from "./connection";
-import { WEAVIATE_CLASSES } from "./schemas";
-import type { ClassDefinition, ClassProperty } from "./schemas";
+import { errorMessage } from "./errors";
+import type { ClassDefinition } from "./schemas";
+import { initializeSchema } from "./schema-pass";
 import { asBoolean, asIsoString, asNumber, asRow, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
 import type { BackendConfig, FrontendConfig, Settings } from "../config/defaults";
@@ -31,12 +32,6 @@ import { TenantRepository } from "./tenant-repository";
 
 /** Real accounts have UUID ids; guests and the fixture owner are 32-hex device ids. */
 
-/** Lower-cased message of an unknown thrown value, for retry classification. */
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message.toLowerCase();
-  return String(error ?? "").toLowerCase();
-}
-
 // ─── Weaviate row / result shapes ────────────────────────────────────────────
 // These interfaces describe the runtime shapes the service reads. The typed
 // client keys its results off a property generic, but these rows span several
@@ -50,52 +45,19 @@ interface WeaviateAdditional {
   score?: number;
 }
 
-/** A property definition inside a Weaviate class schema. */
-export interface SchemaProperty {
-  name: string;
-  dataType?: string | string[];
-  tokenization?: string;
-  description?: string;
-  [key: string]: unknown;
-}
-
-/**
- * A class as `collections.listAll()` describes it.
- *
- * v3 names the class `name` and hands the properties back as an array. The v2
- * getter returned the same data under `class`, typed `any`, so this used to be a
- * pair of asserted shapes (`SchemaClass` with both keys, plus a `SchemaResponse`
- * envelope) that the adapter below satisfied. The typed query removes both.
- */
-export interface SchemaCollectionInfo {
-  name: string;
-  description?: string;
-  properties?: SchemaProperty[];
-}
-
 /** A class definition declared in WEAVIATE_CLASSES. */
 // Moved to ./schemas.ts, where the table that satisfies it lives; re-exported so
 // existing importers keep one entry point.
 export type { ClassDefinition };
 
-/**
- * Properties of an exported object.
- *
- * The collection is opened as Collection<ExportableProperties> rather than the
- * client's default `undefined` generic, so the value read out of fetchObjects is
- * exactly the value data.insert() accepts on the way back in — no cast, and the
- * two sides cannot drift apart.
- */
-type ExportableProperties = Record<string, WeaviateField>;
-
 /** Rows as the v3 collection API returns them: fields are read through coercions. */
 type Row = Record<string, WeaviateField>;
 
-/** An exported object: v3 names the identifier `uuid`. */
-interface ExportedObject {
-  uuid: string;
-  properties: ExportableProperties;
-}
+/**
+ * The schema pass owns the class-shape types it reads. Re-exported here so
+ * `service.ts` stays the entry point importers already use.
+ */
+export type { SchemaCollectionInfo, SchemaProperty } from "./schema-pass";
 
 /** A data object row read back from a GraphQL Get. */
 export interface WeaviateDataObject {
@@ -375,194 +337,10 @@ export class WeaviateService {
    * it cannot be altered on an existing property.
    */
   async initializeSchema(): Promise<void> {
-    logInfo("\n📊 INITIALIZING WEAVIATE SCHEMA");
-    logInfo("=".repeat(60));
-
-    try {
-      await this.waitForWeaviate();
-    } catch (error) {
-      console.error("❌ Weaviate health check failed:", error);
-      throw error;
-    }
-
-    const getSchemaWithRetry = async (maxRetries = 5): Promise<readonly SchemaCollectionInfo[]> => {
-      for (let attempt = 1; attempt <= maxRetries; attempt++) {
-        try {
-          // Phase 4f: read the schema through v3, which returns typed collection
-          // configs — the v2 getter returned `any` and the caller asserted a shape.
-          return await (await this.v3()).collections.listAll();
-        } catch (error: unknown) {
-          const errorStr = errorMessage(error);
-          const isLeaderError = errorStr.includes("leader not found");
-          const isConnectionError =
-            errorStr.includes("econnreset") ||
-            errorStr.includes("socket") ||
-            errorStr.includes("connection");
-          if ((isLeaderError || isConnectionError) && attempt < maxRetries) {
-            const backoffMs = Math.pow(2, attempt - 1) * 500;
-            logInfo(
-              `⚠️  ${isLeaderError ? "Leader not found" : "Connection reset"} (attempt ${attempt}/${maxRetries}), retrying in ${backoffMs}ms...`,
-            );
-            await new Promise((resolve) => setTimeout(resolve, backoffMs));
-            continue;
-          }
-          throw error;
-        }
-      }
-      throw new Error("Max schema retries exceeded");
-    };
-
-    // Helper: check if any filterable text prop is missing tokenization:"field"
-    const needsTokenizationFix = (
-      existingClass: SchemaCollectionInfo,
-      desiredProps: readonly ClassProperty[],
-    ): boolean => {
-      const existingPropMap: Record<string, SchemaProperty> = {};
-      for (const p of existingClass.properties || []) {
-        existingPropMap[p.name] = p;
-      }
-      for (const desired of desiredProps) {
-        if (!Array.isArray(desired.dataType) || !desired.dataType.includes("text")) continue;
-        if (desired.tokenization !== "field") continue; // only care about field-tokenized props
-        const existing = existingPropMap[desired.name];
-        if (!existing) continue; // missing props handled separately
-        if (existing.tokenization !== "field") {
-          return true; // mismatch — needs recreation
-        }
-      }
-      return false;
-    };
-
-    // Helper: export all objects from a class (paginated)
-    const exportObjects = async (className: string): Promise<ExportedObject[]> => {
-      const objects: ExportedObject[] = [];
-      const collection = (await this.v3()).collections.get<ExportableProperties>(className);
-      let after: string | undefined;
-      for (;;) {
-        try {
-          const page = await collection.query.fetchObjects({
-            limit: 100,
-            ...(after ? { after } : {}),
-          });
-          if (page.objects.length === 0) break;
-          objects.push(...page.objects);
-          after = page.objects[page.objects.length - 1].uuid;
-          if (page.objects.length < 100) break;
-        } catch {
-          break;
-        }
-      }
-      return objects;
-    };
-
-    // Helper: re-import exported objects into a (just recreated) class
-    const reimportObjects = async (className: string, objects: ExportedObject[]): Promise<void> => {
-      if (objects.length === 0) return;
-      // batch in groups of 50
-      for (let i = 0; i < objects.length; i += 50) {
-        const batch = objects.slice(i, i + 50);
-        for (const obj of batch) {
-          try {
-            await (await this.v3()).collections.get<ExportableProperties>(className).data.insert({
-              id: obj.uuid, // preserve original Weaviate ID
-              properties: obj.properties,
-            });
-          } catch (e: unknown) {
-            console.warn(
-              `  ⚠️  Re-import failed for ${className}/${obj.uuid}: ${e instanceof Error ? e.message : String(e)}`,
-            );
-          }
-        }
-      }
-    };
-
-    try {
-      const existingClasses = await getSchemaWithRetry();
-      const existingClassMap: Record<string, SchemaCollectionInfo> = {};
-      for (const cls of existingClasses) {
-        existingClassMap[cls.name] = cls;
-      }
-
-      for (const [, classConfig] of Object.entries(WEAVIATE_CLASSES)) {
-        const className = classConfig.name;
-        const desiredProps = classConfig.properties;
-        const existingClass = existingClassMap[className];
-
-        if (!existingClass) {
-          // Fresh create
-          logInfo(`→ Creating ${className}...`);
-          // createFromSchema takes the same REST class definition the v2 creator took,
-          // so vectorizer/index type and per-property tokenization keep their meaning.
-          await (
-            await this.v3()
-          ).collections.createFromSchema({
-            class: className,
-            description: classConfig.description,
-            vectorizer: "none",
-            vectorIndexType: classConfig.vectorIndexType || "hnsw",
-            properties: desiredProps,
-          });
-          logInfo(`✓ ${className} created`);
-        } else if (needsTokenizationFix(existingClass, desiredProps)) {
-          // Tokenization mismatch — must drop + recreate (Weaviate doesn't allow altering tokenization)
-          logInfo(
-            `→ ${className}: tokenization mismatch detected — migrating (export → drop → recreate → reimport)...`,
-          );
-          const exported = await exportObjects(className);
-          logInfo(`  Exported ${exported.length} objects`);
-
-          await (await this.v3()).collections.delete(className);
-          logInfo(`  Dropped old ${className} class`);
-
-          await (
-            await this.v3()
-          ).collections.createFromSchema({
-            class: className,
-            description: classConfig.description,
-            vectorizer: "none",
-            vectorIndexType: classConfig.vectorIndexType || "hnsw",
-            properties: desiredProps,
-          });
-          logInfo(`  Recreated ${className} with correct tokenization`);
-
-          await reimportObjects(className, exported);
-          logInfo(`✓ ${className} migrated (${exported.length} objects reimported)`);
-        } else {
-          // Add any new properties that are missing
-          const existingPropNames = new Set((existingClass.properties || []).map((p) => p.name));
-          const missing = desiredProps.filter((p) => !existingPropNames.has(p.name));
-          if (missing.length > 0) {
-            logInfo(`→ Migrating ${className}: adding ${missing.map((p) => p.name).join(", ")}...`);
-            for (const prop of missing) {
-              try {
-                await (await this.v3()).collections.get(className).config.addProperty({
-                  name: prop.name,
-                  // The tuple type guarantees exactly one entry, so no lookup can fail.
-                  dataType: prop.dataType[0],
-                  ...(prop.tokenization ? { tokenization: prop.tokenization } : {}),
-                  ...(prop.description ? { description: prop.description } : {}),
-                });
-              } catch (e: unknown) {
-                if (!(e instanceof Error) || !e.message.includes("already exists")) {
-                  console.warn(
-                    `⚠️  Could not add property ${prop.name} to ${className}: ${e instanceof Error ? e.message : String(e)}`,
-                  );
-                }
-              }
-            }
-            logInfo(`✓ ${className} migrated`);
-          } else {
-            logInfo(`✓ ${className} already exists (up to date)`);
-          }
-        }
-      }
-
-      logInfo("=".repeat(60));
-      logInfo("✅ SCHEMA INITIALIZATION COMPLETE\n");
-    } catch (error) {
-      console.error("❌ Schema initialization failed:", error);
-      throw error;
-    }
+    await initializeSchema({
+      getClient: () => this.v3(),
+      waitForReady: () => this.waitForWeaviate(),
+    });
   }
 
   /**
