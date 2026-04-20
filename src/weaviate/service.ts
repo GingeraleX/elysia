@@ -18,6 +18,7 @@ import { TenantRepository } from "./tenant-repository";
 import { TenantConfigStore } from "./tenant-config";
 import type { TenantConfigRow } from "./tenant-config";
 import { FeedbackStore } from "./feedback";
+import { CollectionRecordsStore } from "./collection-records";
 import type { FeedbackListItem } from "./feedback";
 
 /**
@@ -221,6 +222,8 @@ export class WeaviateService {
   private readonly tenantConfigs: TenantConfigStore;
   /** Votes and the evaluation board's joined, scoped, paged listing. */
   private readonly feedbackStore: FeedbackStore;
+  /** The Analysis and UploadSession rows, written directly. */
+  private readonly records: CollectionRecordsStore;
 
   constructor(weaviateUrl?: string) {
     this.connection = new WeaviateConnection({ url: resolveWeaviateUrl(weaviateUrl) });
@@ -241,6 +244,7 @@ export class WeaviateService {
       v3: () => this.v3(),
       retry: (fn) => this.retryOperation(fn),
     });
+    this.records = new CollectionRecordsStore({ v3: () => this.v3() });
     this.feedbackStore = new FeedbackStore({
       v3: () => this.v3(),
       retry: (fn) => this.retryOperation(fn),
@@ -339,19 +343,7 @@ export class WeaviateService {
     field_count: number;
     field_display_types?: Record<string, string>;
   }): Promise<void> {
-    await (await this.v3()).collections.get<Row>("Analysis").data.insert({
-      properties: {
-        uuid: analysis.id,
-        collection_id: analysis.collection_id,
-        tenant_id: analysis.tenant_id,
-        field_metadata: JSON.stringify(analysis.field_metadata),
-        field_display_types: JSON.stringify(analysis.field_display_types ?? {}),
-        summary: analysis.summary,
-        sample_records: JSON.stringify(analysis.sample_records),
-        field_count: analysis.field_count,
-        analyzed_at: new Date().toISOString(),
-      },
-    });
+    return this.records.storeAnalysis(analysis);
   }
 
   /**
@@ -366,25 +358,8 @@ export class WeaviateService {
     file_size: number;
     collection_name: string;
   }): Promise<void> {
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7); // 7 day expiry
-
-    await (await this.v3()).collections.get<Row>("UploadSession").data.insert({
-      properties: {
-        uuid: session.id,
-        tenant_id: session.tenant_id,
-        user_id: session.user_id,
-        file_name: session.file_name,
-        file_path: session.file_path,
-        file_size: session.file_size,
-        collection_name: session.collection_name,
-        status: "pending",
-        created_at: new Date().toISOString(),
-        expires_at: expiresAt.toISOString(),
-      },
-    });
+    return this.records.createUploadSession(session);
   }
-
   /**
    * Get tenant data
    */
