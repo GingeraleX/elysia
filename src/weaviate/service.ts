@@ -5,13 +5,11 @@
 
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
 import { WeaviateConnection, resolveWeaviateUrl } from "./connection";
-import { errorMessage } from "./errors";
 import type { ClassDefinition } from "./schemas";
 import { initializeSchema } from "./schema-pass";
 import { asNumber, asRow, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
 import type { BackendConfig, FrontendConfig, Settings } from "../config/defaults";
-import { logInfo } from "../services/pipeline-logger";
 import { CollectionRepository } from "./collection-repository";
 import { ConversationRepository } from "./conversation-repository";
 import { TenantRepository } from "./tenant-repository";
@@ -19,6 +17,7 @@ import { TenantConfigStore } from "./tenant-config";
 import type { TenantConfigRow } from "./tenant-config";
 import { FeedbackStore } from "./feedback";
 import { CollectionRecordsStore } from "./collection-records";
+import { withRetry } from "./retry";
 import type { FeedbackListItem } from "./feedback";
 
 /**
@@ -644,30 +643,6 @@ export class WeaviateService {
    * Handles "leader not found" and connection errors in clustered Weaviate
    */
   private async retryOperation<T>(operation: () => Promise<T>, maxRetries: number = 3): Promise<T> {
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        return await operation();
-      } catch (error: unknown) {
-        const errorStr = errorMessage(error);
-        const isLeaderError = errorStr.includes("leader not found");
-        const isConnectionError =
-          errorStr.includes("econnreset") ||
-          errorStr.includes("socket") ||
-          errorStr.includes("connection");
-
-        if ((isLeaderError || isConnectionError) && attempt < maxRetries) {
-          const backoffMs = Math.pow(2, attempt - 1) * 300; // Exponential backoff: 300ms, 600ms, 1.2s
-          const reason = isLeaderError ? "Leader error" : "Connection error";
-          logInfo(
-            `⚠️  Weaviate ${reason} (attempt ${attempt}/${maxRetries}), retrying in ${backoffMs}ms...`,
-          );
-          await new Promise((resolve) => setTimeout(resolve, backoffMs));
-          continue;
-        }
-
-        throw error;
-      }
-    }
-    throw new Error("Max retries exceeded");
+    return withRetry(operation, { maxRetries });
   }
 }
