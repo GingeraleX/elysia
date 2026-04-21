@@ -10,44 +10,41 @@
  * `./connection` is mocked as well, because every text path probes a slot
  * before calling the model and that probe is a real HTTP request.
  */
-import { describe, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
+import * as connection from "../../src/services/ingestion/extract/connection";
+import * as routing from "../../src/services/ingestion/extract/routing";
 
 const ROUTER = "http://route.test:9999/v1/chat/completions";
 
-const routeCalls: Array<Record<string, unknown> | undefined> = [];
+let healthSpy: ReturnType<typeof spyOn> | null = null;
+let fetchSpy: ReturnType<typeof spyOn> | null = null;
 
-void mock.module("../../src/services/ingestion/extract/routing", () => ({
-  resolveStackRoute: (settings?: Record<string, unknown>) => {
-    routeCalls.push(settings);
-    return {
+const { extractLocal } = await import("../../src/services/ingestion/extract/local");
+
+const settings = { STACK_MODE: "conversation", LOCAL_BASE_MODEL: "tenant-model" };
+
+afterEach(() => {
+  healthSpy?.mockRestore();
+  fetchSpy?.mockRestore();
+  healthSpy = null;
+  fetchSpy = null;
+});
+
+describe("extractLocal routing", () => {
+  it("fetches the route's model at the route's URL", async () => {
+    healthSpy = spyOn(connection, "checkSlotHealth").mockResolvedValue(true);
+    const routeSpy = spyOn(routing, "resolveStackRoute").mockReturnValue({
       stackMode: "from-route",
       isBigBrain: false,
       textModel: "route-text-model",
       visionModel: "route-vision-model",
       routerUrl: ROUTER,
       visionUrl: "http://route.test:9998/v1/chat/completions",
-    };
-  },
-}));
-
-void mock.module("../../src/services/ingestion/extract/connection", () => ({
-  checkSlotHealth: async () => true,
-  csvToText: (text: string) => text,
-  getRouterUrl: () => "http://unused.test/v1/chat/completions",
-  isRouterDown: () => false,
-  localAuthHeaders: () => ({ authorization: "Bearer test" }),
-  RouterConnectionError: class extends Error {},
-}));
-
-const { extractLocal } = await import("../../src/services/ingestion/extract/local");
-
-const settings = { STACK_MODE: "conversation", LOCAL_BASE_MODEL: "tenant-model" };
-
-describe("extractLocal routing", () => {
-  it("fetches the route's model at the route's URL", async () => {
+    });
     const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
-    spyOn(globalThis, "fetch").mockImplementation(
+    fetchSpy = spyOn(globalThis, "fetch");
+    fetchSpy.mockImplementation(
       fetchStub(async (input, init) => {
         requests.push({
           url: String(input),
@@ -66,7 +63,8 @@ describe("extractLocal routing", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0].url).toBe(ROUTER);
     expect(requests[0].body.model).toBe("route-text-model");
-    // The tenant settings reached the routing module unchanged.
-    expect(routeCalls).toEqual([settings]);
+    // The extractor asked the routing module, with the caller's settings.
+    expect(routeSpy).toHaveBeenCalledWith(settings);
+    routeSpy.mockRestore();
   });
 });

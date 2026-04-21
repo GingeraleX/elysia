@@ -11,16 +11,16 @@ import { resolveLocalModel, getMaxOutputTokens } from "../../model-registry";
 import { plog, fmtBytes } from "../../pipeline-logger";
 import type { ExtractedRecord } from "./record";
 import { buildExtractionPrompt, buildSimpleExtractionPrompt } from "./prompts";
-import { errorMessage, isTimeoutError, parseCompletion, recordsFromBody } from "./response";
+import { errorMessage, parseCompletion, recordsFromBody } from "./response";
 import { windowText } from "./window";
+import { checkSlotHealth, csvToText, getRouterUrl, RouterConnectionError } from "./connection";
 import {
-  checkSlotHealth,
-  csvToText,
-  getRouterUrl,
-  isRouterDown,
-  localAuthHeaders,
-  RouterConnectionError,
-} from "./connection";
+  CHUNK_TIMEOUT_MS,
+  EXTRACT_TIMEOUT_MS,
+  postChat,
+  transportErrorFor,
+  unavailableError,
+} from "./chat";
 import { resolveStackRoute } from "./routing";
 
 // ─── Settings-aware URL helpers ───────────────────────────────────────────────
@@ -230,16 +230,16 @@ export async function extractLocal(
             total: windows.length,
             model: textModel,
           });
-          const chunkRes = await fetch(routerUrl, {
-            method: "POST",
-            headers: localAuthHeaders(settings),
-            body: JSON.stringify(chunkPayload),
-            signal: AbortSignal.timeout(60_000),
+          const chunkOutcome = await postChat({
+            url: routerUrl,
+            payload: chunkPayload,
+            timeoutMs: CHUNK_TIMEOUT_MS,
+            settings,
           });
-          if (chunkRes.ok) {
+          if (chunkOutcome.kind === "ok") {
             // Micro-records (word fragments from window edges or prompt echoes) are
             // dropped here only: the full-document paths keep whatever they get.
-            const parsed = parseCompletion(await chunkRes.json(), filename, {
+            const parsed = parseCompletion(chunkOutcome.body, filename, {
               minLength: MICRO_RECORD_MIN_LENGTH,
             });
             allChunkRecords.push(...parsed.records);
@@ -308,26 +308,23 @@ export async function extractLocal(
         maxTokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint),
       });
       const extractTextTs = Date.now();
-      const res = await fetch(routerUrl, {
-        method: "POST",
-        headers: localAuthHeaders(settings),
-        body: JSON.stringify(requestPayload),
-        signal: AbortSignal.timeout(180_000),
+      const outcome = await postChat({
+        url: routerUrl,
+        payload: requestPayload,
+        timeoutMs: EXTRACT_TIMEOUT_MS,
+        settings,
       });
-      if (res.status === 503) {
-        const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-        throw new RouterConnectionError(
-          routerUrl,
-          (errBody?.error as { message?: string })?.message,
-          settings?.STACK_MODE as string,
-        );
+      if (outcome.kind === "unavailable") {
+        throw unavailableError(outcome, routerUrl, settings?.STACK_MODE as string);
       }
-      if (!res.ok) {
-        console.error(`[IngestionEngine][Local] Text extraction HTTP ${res.status} from router`);
-        plog("EXTRACT_ERROR", { file: filename, path: "text", status: res.status }, "error");
+      if (outcome.kind === "http-error") {
+        console.error(
+          `[IngestionEngine][Local] Text extraction HTTP ${outcome.status} from router`,
+        );
+        plog("EXTRACT_ERROR", { file: filename, path: "text", status: outcome.status }, "error");
         return [];
       }
-      const parsed = parseCompletion(await res.json(), filename);
+      const parsed = parseCompletion(outcome.body, filename);
       const { records, choice } = parsed;
       const finishReason = choice.finishReason;
       const strippedLength = parsed.strippedLength;
@@ -408,14 +405,14 @@ export async function extractLocal(
             // stripThinkingBlocks will still attempt to salvage the JSON.
           };
           try {
-            const brainRes = await fetch(routerUrl, {
-              method: "POST",
-              headers: localAuthHeaders(settings),
-              body: JSON.stringify(brainPayload),
-              signal: AbortSignal.timeout(180_000),
+            const brainOutcome = await postChat({
+              url: routerUrl,
+              payload: brainPayload,
+              timeoutMs: EXTRACT_TIMEOUT_MS,
+              settings,
             });
-            if (brainRes.ok) {
-              const brain = parseCompletion(await brainRes.json(), filename);
+            if (brainOutcome.kind === "ok") {
+              const brain = parseCompletion(brainOutcome.body, filename);
               plog("EXTRACT_BRAIN_RESULT", {
                 file: filename,
                 model: brainModel,
@@ -455,22 +452,20 @@ export async function extractLocal(
       });
       return records;
     } catch (e: unknown) {
-      if (e instanceof RouterConnectionError) throw e;
-      if (isRouterDown(e)) throw new RouterConnectionError(routerUrl, undefined, stackMode);
-      if (isTimeoutError(e)) {
-        const slotHint = isBigBrain
-          ? "Big Brain (8081)"
-          : stackMode === "ingestion" || stackMode === "flash"
-            ? "Flash slot :8082"
-            : stackMode === "ocr-solo"
-              ? "OCR slot :8083"
-              : "Brain slot :8081";
-        throw new RouterConnectionError(
-          routerUrl,
-          `Inference timed out — is model "${textModel}" running on ${slotHint}? Check GPU Stack Status in Settings.`,
-          stackMode,
-        );
-      }
+      const slotHint = isBigBrain
+        ? "Big Brain (8081)"
+        : stackMode === "ingestion" || stackMode === "flash"
+          ? "Flash slot :8082"
+          : stackMode === "ocr-solo"
+            ? "OCR slot :8083"
+            : "Brain slot :8081";
+      const transport = transportErrorFor(e, {
+        url: routerUrl,
+        stackMode,
+        model: textModel,
+        slotHint,
+      });
+      if (transport) throw transport;
       console.error(`[IngestionEngine][Local] Text ${filename}: ${errorMessage(e)}`);
       return [];
     }
@@ -517,14 +512,14 @@ export async function extractLocal(
           max_tokens: getMaxOutputTokens(textModel, "ingestion", 8192, inputByteHint),
         };
         try {
-          const fallbackRes = await fetch(routerUrl, {
-            method: "POST",
-            headers: localAuthHeaders(settings),
-            body: JSON.stringify(fallbackPayload),
-            signal: AbortSignal.timeout(60_000),
+          const fallbackOutcome = await postChat({
+            url: routerUrl,
+            payload: fallbackPayload,
+            timeoutMs: CHUNK_TIMEOUT_MS,
+            settings,
           });
-          if (fallbackRes.ok) {
-            return recordsFromBody(await fallbackRes.json(), filename);
+          if (fallbackOutcome.kind === "ok") {
+            return recordsFromBody(fallbackOutcome.body, filename);
           }
         } catch {
           // Both OCR and fallback failed — return empty
@@ -571,26 +566,28 @@ export async function extractLocal(
         maxTokens: getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint),
       });
       const extractVisionTs = Date.now();
-      const res = await fetch(visionUrl, {
-        method: "POST",
-        headers: localAuthHeaders(settings),
-        body: JSON.stringify(visionPayload),
-        signal: AbortSignal.timeout(180_000), // vision models need more time
+      // Vision models need more time than text, hence the long timeout.
+      const outcome = await postChat({
+        url: visionUrl,
+        payload: visionPayload,
+        timeoutMs: EXTRACT_TIMEOUT_MS,
+        settings,
       });
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => "");
+      if (outcome.kind !== "ok") {
+        // CURRENT BEHAVIOUR, kept deliberately: a 503 here returns no records
+        // instead of raising the way the text paths do. That asymmetry is a
+        // defect with its own fix; changing it here would hide it inside a move.
         console.error(
-          `[IngestionEngine][Local] Vision extraction HTTP ${res.status} from ${visionUrl}: ${errBody}`,
+          `[IngestionEngine][Local] Vision extraction HTTP ${outcome.status} from ${visionUrl}: ${outcome.text}`,
         );
         plog(
           "EXTRACT_ERROR",
-          { file: filename, path: "vision", status: res.status, url: visionUrl },
+          { file: filename, path: "vision", status: outcome.status, url: visionUrl },
           "error",
         );
         return [];
       }
-      const data = await res.json();
-      const parsed = parseCompletion(data, filename);
+      const parsed = parseCompletion(outcome.body, filename);
       const { records, choice } = parsed;
       const finishReasonV = choice.finishReason;
       if (choice.usedReasoning) {
@@ -635,17 +632,15 @@ export async function extractLocal(
       });
       return records;
     } catch (e: unknown) {
-      if (e instanceof RouterConnectionError) throw e;
-      if (isRouterDown(e)) throw new RouterConnectionError(visionUrl, undefined, stackMode);
       // Timeout on vision slot → treat as connection failure (abort with clear message)
-      if (isTimeoutError(e)) {
-        const slotHint = isBigBrain ? "Big Brain (8081)" : "OCR slot :8083";
-        throw new RouterConnectionError(
-          visionUrl,
-          `Vision model timed out — is model "${visionModel}" running on ${slotHint}? Check GPU Stack Status in Settings.`,
-          stackMode,
-        );
-      }
+      const transport = transportErrorFor(e, {
+        url: visionUrl,
+        stackMode,
+        model: visionModel,
+        slotHint: isBigBrain ? "Big Brain (8081)" : "OCR slot :8083",
+        timeoutLead: "Vision model timed out",
+      });
+      if (transport) throw transport;
       console.error(`[IngestionEngine][Local] Vision ${filename}: ${errorMessage(e)}`);
       return [];
     }
@@ -690,25 +685,22 @@ export async function extractLocal(
   };
 
   try {
-    const res = await fetch(routerUrl, {
-      method: "POST",
-      headers: localAuthHeaders(settings),
-      body: JSON.stringify(requestPayload),
-      signal: AbortSignal.timeout(180_000),
+    const outcome = await postChat({
+      url: routerUrl,
+      payload: requestPayload,
+      timeoutMs: EXTRACT_TIMEOUT_MS,
+      settings,
     });
-    if (res.status === 503) {
-      const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      throw new RouterConnectionError(
-        routerUrl,
-        (errBody?.error as { message?: string })?.message,
-        settings?.STACK_MODE as string,
-      );
+    if (outcome.kind === "unavailable") {
+      throw unavailableError(outcome, routerUrl, settings?.STACK_MODE as string);
     }
-    if (!res.ok) {
-      console.error(`[IngestionEngine][Local] Fallback extraction HTTP ${res.status} from router`);
+    if (outcome.kind === "http-error") {
+      console.error(
+        `[IngestionEngine][Local] Fallback extraction HTTP ${outcome.status} from router`,
+      );
       return [];
     }
-    const parsed = parseCompletion(await res.json(), filename);
+    const parsed = parseCompletion(outcome.body, filename);
     const { records, choice } = parsed;
     if (choice.finishReason === "length") {
       console.warn(
@@ -723,15 +715,8 @@ export async function extractLocal(
     }
     return records;
   } catch (e: unknown) {
-    if (e instanceof RouterConnectionError) throw e;
-    if (isRouterDown(e)) throw new RouterConnectionError(routerUrl, undefined, stackMode);
-    if (isTimeoutError(e)) {
-      throw new RouterConnectionError(
-        routerUrl,
-        `Inference timed out — is model "${textModel}" running? Check GPU Stack Status in Settings.`,
-        stackMode,
-      );
-    }
+    const transport = transportErrorFor(e, { url: routerUrl, stackMode, model: textModel });
+    if (transport) throw transport;
     console.error(`[IngestionEngine][Local] Fallback ${filename}: ${errorMessage(e)}`);
     return [];
   }
@@ -845,36 +830,27 @@ async function extractLocalPdfTextFallback(
   };
 
   try {
-    const res = await fetch(routerUrl, {
-      method: "POST",
-      headers: localAuthHeaders(settings),
-      body: JSON.stringify(requestPayload),
-      signal: AbortSignal.timeout(180_000),
+    const outcome = await postChat({
+      url: routerUrl,
+      payload: requestPayload,
+      timeoutMs: EXTRACT_TIMEOUT_MS,
+      settings,
     });
-    if (res.status === 503) {
-      const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      throw new RouterConnectionError(
-        routerUrl,
-        (errBody?.error as { message?: string })?.message,
-        settings?.STACK_MODE as string,
-      );
+    if (outcome.kind === "unavailable") {
+      throw unavailableError(outcome, routerUrl, settings?.STACK_MODE as string);
     }
-    if (!res.ok) {
-      console.error(`[IngestionEngine][Local] PDF text fallback HTTP ${res.status}`);
+    if (outcome.kind === "http-error") {
+      console.error(`[IngestionEngine][Local] PDF text fallback HTTP ${outcome.status}`);
       return [];
     }
-    return recordsFromBody(await res.json(), filename);
+    return recordsFromBody(outcome.body, filename);
   } catch (e: unknown) {
-    if (e instanceof RouterConnectionError) throw e;
-    if (isRouterDown(e))
-      throw new RouterConnectionError(routerUrl, undefined, settings?.STACK_MODE as string);
-    if (isTimeoutError(e)) {
-      throw new RouterConnectionError(
-        routerUrl,
-        `Inference timed out — is model "${model}" running? Check GPU Stack Status in Settings.`,
-        settings?.STACK_MODE as string,
-      );
-    }
+    const transport = transportErrorFor(e, {
+      url: routerUrl,
+      stackMode: settings?.STACK_MODE as string,
+      model,
+    });
+    if (transport) throw transport;
     console.error(`[IngestionEngine][Local] PDF text fallback ${filename}: ${errorMessage(e)}`);
     return [];
   }
