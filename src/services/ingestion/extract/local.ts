@@ -11,16 +11,11 @@ import { getMaxOutputTokens } from "../../model-registry";
 import { plog, fmtBytes } from "../../pipeline-logger";
 import type { ExtractedRecord } from "./record";
 import { extractText } from "./text-path";
+import { extractVision } from "./vision-path";
 import { buildExtractionPrompt } from "./prompts";
 import { errorMessage, parseCompletion, recordsFromBody } from "./response";
-import { checkSlotHealth, getRouterUrl } from "./connection";
-import {
-  CHUNK_TIMEOUT_MS,
-  EXTRACT_TIMEOUT_MS,
-  postChat,
-  transportErrorFor,
-  unavailableError,
-} from "./chat";
+import { getRouterUrl } from "./connection";
+import { EXTRACT_TIMEOUT_MS, postChat, transportErrorFor, unavailableError } from "./chat";
 import { resolveStackRoute } from "./routing";
 
 // ─── Settings-aware URL helpers ───────────────────────────────────────────────
@@ -110,170 +105,23 @@ export async function extractLocal(
   // If a PDF somehow reaches this point (pdftoppm unavailable + no text layer),
   // we redirect to the text fallback instead of sending unusable PDF bytes to llama-server
   // (llama-server vision only accepts image/* MIME types, not application/pdf).
+  // ── Image → send to local vision model (OCR slot :8083) ───────────────
+  // In big_brain mode: routes to routerUrl (8090→8081 Qwen3-VL-32B) which handles vision.
+  // In standard modes: routes directly to visionUrl (8083 — Qwen3-VL OCR slot).
+  //
+  // PDFs are redirected to the text fallback inside the vision path: llama-server
+  // vision only accepts image/* MIME types, not application/pdf.
   if (isImage || isPdf) {
-    if (isPdf) {
-      // Redirect to text fallback — vision model can't process raw PDF bytes.
-      console.warn(
-        `[IngestionEngine][Local] PDF reached vision path (pdftoppm unavailable?) — using text fallback: ${filename}`,
-      );
-      return extractLocalPdfTextFallback(payload, filename, context, textModel, settings);
-    }
-
-    // ── OCR slot health check — skip vision if :8083 is down ──────────────
-    // ResourcePlanner may have unloaded the OCR slot to free VRAM.
-    // Fall back to Flash text extraction (lossy but better than a silent failure).
-    if (!isBigBrain) {
-      const ocrHealthy = await checkSlotHealth(8083, settings);
-      if (!ocrHealthy) {
-        console.warn(
-          `[IngestionEngine][Local] OCR slot :8083 unreachable — falling back to text extraction for ${filename}`,
-        );
-        // Convert image to a text description request via the text model (flash/brain)
-        const fallbackPayload = {
-          model: textModel,
-          messages: [
-            { role: "system", content: buildExtractionPrompt(context) },
-            {
-              role: "user",
-              content: `/no_think\nFile: ${filename}\n\n[Image content — OCR slot unavailable. Extract what you can from the filename and context.]`,
-            },
-          ],
-          temperature: 0.1,
-          max_tokens: getMaxOutputTokens(textModel, "ingestion", 8192, inputByteHint),
-        };
-        try {
-          const fallbackOutcome = await postChat({
-            url: routerUrl,
-            payload: fallbackPayload,
-            timeoutMs: CHUNK_TIMEOUT_MS,
-            settings,
-          });
-          if (fallbackOutcome.kind === "ok") {
-            return recordsFromBody(fallbackOutcome.body, filename);
-          }
-        } catch {
-          // Both OCR and fallback failed — return empty
-        }
-        return [];
-      }
-    }
-
-    const dataUri = `data:${mimeType};base64,${payload}`;
-    const visionPayload = {
-      model: visionModel,
-      messages: [
-        { role: "system", content: buildExtractionPrompt(context) },
-        {
-          role: "user",
-          content: [
-            // /no_think is the soft hint for Qwen3-VL and Qwen3.5 to skip the thinking chain.
-            // chat_template_kwargs below is the hard disable — both are sent together.
-            {
-              type: "text",
-              text: `/no_think\nFile: ${filename}\n\nExtract all structured records from this document image.`,
-            },
-            { type: "image_url", image_url: { url: dataUri } },
-          ],
-        },
-      ],
-      temperature: 0.1,
-      max_tokens: getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint),
-      // Disable thinking for ALL local vision models:
-      //   Gemma 4         → prevents <|channel>thought...<channel|> blocks
-      //   Qwen3-VL-Thinking (default OCR, vl-*b-think variants, vl-30b) → prevents <think>...</think>
-      //   Qwen3-VL-Instruct and other non-thinking models → silently ignore this parameter
-      // This mirrors the text path which unconditionally sends chat_template_kwargs.
-      // Without this, thinking models exhaust max_tokens on <think> and leave 0 JSON output.
-      chat_template_kwargs: { enable_thinking: false },
-    };
-    try {
-      plog("EXTRACT_START", {
-        file: filename,
-        path: "vision",
-        model: visionModel,
-        url: visionUrl,
-        inputBytes: fmtBytes(inputByteHint),
-        maxTokens: getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint),
-      });
-      const extractVisionTs = Date.now();
-      // Vision models need more time than text, hence the long timeout.
-      const outcome = await postChat({
-        url: visionUrl,
-        payload: visionPayload,
-        timeoutMs: EXTRACT_TIMEOUT_MS,
-        settings,
-      });
-      if (outcome.kind !== "ok") {
-        // CURRENT BEHAVIOUR, kept deliberately: a 503 here returns no records
-        // instead of raising the way the text paths do. That asymmetry is a
-        // defect with its own fix; changing it here would hide it inside a move.
-        console.error(
-          `[IngestionEngine][Local] Vision extraction HTTP ${outcome.status} from ${visionUrl}: ${outcome.text}`,
-        );
-        plog(
-          "EXTRACT_ERROR",
-          { file: filename, path: "vision", status: outcome.status, url: visionUrl },
-          "error",
-        );
-        return [];
-      }
-      const parsed = parseCompletion(outcome.body, filename);
-      const { records, choice } = parsed;
-      const finishReasonV = choice.finishReason;
-      if (choice.usedReasoning) {
-        console.warn(
-          `[IngestionEngine][Local] Vision: content empty — checking reasoning_content (${filename})`,
-        );
-      }
-      if (finishReasonV === "length") {
-        console.warn(
-          `[IngestionEngine][Local] Vision finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`,
-        );
-      }
-      if (records.length === 0 && choice.text.trim()) {
-        const preview = choice.text.slice(0, 200).replace(/\n/g, "\\n");
-        console.warn(
-          `[IngestionEngine][Local] Vision 0 records from ${filename}. finish_reason="${finishReasonV}" model="${visionModel}" rawLen=${choice.rawContent.length} strippedLen=${parsed.strippedLength} preview="${preview}"`,
-        );
-        plog(
-          "EXTRACT_WARN",
-          {
-            file: filename,
-            path: "vision",
-            finishReason: finishReasonV,
-            rawLen: choice.rawContent.length,
-            strippedLen: parsed.strippedLength,
-            preview: choice.text.slice(0, 80),
-          },
-          "warn",
-        );
-      }
-      plog("EXTRACT_DONE", {
-        file: filename,
-        path: "vision",
-        model: visionModel,
-        records: records.length,
-        finish: finishReasonV,
-        rawLen: choice.rawContent.length,
-        strippedLen: parsed.strippedLength,
-        durationMs: Date.now() - extractVisionTs,
-        prompt_tokens: choice.promptTokens,
-        completion_tokens: choice.completionTokens,
-      });
-      return records;
-    } catch (e: unknown) {
-      // Timeout on vision slot → treat as connection failure (abort with clear message)
-      const transport = transportErrorFor(e, {
-        url: visionUrl,
-        stackMode,
-        model: visionModel,
-        slotHint: isBigBrain ? "Big Brain (8081)" : "OCR slot :8083",
-        timeoutLead: "Vision model timed out",
-      });
-      if (transport) throw transport;
-      console.error(`[IngestionEngine][Local] Vision ${filename}: ${errorMessage(e)}`);
-      return [];
-    }
+    return extractVision({
+      payload,
+      mimeType,
+      filename,
+      context,
+      inputByteHint,
+      route,
+      settings,
+      pdfTextFallback: extractLocalPdfTextFallback,
+    });
   }
 
   // ── Raw application/pdf guard ─────────────────────────────────────────
