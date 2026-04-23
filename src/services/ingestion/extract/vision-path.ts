@@ -8,6 +8,7 @@ import {
   unavailableError,
 } from "./chat";
 import { buildExtractionPrompt } from "./prompts";
+import { extractPdfText } from "./pdf-text";
 import type { ExtractedRecord } from "./record";
 import { errorMessage, parseCompletion, recordsFromBody } from "./response";
 import type { StackRoute } from "./routing";
@@ -37,14 +38,6 @@ export interface VisionPathInput {
   inputByteHint: number;
   route: StackRoute;
   settings?: Record<string, unknown>;
-  /** Where a PDF that reached this branch is sent instead. */
-  pdfTextFallback: (
-    payload: string,
-    filename: string,
-    context: string,
-    model: string,
-    settings?: Record<string, unknown>,
-  ) => Promise<ExtractedRecord[]>;
 }
 
 export async function extractVision(input: VisionPathInput): Promise<ExtractedRecord[]> {
@@ -57,7 +50,7 @@ export async function extractVision(input: VisionPathInput): Promise<ExtractedRe
     console.warn(
       `[IngestionEngine][Local] PDF reached vision path (pdftoppm unavailable?) — using text fallback: ${filename}`,
     );
-    return input.pdfTextFallback(payload, filename, context, textModel, settings);
+    return extractPdfText(payload, filename, context, textModel, settings);
   }
 
   // ── OCR slot health check — skip vision if :8083 is down ──────────────

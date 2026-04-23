@@ -13,16 +13,15 @@ import type { ExtractedRecord } from "./record";
 import { extractText } from "./text-path";
 import { extractVision } from "./vision-path";
 import { buildExtractionPrompt } from "./prompts";
-import { errorMessage, parseCompletion, recordsFromBody } from "./response";
-import { getRouterUrl } from "./connection";
+import { errorMessage, parseCompletion } from "./response";
 import { EXTRACT_TIMEOUT_MS, postChat, transportErrorFor, unavailableError } from "./chat";
 import { resolveStackRoute } from "./routing";
 
 // ─── Settings-aware URL helpers ───────────────────────────────────────────────
-// NEVER use LOCAL_ROUTER_BASE_URL / LOCAL_VISION_URL directly inside
-// extractLocal or extractLocalPdfTextFallback — those constants hardcode
-// "http://localhost:8090/..." which breaks in Docker where the inference host
-// is host.docker.internal.  Always call getRouterUrl(settings) instead.
+// NEVER use LOCAL_ROUTER_BASE_URL / LOCAL_VISION_URL directly in the local
+// extractor — those constants hardcode "http://localhost:8090/..." which breaks
+// in Docker where the inference host is host.docker.internal. Resolve them
+// through resolveStackRoute(settings) / getRouterUrl(settings) instead.
 
 // ─────────────────────────────────────────────────
 // LOCAL ENGINE  (Qwen 3 4B via temp_router)
@@ -120,7 +119,6 @@ export async function extractLocal(
       inputByteHint,
       route,
       settings,
-      pdfTextFallback: extractLocalPdfTextFallback,
     });
   }
 
@@ -196,140 +194,6 @@ export async function extractLocal(
     const transport = transportErrorFor(e, { url: routerUrl, stackMode, model: textModel });
     if (transport) throw transport;
     console.error(`[IngestionEngine][Local] Fallback ${filename}: ${errorMessage(e)}`);
-    return [];
-  }
-}
-
-/**
- * PDF text fallback — when the vision model is unavailable, extract text via
- * pdf-parse v2 (class-based API) and send the text to the text LLM.
- *
- * pdf-parse v2 API:
- *   new PDFParse({ data: Buffer, verbosity: 0 }) → instance
- *   instance.getText()  → TextResult { text, pages[], total }
- *   instance.destroy()  → cleanup
- *
- * Uses createRequire to load the CJS module directly, bypassing Bun's ESM
- * namespace wrapper (which leaves PDFParse as undefined via dynamic import).
- */
-async function extractLocalPdfTextFallback(
-  base64Payload: string,
-  filename: string,
-  context: string,
-  model: string,
-  settings?: Record<string, unknown>,
-): Promise<ExtractedRecord[]> {
-  const routerUrl = getRouterUrl(settings);
-  const inputByteHint = Math.round(base64Payload.length * 0.75);
-  let textContent = "";
-  try {
-    const pdfBuf = Buffer.from(base64Payload, "base64");
-
-    // Load pdf-parse v2 via createRequire
-    type PdfTextResult = { text?: string };
-    type PdfParserInstance = {
-      getText(opts?: { pageJoiner?: string }): Promise<PdfTextResult>;
-      destroy(): Promise<void>;
-    };
-    type PdfParseConstructor = new (opts: {
-      data: Buffer;
-      verbosity?: number;
-      disableFontFace?: boolean;
-    }) => PdfParserInstance;
-    let PDFParse: PdfParseConstructor | null = null;
-    let VerbosityLevel: { ERRORS?: number } = { ERRORS: 0 };
-    try {
-      const { createRequire } = await import("module");
-      const _require = createRequire(import.meta.url);
-      const mod = _require("pdf-parse");
-      PDFParse = mod?.PDFParse ?? null;
-      VerbosityLevel = mod?.VerbosityLevel ?? { ERRORS: 0 };
-    } catch {
-      /* createRequire unavailable */
-    }
-
-    if (PDFParse) {
-      const parser = new PDFParse({
-        data: pdfBuf,
-        verbosity: VerbosityLevel.ERRORS ?? 0,
-        disableFontFace: true,
-      });
-      const result = await parser.getText({ pageJoiner: " " });
-      await parser.destroy().catch(() => {});
-      textContent = result.text?.trim() ?? "";
-    }
-
-    // Last resort for uncompressed PDFs: BT/ET operator extraction
-    if (!textContent || textContent.length < 20) {
-      const raw = pdfBuf.toString("latin1");
-      const blocks: string[] = [];
-      const btEtRegex = /BT\s([\s\S]*?)\sET/g;
-      let match;
-      while ((match = btEtRegex.exec(raw)) !== null) {
-        const tjRegex = /\(([^)]*)\)/g;
-        let tj;
-        while ((tj = tjRegex.exec(match[1])) !== null) {
-          const decoded = tj[1]
-            .replace(/\\n/g, "\n")
-            .replace(/\\r/g, "\r")
-            .replace(/\\t/g, "\t")
-            .replace(/\\\\/g, "\\")
-            .replace(/\\([()])/g, "$1");
-          if (decoded.trim()) blocks.push(decoded);
-        }
-      }
-      textContent = blocks.join(" ").trim();
-    }
-
-    if (!textContent || textContent.length < 20) {
-      console.warn("[IngestionEngine][Local] PDF text extraction yielded too little text");
-      return [];
-    }
-  } catch (e: unknown) {
-    console.error("[IngestionEngine][Local] PDF text fallback decode failed:", errorMessage(e));
-    return [];
-  }
-
-  const requestPayload = {
-    model,
-    messages: [
-      { role: "system", content: buildExtractionPrompt(context) },
-      // /no_think disables thinking chain so all tokens go to JSON output.
-      {
-        role: "user",
-        content: `/no_think\nFile: ${filename}\n\nDocument Content (extracted text):\n${textContent}`,
-      },
-    ],
-    temperature: 0.1,
-    max_tokens: getMaxOutputTokens(model, "ingestion", 16384, inputByteHint),
-    // Gemma 4: disable thinking at the request level (prevents <|channel>thought...<channel|> blocks)
-    // All local models: disable thinking so budget goes to JSON output
-    chat_template_kwargs: { enable_thinking: false },
-  };
-
-  try {
-    const outcome = await postChat({
-      url: routerUrl,
-      payload: requestPayload,
-      timeoutMs: EXTRACT_TIMEOUT_MS,
-      settings,
-    });
-    if (outcome.kind === "unavailable") {
-      throw unavailableError(outcome, routerUrl, settings?.STACK_MODE as string);
-    }
-    if (outcome.kind === "http-error") {
-      console.error(`[IngestionEngine][Local] PDF text fallback HTTP ${outcome.status}`);
-      return [];
-    }
-    return recordsFromBody(outcome.body, filename);
-  } catch (e: unknown) {
-    const transport = transportErrorFor(e, {
-      url: routerUrl,
-      stackMode: settings?.STACK_MODE as string,
-      model,
-    });
-    if (transport) throw transport;
-    console.error(`[IngestionEngine][Local] PDF text fallback ${filename}: ${errorMessage(e)}`);
     return [];
   }
 }

@@ -2,7 +2,8 @@
  * The vision branch is a module now, and this is the test that says so.
  *
  * A PDF and an image must both reach extractVision with the caller's route and
- * settings, plus the text fallback it redirects a PDF to; decoded text must not.
+ * settings; decoded text must not. Where the PDF redirect leads is tested in
+ * local-pdf-text-wiring.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
@@ -63,7 +64,6 @@ describe("extractLocal and the vision path", () => {
       settings,
       route: { stackMode: "conversation", visionModel: "ocr-x" },
     });
-    expect(typeof input?.pdfTextFallback).toBe("function");
   });
 
   it("hands a PDF to extractVision as well, for the redirect it owns", async () => {
@@ -89,44 +89,5 @@ describe("extractLocal and the vision path", () => {
     );
 
     expect(visionSpy).not.toHaveBeenCalled();
-  });
-});
-
-describe("the PDF redirect inside the vision path", () => {
-  it("sends a PDF to the injected text fallback, never to a vision slot", async () => {
-    visionSpy?.mockRestore();
-    const fallbackCalls: Array<Record<string, unknown>> = [];
-
-    const result = await visionPath.extractVision({
-      payload: "cGRm",
-      mimeType: "application/pdf",
-      filename: "doc.pdf",
-      context: "ctx",
-      inputByteHint: 12,
-      route: {
-        stackMode: "conversation",
-        isBigBrain: false,
-        textModel: "base-x",
-        visionModel: "ocr-x",
-        routerUrl: "http://router.test:8090/v1/chat/completions",
-        visionUrl: "http://router.test:8083/v1/chat/completions",
-      },
-      settings,
-      pdfTextFallback: async (payload, filename, context, model, passedSettings) => {
-        fallbackCalls.push({ payload, filename, context, model, passedSettings });
-        return [];
-      },
-    });
-
-    expect(fallbackCalls).toEqual([
-      {
-        payload: "cGRm",
-        filename: "doc.pdf",
-        context: "ctx",
-        model: "base-x",
-        passedSettings: settings,
-      },
-    ]);
-    expect(result).toEqual([]);
   });
 });
