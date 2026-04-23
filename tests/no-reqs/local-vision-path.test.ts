@@ -10,9 +10,8 @@
  *   - the vision call sends the image as a data URI to the OCR URL with the long
  *     timeout;
  *   - big_brain skips the OCR probe and sends vision through the router;
- *   - CURRENT BEHAVIOUR (defect): a 503 from the vision URL returns [] instead of
- *     raising the way the text paths do. The next commit fixes this and flips
- *     that case.
+ *   - a 503 from the vision URL raises, like the text paths do; it used to return
+ *     [] — the defect this commit fixes.
  */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
@@ -170,14 +169,16 @@ describe("the OCR-down fallback", () => {
 });
 
 describe("transport failures on the vision URL", () => {
-  it("CURRENT BEHAVIOUR (defect, fixed in the next commit): a 503 returns []", async () => {
+  it("raises on a 503, so the run stops instead of reporting an empty file", async () => {
     serve(
       () => new Response(JSON.stringify({ error: { message: "ocr slot down" } }), { status: 503 }),
     );
 
-    const records = await extractLocal(image, "image/png", "receipt.png", "ctx", settings());
+    const error = await extractLocal(image, "image/png", "receipt.png", "ctx", settings()).catch(
+      (caught: unknown) => caught,
+    );
 
-    expect(records).toEqual([]);
+    expect(error).toBeInstanceOf(RouterConnectionError);
   });
 
   it("returns [] for a plain HTTP error", async () => {

@@ -1,6 +1,12 @@
 import { getMaxOutputTokens } from "../../model-registry";
 import { plog, fmtBytes } from "../../pipeline-logger";
-import { CHUNK_TIMEOUT_MS, EXTRACT_TIMEOUT_MS, postChat, transportErrorFor } from "./chat";
+import {
+  CHUNK_TIMEOUT_MS,
+  EXTRACT_TIMEOUT_MS,
+  postChat,
+  transportErrorFor,
+  unavailableError,
+} from "./chat";
 import { buildExtractionPrompt } from "./prompts";
 import type { ExtractedRecord } from "./record";
 import { errorMessage, parseCompletion, recordsFromBody } from "./response";
@@ -19,8 +25,8 @@ import { checkSlotHealth } from "./connection";
  * it. If one does, it is redirected to the text fallback rather than sent as
  * bytes to a vision server that only accepts image/*.
  *
- * CURRENT BEHAVIOUR (defect, fixed in the next commit): a 503 from the vision URL
- * returns no records instead of raising the way the text paths do.
+ * A 503 raises like the text paths; every other HTTP failure still returns no
+ * records.
  */
 export interface VisionPathInput {
   payload: string;
@@ -139,9 +145,6 @@ export async function extractVision(input: VisionPathInput): Promise<ExtractedRe
       settings,
     });
     if (outcome.kind !== "ok") {
-      // CURRENT BEHAVIOUR, kept deliberately: a 503 here returns no records
-      // instead of raising the way the text paths do. That asymmetry is a
-      // defect with its own fix; changing it here would hide it inside a move.
       console.error(
         `[IngestionEngine][Local] Vision extraction HTTP ${outcome.status} from ${visionUrl}: ${outcome.text}`,
       );
@@ -150,6 +153,12 @@ export async function extractVision(input: VisionPathInput): Promise<ExtractedRe
         { file: filename, path: "vision", status: outcome.status, url: visionUrl },
         "error",
       );
+      if (outcome.kind === "unavailable") {
+        // The vision slot answered 503: the model is not loaded. Raise the way the
+        // text paths do, so the run stops instead of reporting the file as done
+        // with zero records (the defect this branch used to carry).
+        throw unavailableError(outcome, visionUrl, stackMode);
+      }
       return [];
     }
     const parsed = parseCompletion(outcome.body, filename);

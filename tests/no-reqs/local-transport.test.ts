@@ -294,18 +294,18 @@ describe("vision path", () => {
     expect(records).toHaveLength(1);
   });
 
-  it("CURRENT BEHAVIOUR (defect, fixed after step 4): a 503 returns no records instead of raising", async () => {
+  it("raises on a 503 from the vision URL, like every other path", async () => {
     serve(() => new Response(JSON.stringify({ error: { message: "down" } }), { status: 503 }));
 
-    const records = await extractLocal(
+    const error = await extractLocal(
       base64("fake png bytes"),
       "image/png",
       "receipt.png",
       "c",
       settings,
-    );
+    ).catch((caught: unknown) => caught);
 
-    expect(records).toEqual([]);
+    expect(error).toBeInstanceOf(RouterConnectionError);
   });
 
   it("falls back to a lossy text request when the OCR slot is down", async () => {
