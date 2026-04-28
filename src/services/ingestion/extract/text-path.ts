@@ -417,3 +417,83 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
     return [];
   }
 }
+
+/**
+ * The unrecognised-MIME branch: decode what we can and make one best-effort call.
+ *
+ * It shares the decoded-text transport with `extractText` but none of its policy,
+ * and the differences are the reason it is a separate entry point rather than a
+ * flag on the text path:
+ *
+ *   - no minimum-length guard — one character is still a document;
+ *   - no slot health probe, so a dead Flash slot cannot re-point it at Brain;
+ *   - exactly one call, with the plain "Document Content:" label rather than the
+ *     PDF fallback's "extracted text" one;
+ *   - a 503 still raises: an unreachable router is an operator problem, not an
+ *     unreadable file.
+ *
+ * Pinned by tests/no-reqs/local-unknown-mime.test.ts, which was written and run
+ * green before this function existed.
+ */
+export async function extractUnrecognised(input: TextPathInput): Promise<ExtractedRecord[]> {
+  const { payload, filename, context, inputByteHint, route, settings } = input;
+  const { textModel, routerUrl, stackMode } = route;
+
+  let textContent: string;
+  try {
+    textContent = Buffer.from(payload, "base64").toString("utf-8");
+  } catch {
+    textContent = payload;
+  }
+
+  const requestPayload = {
+    model: textModel,
+    messages: [
+      { role: "system", content: buildExtractionPrompt(context) },
+      {
+        role: "user",
+        content: `/no_think\nFile: ${filename}\n\nDocument Content:\n${textContent}`,
+      },
+    ],
+    temperature: 0.1,
+    max_tokens: getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint),
+    // Disable thinking for every local model — the budget belongs to the JSON.
+    chat_template_kwargs: { enable_thinking: false },
+  };
+
+  try {
+    const outcome = await postChat({
+      url: routerUrl,
+      payload: requestPayload,
+      timeoutMs: EXTRACT_TIMEOUT_MS,
+      settings,
+    });
+    if (outcome.kind === "unavailable") {
+      throw unavailableError(outcome, routerUrl, stackMode);
+    }
+    if (outcome.kind === "http-error") {
+      console.error(
+        `[IngestionEngine][Local] Fallback extraction HTTP ${outcome.status} from router`,
+      );
+      return [];
+    }
+    const { records, choice, strippedLength } = parseCompletion(outcome.body, filename);
+    if (choice.finishReason === "length") {
+      console.warn(
+        `[IngestionEngine][Local] Fallback finish_reason=length for ${filename} — response may be truncated`,
+      );
+    }
+    if (records.length === 0 && choice.text.trim()) {
+      const preview = choice.text.slice(0, 200).replace(/\n/g, "\\n");
+      console.warn(
+        `[IngestionEngine][Local] Fallback 0 records from ${filename}. finish_reason="${choice.finishReason}" rawLen=${choice.rawContent.length} strippedLen=${strippedLength} preview="${preview}"`,
+      );
+    }
+    return records;
+  } catch (e: unknown) {
+    const transport = transportErrorFor(e, { url: routerUrl, stackMode, model: textModel });
+    if (transport) throw transport;
+    console.error(`[IngestionEngine][Local] Fallback ${filename}: ${errorMessage(e)}`);
+    return [];
+  }
+}
