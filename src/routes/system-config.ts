@@ -7,7 +7,7 @@
 import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { logInfo } from "../services/pipeline-logger";
-import { STATUS_BY_CODE } from "../http/errors";
+import { STATUS_BY_CODE } from "../presentation/http/errors";
 import { resolveWeaviateEndpoints } from "../weaviate/client-v3";
 
 /**

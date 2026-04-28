@@ -18,7 +18,7 @@ import type { CollectionMetadataPort, TenantPort } from "./route-deps";
 import { createCollectionGuards } from "./collections-guards";
 import { denialResponse } from "../services/caller-scope";
 import { logInfo } from "../services/pipeline-logger";
-import { STATUS_BY_CODE } from "../http/errors";
+import { STATUS_BY_CODE } from "../presentation/http/errors";
 import { asJsonObject } from "../http/json-object";
 
 export default function createCollectionsMetadataRoutes(

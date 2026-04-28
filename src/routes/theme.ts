@@ -13,7 +13,7 @@ import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import { ThemeService, normaliseDomain } from "../services/theme-service";
 import type { ClientPort, TenantPort } from "./route-deps";
-import { STATUS_BY_CODE, SUCCESS_STATUS } from "../http/errors";
+import { STATUS_BY_CODE, SUCCESS_STATUS } from "../presentation/http/errors";
 
 function getTenantIdFromJwt(headers: Record<string, string | undefined>): string | null {
   const auth = headers["authorization"] ?? headers["Authorization"] ?? "";

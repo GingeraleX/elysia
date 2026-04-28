@@ -17,7 +17,7 @@ import type { CollectionReadPort, TenantPort } from "./route-deps";
 import { createCollectionGuards } from "./collections-guards";
 import { denialResponse } from "../services/caller-scope";
 import { logInfo } from "../services/pipeline-logger";
-import { STATUS_BY_CODE } from "../http/errors";
+import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 /**
  * A page request for one collection. Every field is optional and the handler

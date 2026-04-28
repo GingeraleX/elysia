@@ -18,7 +18,7 @@ import { detectLocale, getMessages } from "../locales";
 import { isSuperAdminEmail } from "../middleware/super-admin";
 import type { JWTPayload } from "../middleware/tenancy";
 import { verifyToken } from "../middleware/tenancy";
-import { STATUS_BY_CODE } from "../http/errors";
+import { STATUS_BY_CODE } from "../presentation/http/errors";
 import {
   accounts,
   type AccountRecord,

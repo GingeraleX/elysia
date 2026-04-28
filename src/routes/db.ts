@@ -13,7 +13,7 @@ import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import type { ConversationPort, TenantPort } from "./route-deps";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
-import { STATUS_BY_CODE } from "../http/errors";
+import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 /**
  * A conversation saves a title and the tree itself. Both are optional because a

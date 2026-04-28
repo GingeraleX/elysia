@@ -8,7 +8,7 @@
 
 import { t } from "elysia";
 import type { DecoratedApp } from "../../app/base";
-import { STATUS_BY_CODE } from "../../http/errors";
+import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import {
   LOCAL_ROUTER_PORTS,
   MODEL_SWAP_CATALOG,

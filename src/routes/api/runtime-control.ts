@@ -11,7 +11,7 @@
 import { t } from "elysia";
 import type { DecoratedApp } from "../../app/base";
 import { defaultSettings } from "../../config/defaults";
-import { STATUS_BY_CODE } from "../../http/errors";
+import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import {
   ONLINE_CONFIG,
   PROCESSING_MODES,

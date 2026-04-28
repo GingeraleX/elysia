@@ -26,7 +26,7 @@ import type { Settings } from "../config/defaults";
 import fs from "fs";
 import path from "path";
 import { logInfo } from "../services/pipeline-logger";
-import { STATUS_BY_CODE } from "../http/errors";
+import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 // Ensure temp directory exists
 const tempDir = "/tmp/enviria-uploads";

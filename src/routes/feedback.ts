@@ -2,7 +2,8 @@
  * Feedback Routes
  * Mirrors: elysia/api/routes/feedback.py
  */
-import { fail, unavailable } from "../http/errors";
+import { unavailable } from "../domain/errors";
+import { fail } from "../presentation/http/errors";
 import { t } from "elysia";
 import type { DecoratedApp } from "../app/base";
 import type { FeedbackPort, TenantPort } from "./route-deps";
@@ -10,7 +11,7 @@ import { extractToken, verifyToken } from "../middleware/tenancy";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
 import { isSuperAdminEmail } from "../middleware/super-admin";
 import { logInfo } from "../services/pipeline-logger";
-import { STATUS_BY_CODE } from "../http/errors";
+import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 /**
  * A vote names a user, but the scope decides whether that user is the caller;

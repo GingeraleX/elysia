@@ -11,7 +11,7 @@ import { t } from "elysia";
 import type { ClientPort, CollectionMetadataPort, TenantPort } from "../route-deps";
 import { toWeaviateClassName } from "../../services/collection-name-utils";
 import { logInfo } from "../../services/pipeline-logger";
-import { STATUS_BY_CODE } from "../../http/errors";
+import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../../services/caller-scope";
 import { resolveDisplayTypes } from "../../services/display-types";
 import { ingestionManager, type IngestionPort } from "./ingestion";

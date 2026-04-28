@@ -7,7 +7,7 @@
 
 import type { DecoratedApp } from "../../app/base";
 import { defaultBackendConfig, defaultFrontendConfig } from "../../config/defaults";
-import { STATUS_BY_CODE } from "../../http/errors";
+import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import { asJsonObject } from "../../http/json-object";
 import { ONLINE_CONFIG, buildModelsResponse } from "../../services/model-registry";
 import { logInfo } from "../../services/pipeline-logger";

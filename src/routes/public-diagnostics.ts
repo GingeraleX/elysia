@@ -10,7 +10,7 @@
  */
 import type { DecoratedApp } from "../app/base";
 import type { ClientPort } from "./route-deps";
-import { STATUS_BY_CODE } from "../http/errors";
+import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 // Chained factories cannot declare `DecoratedApp` as their return type: Elysia's
 // `Routes`/`Metadata` generics are invariant, so the chained value is not

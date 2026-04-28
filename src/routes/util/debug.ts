@@ -5,7 +5,7 @@
  * bearer token is refused before any environment detail is assembled.
  */
 import type { DecoratedApp } from "../../app/base";
-import { STATUS_BY_CODE } from "../../http/errors";
+import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import { asJsonObject } from "../../http/json-object";
 import { LOCAL_ROUTER_BASE_URL } from "../../services/model-registry";
 

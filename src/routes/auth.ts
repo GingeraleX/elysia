@@ -3,7 +3,7 @@ import type { DecoratedApp } from "../app/base";
 import type { ConfigPort, TenantPort } from "./route-deps";
 import { detectLocale, getMessages } from "../locales";
 import { isSuperAdminEmail } from "../middleware/super-admin";
-import { STATUS_BY_CODE, SUCCESS_STATUS } from "../http/errors";
+import { STATUS_BY_CODE, SUCCESS_STATUS } from "../presentation/http/errors";
 import { accounts } from "../repositories/account-repository";
 
 /**

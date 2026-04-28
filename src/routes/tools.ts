@@ -33,7 +33,7 @@ import {
   type ToolName,
 } from "../services/tool-registry";
 import { logInfo } from "../services/pipeline-logger";
-import { STATUS_BY_CODE } from "../http/errors";
+import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 function isValidTool(id: unknown): id is ToolName {
   return isToolName(id);
