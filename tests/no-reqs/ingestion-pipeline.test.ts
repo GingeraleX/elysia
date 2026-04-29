@@ -11,9 +11,9 @@ import {
   chunk,
   EMBED_BATCH_SIZE,
   UPSERT_BATCH_SIZE,
-} from "../../src/services/ingestion/pipeline/chunk";
-import { embedRecords } from "../../src/services/ingestion/pipeline/embed-stage";
-import { upsertObjects } from "../../src/services/ingestion/pipeline/upsert-stage";
+} from "../../src/application/ingestion/pipeline/chunk";
+import { embedRecords } from "../../src/application/ingestion/pipeline/embed-stage";
+import { upsertObjects } from "../../src/application/ingestion/pipeline/upsert-stage";
 
 describe("chunk", () => {
   it("splits into batches and keeps the last partial batch", () => {

@@ -12,7 +12,11 @@
 import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import type { ConversationPort, TenantPort } from "./route-deps";
-import { denialResponse, resolveCallerScope, scopeDepsFor } from "../services/caller-scope";
+import {
+  denialResponse,
+  resolveCallerScope,
+  scopeDepsFor,
+} from "../application/tenancy/caller-scope";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 /**

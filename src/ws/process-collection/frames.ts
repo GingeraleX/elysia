@@ -5,7 +5,7 @@
  * handler stay a coordinator.
  */
 import type { ProcessingMode } from "../../services/model-registry";
-import type { ExtractedRecord } from "../../services/ingestion/ingestion-engine";
+import type { ExtractedRecord } from "../../application/ingestion/ingestion-engine";
 import type { WsInbound } from "../query-handler";
 
 /** One object as Weaviate's batch endpoint expects it. */

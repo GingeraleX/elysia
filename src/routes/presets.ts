@@ -28,11 +28,11 @@
 
 import type { DecoratedApp } from "../app/base";
 import type { ClientPort, TenantPort } from "./route-deps";
-import type { ScopeTenantPort } from "../services/caller-scope";
+import type { ScopeTenantPort } from "../application/tenancy/caller-scope";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { detectLocale, getMessages } from "../domain/locales";
 import type { Messages } from "../domain/locales/types";
-import { logInfo } from "../services/pipeline-logger";
+import { logInfo } from "../shared/pipeline-logger";
 import { isWebSearchConfigured } from "../services/searxng-service";
 import { registeredTools, TOOL_SPECS } from "../domain/graph/tool-registry";
 import {
@@ -49,8 +49,11 @@ import {
   type PresetAction,
   type PresetDenialReason,
   type PresetViewer,
-} from "../services/preset-auth";
-import { GraphPresetService, type GraphPresetRow } from "../services/graph-preset-service";
+} from "../application/presets/preset-auth";
+import {
+  GraphPresetService,
+  type GraphPresetRow,
+} from "../application/presets/graph-preset-service";
 import { accounts } from "../repositories/account-repository";
 
 const STATUS: Record<PresetDenialReason, number> = {

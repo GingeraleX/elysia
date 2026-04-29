@@ -4,13 +4,13 @@
  * embedding fails — content search still works without them), and the batch
  * upsert whose accepted count the `done` frame reports.
  */
-import { EmbeddingService } from "../../../services/embedding-service";
+import { EmbeddingService } from "../../../application/embeddings/embedding-service";
 import { LOCAL_EMBED_MODELS, resolveEmbedModel } from "../../../services/model-registry";
 import type { ProcessingMode } from "../../../services/model-registry";
-import type { ExtractedRecord } from "../../../services/ingestion/ingestion-engine";
-import { embedRecords } from "../../../services/ingestion/pipeline/embed-stage";
-import { upsertObjects } from "../../../services/ingestion/pipeline/upsert-stage";
-import { plog } from "../../../services/pipeline-logger";
+import type { ExtractedRecord } from "../../../application/ingestion/ingestion-engine";
+import { embedRecords } from "../../../application/ingestion/pipeline/embed-stage";
+import { upsertObjects } from "../../../application/ingestion/pipeline/upsert-stage";
+import { plog } from "../../../shared/pipeline-logger";
 import { buildBatchObjects } from "../frames";
 import { persistWeaviateBatch } from "./weaviate-batch";
 

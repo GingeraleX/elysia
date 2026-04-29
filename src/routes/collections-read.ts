@@ -15,8 +15,8 @@ import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
 import type { CollectionReadPort, TenantPort } from "./route-deps";
 import { createCollectionGuards } from "./collections-guards";
-import { denialResponse } from "../services/caller-scope";
-import { logInfo } from "../services/pipeline-logger";
+import { denialResponse } from "../application/tenancy/caller-scope";
+import { logInfo } from "../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 /**

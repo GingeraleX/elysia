@@ -5,7 +5,7 @@ import {
   registeredTools,
   type ToolSpec,
 } from "../../src/domain/graph/tool-registry";
-import { buildRoutingPrompt } from "../../src/services/agent-service";
+import { buildRoutingPrompt } from "../../src/application/agents/agent-service";
 
 /**
  * The routing layer is open for extension.

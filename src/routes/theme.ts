@@ -11,7 +11,7 @@
 
 import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
-import { ThemeService, normaliseDomain } from "../services/theme-service";
+import { ThemeService, normaliseDomain } from "../application/theme/theme-service";
 import type { ClientPort, TenantPort } from "./route-deps";
 import { STATUS_BY_CODE, SUCCESS_STATUS } from "../presentation/http/errors";
 

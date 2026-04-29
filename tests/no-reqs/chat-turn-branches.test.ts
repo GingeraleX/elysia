@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { runChatTurn } from "../../src/services/chat-turn";
+import { runChatTurn } from "../../src/application/chat/chat-turn";
 import {
   chunkText,
   frameRecorder,

@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import type { ThemeService as ThemeServiceClass } from "../../src/services/theme-service";
+import type { ThemeService as ThemeServiceClass } from "../../src/application/theme/theme-service";
 import { weaviateDouble } from "./support/weaviate-double";
 
 // ── Mock collection API ─────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ describe("ThemeService", () => {
   beforeEach(async () => {
     rows = [];
     recordedFilters.length = 0;
-    ({ ThemeService } = await import("../../src/services/theme-service"));
+    ({ ThemeService } = await import("../../src/application/theme/theme-service"));
   });
 
   const themeRow = (overrides: Partial<Record<string, unknown>> = {}): FakeObject => ({

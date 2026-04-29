@@ -18,7 +18,7 @@ import {
   isProcessingMode,
   resolveSwapModel,
 } from "../../services/model-registry";
-import { logInfo } from "../../services/pipeline-logger";
+import { logInfo } from "../../shared/pipeline-logger";
 import { STACK_MODES, isStackMode } from "../../services/runtime/runtime-state";
 import type { RuntimeState } from "../../services/runtime/runtime-state";
 import { probeSsh, spawnStackRestart } from "../../services/runtime/process-supervisor";

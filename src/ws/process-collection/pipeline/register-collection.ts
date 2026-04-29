@@ -11,9 +11,9 @@ import type {
   CollectionAnalysisPort,
   CollectionMetadataPort,
 } from "../../../routes/route-deps";
-import type { ExtractedRecord } from "../../../services/ingestion/ingestion-engine";
+import type { ExtractedRecord } from "../../../application/ingestion/ingestion-engine";
 import { asString } from "../../../weaviate/graphql-result";
-import { logInfo, plog } from "../../../services/pipeline-logger";
+import { logInfo, plog } from "../../../shared/pipeline-logger";
 import { mergeCollectionMetadata } from "../frames";
 
 export type RegistryService = CollectionMetadataPort & CollectionAnalysisPort & ClientPort;

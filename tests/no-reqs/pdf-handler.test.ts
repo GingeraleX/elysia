@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { PdfHandler } from "../../src/embeddings/handlers/pdf-handler";
+import { PdfHandler } from "../../src/application/embeddings/handlers/pdf-handler";
 
 /** A one-page PDF with the text "Hello PDF", hand-written so no fixture is needed. */
 const MINIMAL_PDF = `%PDF-1.4

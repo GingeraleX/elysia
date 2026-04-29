@@ -16,8 +16,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
-import * as connection from "../../src/services/ingestion/extract/connection";
-import { RouterConnectionError } from "../../src/services/ingestion/extract/connection";
+import * as connection from "../../src/application/ingestion/extract/connection";
+import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
 
 let requests: Array<{ url: string; body: Record<string, unknown> }>;
 let probes: number[];
@@ -25,7 +25,7 @@ let slotsUp: Record<number, boolean>;
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
 let healthSpy: ReturnType<typeof spyOn> | null = null;
 
-const { extractLocal } = await import("../../src/services/ingestion/extract/local");
+const { extractLocal } = await import("../../src/application/ingestion/extract/local");
 
 const settings = (mode: string): Record<string, unknown> => ({
   STACK_MODE: mode,

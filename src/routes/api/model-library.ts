@@ -17,8 +17,8 @@ import {
   getSlotCatalog,
   resolveSwapModel,
 } from "../../services/model-registry";
-import { logInfo } from "../../services/pipeline-logger";
-import { plan as planStack } from "../../services/resource-planner";
+import { logInfo } from "../../shared/pipeline-logger";
+import { plan as planStack } from "../../application/planning/resource-planner";
 import type { SlotType } from "../../services/model-registry";
 import type { RuntimeState, SlotKey } from "../../services/runtime/runtime-state";
 import { spawnSlotSwap } from "../../services/runtime/process-supervisor";

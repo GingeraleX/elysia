@@ -20,7 +20,7 @@
  */
 import { spawn, type ChildProcess } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
-import { logInfo } from "../pipeline-logger";
+import { logInfo } from "../../shared/pipeline-logger";
 import { resolveEnvLocalPath } from "./runtime-state";
 
 /** Where the control plane lives, from the environment, normalised. */

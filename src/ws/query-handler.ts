@@ -8,11 +8,11 @@
  * a service change and never a socket change.
  */
 import type { DecoratedApp, CreateAppDeps } from "../app/base";
-import type { ChatTurnService } from "../services/chat-turn-port";
+import type { ChatTurnService } from "../application/chat/chat-turn-port";
 import type { RuntimeState } from "../services/runtime/runtime-state";
 import type { ClientPort } from "../routes/route-deps";
-import { runChatTurn } from "../services/chat-turn";
-import { presetLookupFor } from "../services/preset-resolver";
+import { runChatTurn } from "../application/chat/chat-turn";
+import { presetLookupFor } from "../application/presets/preset-resolver";
 
 /** Inbound WebSocket message payload — parsed JSON of unknown shape. */
 export type WsInbound = Record<string, unknown>;

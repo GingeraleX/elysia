@@ -14,7 +14,7 @@
  *   - ocr-solo has no Flash slot, so text goes to the OCR model instead.
  */
 import { describe, expect, it } from "bun:test";
-import { resolveStackRoute } from "../../src/services/ingestion/extract/routing";
+import { resolveStackRoute } from "../../src/application/ingestion/extract/routing";
 
 /** Local aliases with a port in LOCAL_ROUTER_PORTS, so visionUrl is accountable. */
 const settings = (

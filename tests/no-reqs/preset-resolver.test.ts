@@ -17,9 +17,9 @@ import {
   presetToolIds,
   resolveTurnPreset,
   type PresetLookup,
-} from "../../src/services/preset-resolver";
-import type { GraphPresetRow } from "../../src/services/graph-preset-service";
-import type { PresetViewer } from "../../src/services/preset-auth";
+} from "../../src/application/presets/preset-resolver";
+import type { GraphPresetRow } from "../../src/application/presets/graph-preset-service";
+import type { PresetViewer } from "../../src/application/presets/preset-auth";
 
 const ROW_ID = "11111111-2222-3333-4444-555555555555";
 

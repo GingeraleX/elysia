@@ -9,7 +9,7 @@
  */
 import type { ConfigPort, TenantPort } from "../../routes/route-deps";
 import type { ProcessingMode } from "../../services/model-registry";
-import { logInfo, plog } from "../../services/pipeline-logger";
+import { logInfo, plog } from "../../shared/pipeline-logger";
 import { accounts } from "../../repositories/account-repository";
 
 export type IngestTenant =

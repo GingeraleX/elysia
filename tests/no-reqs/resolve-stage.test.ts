@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { resolveTurn } from "../../src/services/pipeline/resolve-stage";
+import { resolveTurn } from "../../src/application/chat/pipeline/resolve-stage";
 import { frameRecorder, makeQuotaStore, makeService, noAccount } from "./support/chat-turn-harness";
 
 const base = {

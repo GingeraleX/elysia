@@ -5,7 +5,7 @@
  * category counts, keywords, field names and the display mappings the Data page
  * renders with.
  */
-import type { EmbeddedObject } from "../../embeddings/types";
+import type { EmbeddedObject } from "../../application/embeddings/types";
 
 export interface EmbedderConfig {
   provider?: string;

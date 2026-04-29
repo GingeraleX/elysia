@@ -11,8 +11,8 @@
  * endpoint has no v3 equivalent that reports per-object results.
  */
 import type { ClientPort } from "../route-deps";
-import type { EmbeddedObject } from "../../embeddings/types";
-import { logInfo } from "../../services/pipeline-logger";
+import type { EmbeddedObject } from "../../application/embeddings/types";
+import { logInfo } from "../../shared/pipeline-logger";
 
 /** The slice of GET /v1/schema this route reads: class name and index type. */
 interface SchemaResponse {

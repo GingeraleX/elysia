@@ -9,9 +9,9 @@ import type { ProcessingMode } from "../../../services/model-registry";
 import {
   detectGlobalContext,
   detectLocalContext,
-} from "../../../services/ingestion/ingestion-engine";
-import type { RawFilePayload } from "../../../services/ingestion/file-preprocessor";
-import { logInfo } from "../../../services/pipeline-logger";
+} from "../../../application/ingestion/ingestion-engine";
+import type { RawFilePayload } from "../../../application/ingestion/file-preprocessor";
+import { logInfo } from "../../../shared/pipeline-logger";
 
 export async function detectDocumentContext(opts: {
   files: readonly RawFilePayload[];

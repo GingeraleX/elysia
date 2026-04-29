@@ -8,14 +8,14 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
 import { buildPdf } from "./support/pdf-fixture";
-import * as connection from "../../src/services/ingestion/extract/connection";
-import * as pdfText from "../../src/services/ingestion/extract/pdf-text";
+import * as connection from "../../src/application/ingestion/extract/connection";
+import * as pdfText from "../../src/application/ingestion/extract/pdf-text";
 
 let healthSpy: ReturnType<typeof spyOn> | null = null;
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
 let pdfSpy: ReturnType<typeof spyOn> | null = null;
 
-const { extractLocal } = await import("../../src/services/ingestion/extract/local");
+const { extractLocal } = await import("../../src/application/ingestion/extract/local");
 
 const settings = {
   STACK_MODE: "conversation",

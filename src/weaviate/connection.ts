@@ -9,7 +9,7 @@
  */
 import type { WeaviateClient as V3Client } from "weaviate-client";
 import { connectWeaviateV3, probeWeaviateGrpc } from "./client-v3";
-import { logInfo } from "../services/pipeline-logger";
+import { logInfo } from "../shared/pipeline-logger";
 
 /** Explicit arg, then WEAVIATE_URL, then host/port, then the dev default. */
 export function resolveWeaviateUrl(

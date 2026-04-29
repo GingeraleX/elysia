@@ -3,7 +3,7 @@ import {
   decideByKeyword,
   keywordRuleIds,
   type KeywordRule,
-} from "../../src/services/agent-service";
+} from "../../src/application/agents/agent-service";
 
 describe("keyword routing registry", () => {
   it("keeps the documented priority order", () => {

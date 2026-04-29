@@ -8,7 +8,11 @@
  * `collectionVisible` answers "is this name registered to that tenant" — the
  * registry lookup that replaced taking a collection name on trust.
  */
-import { resolveCallerScope, scopeDepsFor, type ScopeResult } from "../services/caller-scope";
+import {
+  resolveCallerScope,
+  scopeDepsFor,
+  type ScopeResult,
+} from "../application/tenancy/caller-scope";
 import type { TenantPort } from "./route-deps";
 
 export interface CollectionGuards {

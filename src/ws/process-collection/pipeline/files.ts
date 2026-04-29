@@ -4,8 +4,11 @@
  * (PDF → text or images, DOCX → text, XLSX → one CSV per sheet). Both steps are
  * best-effort — a failure falls back to the raw file rather than losing it.
  */
-import { preprocessFile, type RawFilePayload } from "../../../services/ingestion/file-preprocessor";
-import { plog } from "../../../services/pipeline-logger";
+import {
+  preprocessFile,
+  type RawFilePayload,
+} from "../../../application/ingestion/file-preprocessor";
+import { plog } from "../../../shared/pipeline-logger";
 
 /** Save the originals under the collection's uploads directory. */
 export async function saveUploadFiles(

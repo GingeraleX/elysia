@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { createTreeConfigStore, peekTreeConfig } from "../../src/routes/tree-config";
 import { createStarterCache } from "../../src/routes/util/starter-cache";
-import { consumeGuestMessage, createMemoryQuotaFallback } from "../../src/services/guest-quota";
+import {
+  consumeGuestMessage,
+  createMemoryQuotaFallback,
+} from "../../src/application/tenancy/guest-quota";
 import type { QuotaStore } from "../../src/repositories/quota-repository";
 import { defaultBackendConfig } from "../../src/domain/config/defaults";
 

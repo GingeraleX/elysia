@@ -32,7 +32,7 @@ import {
   setToolEnabled,
   type ToolName,
 } from "../domain/graph/tool-registry";
-import { logInfo } from "../services/pipeline-logger";
+import { logInfo } from "../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 function isValidTool(id: unknown): id is ToolName {

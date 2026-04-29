@@ -7,11 +7,11 @@
  * announce it, plus the `setIngestionActive` flag that the runtime control
  * plane reads to refuse a model swap mid-import.
  */
-import { analyseCollection } from "../../services/collection-analysis-service";
-import { toWeaviateClassName } from "../../services/collection-name-utils";
+import { analyseCollection } from "../../application/collections/collection-analysis-service";
+import { toWeaviateClassName } from "../../application/collections/collection-name-utils";
 import type { ProcessingMode } from "../../services/model-registry";
-import type { RawFilePayload } from "../../services/ingestion/file-preprocessor";
-import { b64Bytes, fmtBytes, logInfo, plog, plogSection } from "../../services/pipeline-logger";
+import type { RawFilePayload } from "../../application/ingestion/file-preprocessor";
+import { b64Bytes, fmtBytes, logInfo, plog, plogSection } from "../../shared/pipeline-logger";
 import type { RuntimeState } from "../../services/runtime/runtime-state";
 import { setIngestionActive } from "../../services/slot-state";
 import type { Messages } from "../../domain/locales/types";
@@ -91,7 +91,7 @@ export async function runFileIngestion(ctx: IngestContext): Promise<void> {
         (f) => f.mime_type.startsWith("image/") || f.mime_type === "application/pdf",
       );
       if (hasImageFiles && currentStackMode === "conversation") {
-        const { checkSlotHealth } = await import("../../services/ingestion/ingestion-engine");
+        const { checkSlotHealth } = await import("../../application/ingestion/ingestion-engine");
         const ocrRunning = await checkSlotHealth(8083, tenantSettings);
         if (!ocrRunning) {
           send({

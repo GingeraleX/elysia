@@ -9,7 +9,7 @@
  */
 import { createApp } from "./app";
 import { WeaviateService } from "./weaviate/service";
-import { logInfo } from "./services/pipeline-logger";
+import { logInfo } from "./shared/pipeline-logger";
 
 logInfo("\n📡 BACKEND STARTING UP");
 logInfo("============================================================");

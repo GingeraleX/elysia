@@ -21,11 +21,11 @@ import type {
   CollectionReadPort,
   ConfigPort,
 } from "./route-deps";
-import { analyseCollection } from "../services/collection-analysis-service";
+import { analyseCollection } from "../application/collections/collection-analysis-service";
 import type { Settings } from "../domain/config/defaults";
 import fs from "fs";
 import path from "path";
-import { logInfo } from "../services/pipeline-logger";
+import { logInfo } from "../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 // Ensure temp directory exists

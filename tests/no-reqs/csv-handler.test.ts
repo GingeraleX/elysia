@@ -9,7 +9,7 @@
  * handler's own error instead of a raw library exception.
  */
 import { describe, expect, it } from "bun:test";
-import { CsvHandler } from "../../src/embeddings/handlers/csv-handler";
+import { CsvHandler } from "../../src/application/embeddings/handlers/csv-handler";
 
 function csvFile(text: string): File {
   return new File([text], "rows.csv", { type: "text/csv" });

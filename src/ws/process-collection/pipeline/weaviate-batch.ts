@@ -3,7 +3,7 @@
  * A rejected request counts as zero: the `done` frame must not report the
  * attempted count as stored, or a total failure looks like a success.
  */
-import { plog } from "../../../services/pipeline-logger";
+import { plog } from "../../../shared/pipeline-logger";
 import { countAcceptedObjects, type WeaviateBatchObject } from "../frames";
 
 export async function persistWeaviateBatch(

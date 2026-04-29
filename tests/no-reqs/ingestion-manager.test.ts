@@ -21,9 +21,13 @@ import {
   type FileRouter,
   type IngestionModelDeps,
   type SourceType,
-} from "../../src/embeddings/ingestion-manager";
+} from "../../src/application/embeddings/ingestion-manager";
 import type { AuditRecord } from "../../src/audit/audit-logger";
-import type { EmbeddingHandler, ModelConfig, RawChunk } from "../../src/embeddings/types";
+import type {
+  EmbeddingHandler,
+  ModelConfig,
+  RawChunk,
+} from "../../src/application/embeddings/types";
 
 const USER = { userId: "user-a", organizationId: "org-a", roles: ["MEMBER"] };
 

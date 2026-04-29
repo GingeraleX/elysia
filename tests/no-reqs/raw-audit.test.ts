@@ -18,7 +18,7 @@ import {
   RAW_AUDIT_TTL_MS,
   type RawAuditViewer,
   type RawAuditInput,
-} from "../../src/services/raw-audit";
+} from "../../src/application/chat/raw-audit";
 
 const approved = (over: Partial<RawAuditViewer> = {}): RawAuditViewer => ({
   userId: "u-1",

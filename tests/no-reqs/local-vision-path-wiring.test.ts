@@ -7,14 +7,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
-import * as connection from "../../src/services/ingestion/extract/connection";
-import * as visionPath from "../../src/services/ingestion/extract/vision-path";
+import * as connection from "../../src/application/ingestion/extract/connection";
+import * as visionPath from "../../src/application/ingestion/extract/vision-path";
 
 let healthSpy: ReturnType<typeof spyOn> | null = null;
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
 let visionSpy: ReturnType<typeof spyOn> | null = null;
 
-const { extractLocal } = await import("../../src/services/ingestion/extract/local");
+const { extractLocal } = await import("../../src/application/ingestion/extract/local");
 
 const settings = {
   STACK_MODE: "conversation",

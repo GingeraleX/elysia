@@ -12,7 +12,7 @@ import type { DecoratedApp } from "../app/base";
 import type { ConfigPort, TenantPort } from "./route-deps";
 import type { BackendConfig, Settings } from "../domain/config/defaults";
 import { defaultBackendConfig } from "../domain/config/defaults";
-import { logInfo } from "../services/pipeline-logger";
+import { logInfo } from "../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 // Per-conversation tree config, mirroring Python's in-memory UserManager.trees.

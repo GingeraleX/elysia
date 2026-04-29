@@ -6,10 +6,10 @@
  * factories rather than rebuilt per request. Tests inject their own manager
  * through `IngestionPort` instead of instantiating this module's.
  */
-import { IngestionManager } from "../../embeddings/ingestion-manager";
-import { EmbeddingRouter } from "../../embeddings/embedding-router";
+import { IngestionManager } from "../../application/embeddings/ingestion-manager";
+import { EmbeddingRouter } from "../../application/embeddings/embedding-router";
 import { AuditLogger } from "../../audit/audit-logger";
-import { logInfo } from "../../services/pipeline-logger";
+import { logInfo } from "../../shared/pipeline-logger";
 
 /** The embedding router — also the source of the supported file types. */
 export const embeddingRouter = new EmbeddingRouter();

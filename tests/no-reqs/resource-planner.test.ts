@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { plan, parseVramGb } from "../../src/services/resource-planner";
+import { plan, parseVramGb } from "../../src/application/planning/resource-planner";
 
 describe("ResourcePlanner", () => {
   describe("parseVramGb", () => {

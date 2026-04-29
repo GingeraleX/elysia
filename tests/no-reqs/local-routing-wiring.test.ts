@@ -12,15 +12,15 @@
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
-import * as connection from "../../src/services/ingestion/extract/connection";
-import * as routing from "../../src/services/ingestion/extract/routing";
+import * as connection from "../../src/application/ingestion/extract/connection";
+import * as routing from "../../src/application/ingestion/extract/routing";
 
 const ROUTER = "http://route.test:9999/v1/chat/completions";
 
 let healthSpy: ReturnType<typeof spyOn> | null = null;
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
 
-const { extractLocal } = await import("../../src/services/ingestion/extract/local");
+const { extractLocal } = await import("../../src/application/ingestion/extract/local");
 
 const settings = { STACK_MODE: "conversation", LOCAL_BASE_MODEL: "tenant-model" };
 

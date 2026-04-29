@@ -16,7 +16,7 @@ import {
   isSensitiveKey,
   previewColumns,
   sanitiseCell,
-} from "../../src/services/view-environment";
+} from "../../src/application/chat/view-environment";
 
 const row = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   category: "invoice",

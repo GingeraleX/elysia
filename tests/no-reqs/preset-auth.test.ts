@@ -12,7 +12,7 @@ import {
   filterForScope,
   type PresetAction,
   type PresetViewer,
-} from "../../src/services/preset-auth";
+} from "../../src/application/presets/preset-auth";
 
 const guest = (): PresetViewer => ({
   userId: null,

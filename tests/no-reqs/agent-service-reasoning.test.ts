@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, spyOn } from "bun:test";
-import { decideIntent } from "../../src/services/agent-service";
+import { decideIntent } from "../../src/application/agents/agent-service";
 import { reasoningText, type GraphReasoningKey } from "../../src/domain/graph/graph-model";
 import { getMessages, type Locale } from "../../src/domain/locales";
 import { fetchStub } from "./support/fetch-stub";

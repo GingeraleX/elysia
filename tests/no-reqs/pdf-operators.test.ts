@@ -8,7 +8,7 @@
  * it never throws, it just finds fewer strings.
  */
 import { describe, expect, it } from "bun:test";
-import { pdfOperatorsToText } from "../../src/services/ingestion/extract/pdf-text";
+import { pdfOperatorsToText } from "../../src/application/ingestion/extract/pdf-text";
 
 describe("pdfOperatorsToText", () => {
   it("collects every drawn string in order, operator-heavy input included", () => {

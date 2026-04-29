@@ -16,7 +16,7 @@
 import { existsSync, readFileSync } from "fs";
 import type { ProcessingMode } from "../model-registry";
 import { resolveSwapModel } from "../model-registry";
-import { logInfo } from "../pipeline-logger";
+import { logInfo } from "../../shared/pipeline-logger";
 
 /** Which GPU stack `start_agents.sh` was last asked to bring up. */
 export const STACK_MODES = [

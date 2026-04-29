@@ -17,7 +17,7 @@ import type {
 import { detectLocale, getMessages } from "../../domain/locales";
 import { accounts } from "../../repositories/account-repository";
 import type { ProcessingMode } from "../../services/model-registry";
-import { plog } from "../../services/pipeline-logger";
+import { plog } from "../../shared/pipeline-logger";
 import type { RuntimeState } from "../../services/runtime/runtime-state";
 import { runCollectionAnalysis } from "./analysis";
 import { parseInboundMessage } from "./frames";

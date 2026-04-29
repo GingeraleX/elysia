@@ -2,8 +2,8 @@ import { SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, mock } from "bun:test";
 import { createBase, type DecoratedApp } from "../../src/app/base";
 import type { WeaviateService } from "../../src/weaviate/service";
-import type { IngestionManager } from "../../src/embeddings/ingestion-manager";
-import type { EmbeddedObject } from "../../src/embeddings/types";
+import type { IngestionManager } from "../../src/application/embeddings/ingestion-manager";
+import type { EmbeddedObject } from "../../src/application/embeddings/types";
 
 /**
  * `POST /api/import/start`, driven to its metadata write.

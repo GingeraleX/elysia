@@ -8,9 +8,9 @@ import {
   RouterConnectionError,
   extractPage,
   sleep,
-} from "../../../services/ingestion/ingestion-engine";
-import type { ExtractedRecord } from "../../../services/ingestion/ingestion-engine";
-import type { RawFilePayload } from "../../../services/ingestion/file-preprocessor";
+} from "../../../application/ingestion/ingestion-engine";
+import type { ExtractedRecord } from "../../../application/ingestion/ingestion-engine";
+import type { RawFilePayload } from "../../../application/ingestion/file-preprocessor";
 import type { ProcessingMode } from "../../../services/model-registry";
 import type { RuntimeState } from "../../../services/runtime/runtime-state";
 import { cleanSourceFilename, isVisionPage, pageProgressLabel } from "../frames";

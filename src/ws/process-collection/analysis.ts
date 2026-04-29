@@ -3,7 +3,7 @@
  * collection that is already stored. The settings lookup is best-effort — an
  * unreachable config store means the deployment defaults, not a refusal.
  */
-import { analyseCollection } from "../../services/collection-analysis-service";
+import { analyseCollection } from "../../application/collections/collection-analysis-service";
 import type { ConfigPort, TenantPort } from "../../routes/route-deps";
 import type { ProcessingMode } from "../../services/model-registry";
 import { loadAnalysisSettings } from "./tenant";

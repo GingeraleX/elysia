@@ -6,7 +6,7 @@
  * environment or touches a store, which is what makes it testable without a
  * model call.
  */
-import { logInfo } from "../../services/pipeline-logger";
+import { logInfo } from "../../shared/pipeline-logger";
 import type { ExtractedRecord } from "./record";
 
 // ─────────────────────────────────────────────────

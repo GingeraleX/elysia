@@ -19,7 +19,7 @@
 import type { DecoratedApp } from "../app/base";
 import { requireOwner } from "./admin-users";
 import type { ConversationPort } from "./route-deps";
-import { isBrokenTitle, sanitizeTitle } from "../services/conversation-title";
+import { isBrokenTitle, sanitizeTitle } from "../application/chat/conversation-title";
 import {
   TOOL_SPECS,
   isToolName,

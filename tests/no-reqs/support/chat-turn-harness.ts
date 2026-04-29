@@ -1,7 +1,7 @@
 import { mock, spyOn } from "bun:test";
-import type { ChatTurnService } from "../../../src/services/chat-turn-port";
+import type { ChatTurnService } from "../../../src/application/chat/chat-turn-port";
 import type { QuotaStore } from "../../../src/repositories/quota-repository";
-import type { PresetLookup } from "../../../src/services/preset-resolver";
+import type { PresetLookup } from "../../../src/application/presets/preset-resolver";
 
 /**
  * Doubles for a chat turn: the nine-method data port, the guest counter, the

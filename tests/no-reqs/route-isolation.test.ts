@@ -618,7 +618,8 @@ describe("/audit/raw", () => {
   });
 
   it("🔒 CRITICAL: another tenant's audit reads as expired, not as content", async () => {
-    const { recordRawAudit, resetRawAuditBuffer } = await import("../../src/services/raw-audit");
+    const { recordRawAudit, resetRawAuditBuffer } =
+      await import("../../src/application/chat/raw-audit");
     resetRawAuditBuffer();
     recordRawAudit({
       tenantId: TENANT_A,
@@ -654,7 +655,8 @@ describe("/audit/raw", () => {
   });
 
   it("lets a real OWNER read another tenant explicitly", async () => {
-    const { recordRawAudit, resetRawAuditBuffer } = await import("../../src/services/raw-audit");
+    const { recordRawAudit, resetRawAuditBuffer } =
+      await import("../../src/application/chat/raw-audit");
     resetRawAuditBuffer();
     recordRawAudit({
       tenantId: TENANT_A,

@@ -28,8 +28,8 @@ await mock.module("../../src/services/prisma", () => ({
 }));
 
 // Imported after the prisma mock so chatTurn binds the stub, not a real client.
-const { runChatTurn } = await import("../../src/services/chat-turn");
-import type { ChatTurnService } from "../../src/services/chat-turn-port";
+const { runChatTurn } = await import("../../src/application/chat/chat-turn");
+import type { ChatTurnService } from "../../src/application/chat/chat-turn-port";
 import type { GraphPayload, EdgePayload } from "@enviria/contracts";
 import { fetchStub } from "./support/fetch-stub";
 

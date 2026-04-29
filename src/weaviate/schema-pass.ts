@@ -16,7 +16,7 @@ import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client"
 import { WEAVIATE_CLASSES } from "./schemas";
 import type { ClassProperty } from "./schemas";
 import { errorMessage } from "./errors";
-import { logInfo } from "../services/pipeline-logger";
+import { logInfo } from "../shared/pipeline-logger";
 
 /** A property definition inside a Weaviate class schema. */
 export interface SchemaProperty {

@@ -25,7 +25,7 @@ import {
 import type { RuntimeState } from "../services/runtime/runtime-state";
 import { readSlotAliases } from "../services/runtime/runtime-state";
 import { applyModelConfig } from "../services/runtime/model-runtime";
-import { logInfo } from "../services/pipeline-logger";
+import { logInfo } from "../shared/pipeline-logger";
 
 /** A stored Collection row as returned by WeaviateService.getTenantCollections. */
 interface CollectionListRow {

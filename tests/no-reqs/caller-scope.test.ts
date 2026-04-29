@@ -14,7 +14,7 @@ import {
   resolveCallerScope,
   type ScopeDeps,
   type ScopeUserRow,
-} from "../../src/services/caller-scope";
+} from "../../src/application/tenancy/caller-scope";
 import type { JWTPayload } from "../../src/middleware/tenancy";
 
 const SHOWCASE = "tenant-showcase";

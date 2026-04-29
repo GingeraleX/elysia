@@ -13,7 +13,7 @@
  * "which GGUF is loaded" is the answer that decides whether the *next* save
  * needs to swap anything.
  */
-import { logInfo } from "../pipeline-logger";
+import { logInfo } from "../../shared/pipeline-logger";
 import { MODEL_SWAP_CATALOG, resolveSwapModel } from "../model-registry";
 import {
   callRouterControl,
