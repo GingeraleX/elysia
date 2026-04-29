@@ -31,7 +31,7 @@ import {
   registeredTools,
   setToolEnabled,
   type ToolName,
-} from "../services/tool-registry";
+} from "../domain/graph/tool-registry";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 

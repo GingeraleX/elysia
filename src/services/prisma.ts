@@ -8,7 +8,7 @@
  *   ❌ import { PrismaClient } from "../generated/prisma/client"; const prisma = new PrismaClient()
  *
  * Correct usage:
- *   ✅ import prisma from "../services/prisma"
+ *   ✅ import prisma from "./prisma"
  *
  * Prisma 7 has no Rust query engine: the client speaks to PostgreSQL through
  * the `pg` driver adapter, so the connection string is read here (and only

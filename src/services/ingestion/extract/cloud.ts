@@ -8,9 +8,9 @@
 import type { Part } from "@google/genai";
 import { resolveCloudModel } from "../../model-registry";
 import { csvToText, loadGenAI } from "./connection";
-import { parseExtractionJson, stripThinkingBlocks } from "./parsing";
-import { buildExtractionPrompt } from "./prompts";
-import type { ExtractedRecord } from "./record";
+import { parseExtractionJson, stripThinkingBlocks } from "../../../domain/ingestion/parsing";
+import { buildExtractionPrompt } from "../../../domain/ingestion/prompts";
+import type { ExtractedRecord } from "../../../domain/ingestion/record";
 
 export async function extractCloud(
   imageBase64: string,

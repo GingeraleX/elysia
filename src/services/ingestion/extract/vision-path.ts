@@ -7,10 +7,10 @@ import {
   transportErrorFor,
   unavailableError,
 } from "./chat";
-import { buildExtractionPrompt } from "./prompts";
+import { buildExtractionPrompt } from "../../../domain/ingestion/prompts";
 import { extractPdfText } from "./pdf-text";
-import type { ExtractedRecord } from "./record";
-import { errorMessage, parseCompletion, recordsFromBody } from "./response";
+import type { ExtractedRecord } from "../../../domain/ingestion/record";
+import { errorMessage, parseCompletion, recordsFromBody } from "../../../domain/ingestion/response";
 import type { StackRoute } from "./routing";
 import { checkSlotHealth } from "./connection";
 

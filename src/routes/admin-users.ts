@@ -13,8 +13,8 @@
 
 import type { DecoratedApp } from "../app/base";
 import { t } from "elysia";
-import type { Messages } from "../locales";
-import { detectLocale, getMessages } from "../locales";
+import type { Messages } from "../domain/locales";
+import { detectLocale, getMessages } from "../domain/locales";
 import { isSuperAdminEmail } from "../middleware/super-admin";
 import type { JWTPayload } from "../middleware/tenancy";
 import { verifyToken } from "../middleware/tenancy";

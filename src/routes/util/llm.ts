@@ -8,7 +8,7 @@
  */
 import { resolveModelEndpoint } from "../../services/model-registry";
 import { stripThinkingBlocks } from "../../services/ingestion/ingestion-engine";
-import type { Locale } from "../../locales";
+import type { Locale } from "../../domain/locales";
 import { logInfo } from "../../services/pipeline-logger";
 import type { ConfigPort, TenantPort } from "../route-deps";
 

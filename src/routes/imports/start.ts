@@ -13,7 +13,7 @@ import { toWeaviateClassName } from "../../services/collection-name-utils";
 import { logInfo } from "../../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import { denialResponse, resolveCallerScope, scopeDepsFor } from "../../services/caller-scope";
-import { resolveDisplayTypes } from "../../services/display-types";
+import { resolveDisplayTypes } from "../../domain/display/display-types";
 import { ingestionManager, type IngestionPort } from "./ingestion";
 import { buildImportMetadata, type EmbedderConfig } from "./metadata";
 import { assertWeaviateReachable, ensureCollection, insertEmbeddings } from "./pipeline";

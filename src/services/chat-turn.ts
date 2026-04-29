@@ -1,10 +1,14 @@
 import { peekTreeConfig } from "../routes/tree-config";
-import { buildSystemMessage, type AgentPersona, type EnvRecord } from "./brain/brain-service";
+import {
+  buildSystemMessage,
+  type AgentPersona,
+  type EnvRecord,
+} from "../domain/brain/brain-service";
 import { sanitizeTitle } from "./conversation-title";
 import { resolveModelEndpoint, type ModelEndpoint, type ProcessingMode } from "./model-registry";
 import type { StackMode } from "./runtime/runtime-state";
 import { plog, plogSection } from "./pipeline-logger";
-import { detectLocale } from "../locales";
+import { detectLocale } from "../domain/locales";
 import { recordRawAudit } from "./raw-audit";
 import { accounts } from "../repositories/account-repository";
 import { createQuotaStore } from "../repositories/quota-repository";

@@ -8,11 +8,14 @@ import {
   transportErrorFor,
   unavailableError,
 } from "./chat";
-import { buildExtractionPrompt, buildSimpleExtractionPrompt } from "./prompts";
-import type { ExtractedRecord } from "./record";
-import { errorMessage, parseCompletion } from "./response";
+import {
+  buildExtractionPrompt,
+  buildSimpleExtractionPrompt,
+} from "../../../domain/ingestion/prompts";
+import type { ExtractedRecord } from "../../../domain/ingestion/record";
+import { errorMessage, parseCompletion } from "../../../domain/ingestion/response";
 import type { StackRoute } from "./routing";
-import { windowText } from "./window";
+import { windowText } from "../../../domain/ingestion/window";
 
 /**
  * The text branch of the local extractor: decoded documents, JSON and CSV.

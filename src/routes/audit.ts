@@ -28,8 +28,8 @@ import {
   type RawAuditDenialReason,
   type RawAuditViewer,
 } from "../services/raw-audit";
-import { detectLocale, getMessages } from "../locales";
-import type { Messages } from "../locales/types";
+import { detectLocale, getMessages } from "../domain/locales";
+import type { Messages } from "../domain/locales/types";
 import { accounts } from "../repositories/account-repository";
 
 /** HTTP status per denial. Authorization failures are all client errors. */

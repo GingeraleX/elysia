@@ -1,7 +1,7 @@
 import type { AgentDecision } from "../agent-service";
-import type { ToolName } from "../tool-registry";
-import type { EnvRecord } from "../brain/brain-service";
-import { buildSystemMessage, type AgentPersona } from "../brain/brain-service";
+import type { ToolName } from "../../domain/graph/tool-registry";
+import type { EnvRecord } from "../../domain/brain/brain-service";
+import { buildSystemMessage, type AgentPersona } from "../../domain/brain/brain-service";
 import {
   buildWebSearchContext,
   searchWeb,
@@ -14,7 +14,7 @@ import { EmbeddingService } from "../embedding-service";
 import { resolveEmbedModel } from "../model-registry";
 import { toDocumentPayload, tryBuildBarChart } from "./payload-builders";
 import { plog } from "../pipeline-logger";
-import type { Locale } from "../../locales/types";
+import type { Locale } from "../../domain/locales/types";
 import type { ChatTurnService } from "../chat-turn-port";
 import type { FrameSender } from "./frame-sender";
 

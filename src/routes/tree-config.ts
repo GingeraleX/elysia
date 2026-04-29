@@ -10,8 +10,8 @@
 
 import type { DecoratedApp } from "../app/base";
 import type { ConfigPort, TenantPort } from "./route-deps";
-import type { BackendConfig, Settings } from "../config/defaults";
-import { defaultBackendConfig } from "../config/defaults";
+import type { BackendConfig, Settings } from "../domain/config/defaults";
+import { defaultBackendConfig } from "../domain/config/defaults";
 import { logInfo } from "../services/pipeline-logger";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 

@@ -3,7 +3,7 @@ import { createTreeConfigStore, peekTreeConfig } from "../../src/routes/tree-con
 import { createStarterCache } from "../../src/routes/util/starter-cache";
 import { consumeGuestMessage, createMemoryQuotaFallback } from "../../src/services/guest-quota";
 import type { QuotaStore } from "../../src/repositories/quota-repository";
-import { defaultBackendConfig } from "../../src/config/defaults";
+import { defaultBackendConfig } from "../../src/domain/config/defaults";
 
 /**
  * The three caches that used to be module-scope singletons.

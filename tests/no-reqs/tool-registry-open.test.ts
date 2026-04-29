@@ -4,7 +4,7 @@ import {
   isToolName,
   registeredTools,
   type ToolSpec,
-} from "../../src/services/tool-registry";
+} from "../../src/domain/graph/tool-registry";
 import { buildRoutingPrompt } from "../../src/services/agent-service";
 
 /**

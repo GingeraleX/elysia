@@ -18,21 +18,21 @@
  * fallback; it never silently pretends the requested preset ran.
  */
 
-import type { Locale } from "../locales";
+import type { Locale } from "../domain/locales";
 import {
   GraphPresetService,
   type GraphPresetRow,
   type PresetDataPort,
 } from "./graph-preset-service";
-import { localizePresetGraph } from "./graph-model";
+import { localizePresetGraph } from "../domain/graph/graph-model";
 import { authorizePresetAction, type PresetDenialReason, type PresetViewer } from "./preset-auth";
 import {
   CANONICAL_PRESET_ID,
   canonicalPreset,
   parsePresetGraph,
   type PresetGraph,
-} from "./preset-validation";
-import { isToolName, type ToolName } from "./tool-registry";
+} from "../domain/graph/preset-validation";
+import { isToolName, type ToolName } from "../domain/graph/tool-registry";
 
 /** Why a requested preset was not used, and the canonical one ran instead. */
 export type PresetFallbackReason =

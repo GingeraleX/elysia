@@ -6,10 +6,7 @@
  * model clients; now the module under test has no transport at all.
  */
 import { describe, expect, it } from "bun:test";
-import {
-  parseExtractionJson,
-  stripThinkingBlocks,
-} from "../../src/services/ingestion/extract/parsing";
+import { parseExtractionJson, stripThinkingBlocks } from "../../src/domain/ingestion/parsing";
 
 describe("stripThinkingBlocks", () => {
   it("removes a closed thinking block and keeps the JSON", () => {

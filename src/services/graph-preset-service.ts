@@ -19,7 +19,7 @@ import type { WeaviateService } from "../weaviate/service";
 import { asBoolean, asIsoString, asNumber, asString } from "../weaviate/graphql-result";
 import type { GraphQLRow } from "../weaviate/graphql-result";
 import { logInfo } from "./pipeline-logger";
-import { PRESET_SCHEMA_VERSION, type PresetGraph } from "./preset-validation";
+import { PRESET_SCHEMA_VERSION, type PresetGraph } from "../domain/graph/preset-validation";
 
 const CLASS = "GraphPreset";
 

@@ -18,7 +18,7 @@
 
 import { plog, fmtBytes } from "../../pipeline-logger";
 import { isTextualMime, isVisualMime } from "./mime";
-import type { ExtractedRecord } from "./record";
+import type { ExtractedRecord } from "../../../domain/ingestion/record";
 import { resolveStackRoute } from "./routing";
 import { extractText, extractUnrecognised } from "./text-path";
 import { extractVision } from "./vision-path";

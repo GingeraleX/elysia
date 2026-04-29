@@ -8,7 +8,7 @@ import {
   BUSINESS_CATEGORIES,
   buildExtractionPrompt,
   buildSimpleExtractionPrompt,
-} from "../../src/services/ingestion/extract/prompts";
+} from "../../src/domain/ingestion/prompts";
 
 describe("extraction prompts", () => {
   it("interpolates the context label into every content instruction", () => {

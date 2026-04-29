@@ -14,7 +14,7 @@ import type {
   ConfigPort,
   TenantPort,
 } from "../../routes/route-deps";
-import { detectLocale, getMessages } from "../../locales";
+import { detectLocale, getMessages } from "../../domain/locales";
 import { accounts } from "../../repositories/account-repository";
 import type { ProcessingMode } from "../../services/model-registry";
 import { plog } from "../../services/pipeline-logger";

@@ -16,7 +16,7 @@ import {
   parseCompletion,
   readChoice,
   recordsFromBody,
-} from "../../src/services/ingestion/extract/response";
+} from "../../src/domain/ingestion/response";
 
 const record = (content: string, extra: Record<string, unknown> = {}) => ({
   content,

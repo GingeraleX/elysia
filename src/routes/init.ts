@@ -10,9 +10,13 @@
 import { t } from "elysia";
 import type { DecoratedApp } from "../app/base";
 import type { ClientPort, ConfigPort, TenantPort } from "./route-deps";
-import { defaultBackendConfig, defaultFrontendConfig, checkSettings } from "../config/defaults";
+import {
+  defaultBackendConfig,
+  defaultFrontendConfig,
+  checkSettings,
+} from "../domain/config/defaults";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
-import { detectLocale } from "../locales";
+import { detectLocale } from "../domain/locales";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { accounts } from "../repositories/account-repository";
 import {

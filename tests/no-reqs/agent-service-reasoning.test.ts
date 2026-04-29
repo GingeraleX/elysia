@@ -14,8 +14,8 @@
 
 import { describe, it, expect, spyOn } from "bun:test";
 import { decideIntent } from "../../src/services/agent-service";
-import { reasoningText, type GraphReasoningKey } from "../../src/services/graph-model";
-import { getMessages, type Locale } from "../../src/locales";
+import { reasoningText, type GraphReasoningKey } from "../../src/domain/graph/graph-model";
+import { getMessages, type Locale } from "../../src/domain/locales";
 import { fetchStub } from "./support/fetch-stub";
 
 // Never reached on the fast paths; the fallback test mocks fetch anyway.

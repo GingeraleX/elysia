@@ -82,7 +82,7 @@ void mock.module("../../src/weaviate/client-v3", () => ({
 }));
 
 const { WeaviateService } = await import("../../src/weaviate/service");
-const { defaultSettings } = await import("../../src/config/defaults");
+const { defaultSettings } = await import("../../src/domain/config/defaults");
 
 function service(): InstanceType<typeof WeaviateService> {
   return new WeaviateService("http://weaviate.test:8080");

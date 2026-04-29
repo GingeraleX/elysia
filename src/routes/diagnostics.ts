@@ -20,7 +20,12 @@ import type { DecoratedApp } from "../app/base";
 import { requireOwner } from "./admin-users";
 import type { ConversationPort } from "./route-deps";
 import { isBrokenTitle, sanitizeTitle } from "../services/conversation-title";
-import { TOOL_SPECS, isToolName, primaryOutcome, type ToolName } from "../services/tool-registry";
+import {
+  TOOL_SPECS,
+  isToolName,
+  primaryOutcome,
+  type ToolName,
+} from "../domain/graph/tool-registry";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 
 interface AuditIssue {

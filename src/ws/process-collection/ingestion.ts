@@ -14,7 +14,7 @@ import type { RawFilePayload } from "../../services/ingestion/file-preprocessor"
 import { b64Bytes, fmtBytes, logInfo, plog, plogSection } from "../../services/pipeline-logger";
 import type { RuntimeState } from "../../services/runtime/runtime-state";
 import { setIngestionActive } from "../../services/slot-state";
-import type { Messages } from "../../locales/types";
+import type { Messages } from "../../domain/locales/types";
 import type { ProcessCollectionService } from "./dispatch";
 import { weaviateBaseUrl } from "./frames";
 import { uploadsDirFor } from "./paths";

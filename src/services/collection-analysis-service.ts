@@ -21,7 +21,7 @@ import {
   LOCAL_VISION_URL,
   LOCAL_FLASH_URL,
 } from "./model-registry";
-import { logInfo } from "../services/pipeline-logger";
+import { logInfo } from "./pipeline-logger";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 

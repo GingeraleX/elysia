@@ -27,14 +27,14 @@
  */
 
 import type { ModelEndpoint } from "./model-registry";
-import type { GraphReasoningKey } from "./graph-model";
+import type { GraphReasoningKey } from "../domain/graph/graph-model";
 import {
   TOOL_SPECS,
   disabledToolsFor,
   registeredToolNames,
   type ToolName,
   type ToolSpec,
-} from "./tool-registry";
+} from "../domain/graph/tool-registry";
 
 export type { ToolName };
 

@@ -16,7 +16,7 @@ import {
   canonicalPreset,
   parsePresetGraph,
   validatePresetGraph,
-} from "../../src/services/preset-validation";
+} from "../../src/domain/graph/preset-validation";
 
 interface NodeOverrides {
   name?: string;

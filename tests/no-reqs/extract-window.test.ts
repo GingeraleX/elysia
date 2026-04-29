@@ -7,7 +7,7 @@
  * records.
  */
 import { describe, expect, it } from "bun:test";
-import { windowText } from "../../src/services/ingestion/extract/window";
+import { windowText } from "../../src/domain/ingestion/window";
 
 const OPTIONS = { threshold: 100, size: 40, overlap: 10 };
 

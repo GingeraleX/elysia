@@ -1,6 +1,6 @@
 import type { EdgePayload } from "@enviria/contracts";
-import type { PresetGraph } from "../preset-validation";
-import type { ToolName } from "../tool-registry";
+import type { PresetGraph } from "../../domain/graph/preset-validation";
+import type { ToolName } from "../../domain/graph/tool-registry";
 import type { ChatTurnService } from "../chat-turn-port";
 
 /**

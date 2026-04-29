@@ -5,7 +5,7 @@
 
 import { pipeline } from "@huggingface/transformers";
 import type { FeatureExtractionPipeline } from "@huggingface/transformers";
-import { logInfo } from "../services/pipeline-logger";
+import { logInfo } from "./pipeline-logger";
 
 export interface EmbeddingResult {
   text: string;

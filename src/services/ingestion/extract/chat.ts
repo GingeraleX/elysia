@@ -1,5 +1,5 @@
 import { isRouterDown, localAuthHeaders, RouterConnectionError } from "./connection";
-import { isTimeoutError } from "./response";
+import { isTimeoutError } from "../../../domain/ingestion/response";
 
 /**
  * The local extractor's single exit to the inference slots.

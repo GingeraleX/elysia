@@ -15,8 +15,8 @@ import {
   toolNodeLabel,
   leafLabel,
   reasoningText,
-} from "../../src/services/graph-model";
-import { setToolEnabled } from "../../src/services/tool-registry";
+} from "../../src/domain/graph/graph-model";
+import { setToolEnabled } from "../../src/domain/graph/tool-registry";
 
 const ALL = { hasCollections: true, webSearch: true };
 

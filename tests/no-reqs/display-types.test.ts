@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { resolveDisplayTypes } from "../../src/services/display-types";
+import { resolveDisplayTypes } from "../../src/domain/display/display-types";
 
 /**
  * The import request carries a field-display mapping in two places, and the

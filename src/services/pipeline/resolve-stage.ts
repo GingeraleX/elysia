@@ -2,7 +2,7 @@ import type { ChatTurnService } from "../chat-turn-port";
 import type { AccountStatus } from "../../repositories/account-repository";
 import type { QuotaStore } from "../../repositories/quota-repository";
 import { consumeGuestMessage, clientIp } from "../guest-quota";
-import { detectLocale, getMessages } from "../../locales";
+import { detectLocale, getMessages } from "../../domain/locales";
 import type { FrameSender } from "./frame-sender";
 
 export interface ResolveStageInput {

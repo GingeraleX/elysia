@@ -30,11 +30,11 @@ import type { DecoratedApp } from "../app/base";
 import type { ClientPort, TenantPort } from "./route-deps";
 import type { ScopeTenantPort } from "../services/caller-scope";
 import { extractToken, verifyToken } from "../middleware/tenancy";
-import { detectLocale, getMessages } from "../locales";
-import type { Messages } from "../locales/types";
+import { detectLocale, getMessages } from "../domain/locales";
+import type { Messages } from "../domain/locales/types";
 import { logInfo } from "../services/pipeline-logger";
 import { isWebSearchConfigured } from "../services/searxng-service";
-import { registeredTools, TOOL_SPECS } from "../services/tool-registry";
+import { registeredTools, TOOL_SPECS } from "../domain/graph/tool-registry";
 import {
   CANONICAL_PRESET_ID,
   PRESET_SCHEMA_VERSION,
@@ -42,7 +42,7 @@ import {
   parsePresetGraph,
   type PresetGraph,
   type PresetValidationIssue,
-} from "../services/preset-validation";
+} from "../domain/graph/preset-validation";
 import {
   authorizePresetAction,
   filterForScope,

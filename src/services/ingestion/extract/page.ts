@@ -5,7 +5,7 @@
  */
 import type { ProcessingMode } from "../../model-registry";
 import { resolveOcrModel } from "../../model-registry";
-import type { ExtractedRecord } from "./record";
+import type { ExtractedRecord } from "../../../domain/ingestion/record";
 import { extractCloud } from "./cloud";
 import { extractLocal } from "./local";
 

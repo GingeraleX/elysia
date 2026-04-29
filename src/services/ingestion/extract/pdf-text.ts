@@ -1,9 +1,9 @@
 import { getMaxOutputTokens } from "../../model-registry";
 import { getRouterUrl } from "./connection";
 import { EXTRACT_TIMEOUT_MS, postChat, transportErrorFor, unavailableError } from "./chat";
-import { buildExtractionPrompt } from "./prompts";
-import type { ExtractedRecord } from "./record";
-import { errorMessage, recordsFromBody } from "./response";
+import { buildExtractionPrompt } from "../../../domain/ingestion/prompts";
+import type { ExtractedRecord } from "../../../domain/ingestion/record";
+import { errorMessage, recordsFromBody } from "../../../domain/ingestion/response";
 
 /** Below this the extracted text is noise, not a document. */
 const MIN_PDF_TEXT_LENGTH = 20;

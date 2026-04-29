@@ -17,21 +17,21 @@
  *   local.ts       local-router transport
  *   page.ts        cloud/local dispatch
  */
-export type { ExtractedRecord } from "./extract/record";
+export type { ExtractedRecord } from "../../domain/ingestion/record";
 export {
   BUSINESS_CATEGORIES,
   buildExtractionPrompt,
   buildSimpleExtractionPrompt,
-} from "./extract/prompts";
+} from "../../domain/ingestion/prompts";
 export {
   errorMessage,
   isTimeoutError,
   parseCompletion,
   readChoice,
   recordsFromBody,
-} from "./extract/response";
-export { windowText } from "./extract/window";
-export { parseExtractionJson, stripThinkingBlocks } from "./extract/parsing";
+} from "../../domain/ingestion/response";
+export { windowText } from "../../domain/ingestion/window";
+export { parseExtractionJson, stripThinkingBlocks } from "../../domain/ingestion/parsing";
 export { RouterConnectionError, checkSlotHealth, sleep } from "./extract/connection";
 export { detectGlobalContext, detectLocalContext } from "./extract/context";
 export { extractCloud } from "./extract/cloud";

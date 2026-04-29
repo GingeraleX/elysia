@@ -22,7 +22,7 @@ import type {
   ConfigPort,
 } from "./route-deps";
 import { analyseCollection } from "../services/collection-analysis-service";
-import type { Settings } from "../config/defaults";
+import type { Settings } from "../domain/config/defaults";
 import fs from "fs";
 import path from "path";
 import { logInfo } from "../services/pipeline-logger";

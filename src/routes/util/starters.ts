@@ -10,7 +10,7 @@
  */
 import { t } from "elysia";
 import type { DecoratedApp } from "../../app/base";
-import { detectLocale, getMessages } from "../../locales";
+import { detectLocale, getMessages } from "../../domain/locales";
 import { logInfo } from "../../services/pipeline-logger";
 import type { CollectionReadPort, ConfigPort, TenantPort } from "../route-deps";
 import { LOCALE_NATIVE_NAMES, callLLM, loadSettingsForUser } from "./llm";

@@ -1,5 +1,5 @@
 import type { AgentDecision } from "../agent-service";
-import type { EnvRecord } from "../brain/brain-service";
+import type { EnvRecord } from "../../domain/brain/brain-service";
 import { buildConversationMessages } from "./conversation-messages";
 import type { ModelEndpoint } from "../model-registry";
 import { getMaxOutputTokens } from "../model-registry";
