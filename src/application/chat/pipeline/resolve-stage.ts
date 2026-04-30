@@ -1,6 +1,6 @@
 import type { ChatTurnService } from "../chat-turn-port";
-import type { AccountStatus } from "../../../repositories/account-repository";
-import type { QuotaStore } from "../../../repositories/quota-repository";
+import type { AccountStatus } from "../../../infrastructure/persistence/repositories/account-repository";
+import type { QuotaStore } from "../../../infrastructure/persistence/repositories/quota-repository";
 import { consumeGuestMessage, clientIp } from "../../tenancy/guest-quota";
 import { detectLocale, getMessages } from "../../../domain/locales";
 import type { FrameSender } from "./frame-sender";

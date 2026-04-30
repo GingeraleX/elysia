@@ -14,13 +14,13 @@
  * No circular imports: service → weaviate/service, services/modelRegistry
  */
 
-import type { WeaviateService } from "../../weaviate/service";
+import type { WeaviateService } from "../../infrastructure/weaviate/service";
 import {
   resolveModelEndpoint,
   LOCAL_BRAIN_URL,
   LOCAL_VISION_URL,
   LOCAL_FLASH_URL,
-} from "../../services/model-registry";
+} from "../../domain/inference/model-registry";
 import { logInfo } from "../../shared/pipeline-logger";
 
 // ─── Constants ───────────────────────────────────────────────────────────────

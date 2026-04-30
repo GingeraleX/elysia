@@ -15,10 +15,10 @@ import type {
   TenantPort,
 } from "../../routes/route-deps";
 import { detectLocale, getMessages } from "../../domain/locales";
-import { accounts } from "../../repositories/account-repository";
-import type { ProcessingMode } from "../../services/model-registry";
+import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
+import type { ProcessingMode } from "../../domain/inference/model-registry";
 import { plog } from "../../shared/pipeline-logger";
-import type { RuntimeState } from "../../services/runtime/runtime-state";
+import type { RuntimeState } from "../../infrastructure/inference/runtime/runtime-state";
 import { runCollectionAnalysis } from "./analysis";
 import { parseInboundMessage } from "./frames";
 import { runFileIngestion } from "./ingestion";

@@ -19,7 +19,7 @@ import {
   cachedConnector,
   resolveWeaviateUrl,
   type ReadinessProbe,
-} from "../../src/weaviate/connection";
+} from "../../src/infrastructure/weaviate/connection";
 
 const ENV = { WEAVIATE_URL: "http://env:8080", WEAVIATE_HOST: "host", WEAVIATE_PORT: "9999" };
 

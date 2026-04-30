@@ -5,7 +5,7 @@
  * model, and skips files under 10 KB because they rarely have a header.
  * Both are non-fatal — a failure keeps the caller's context.
  */
-import type { ProcessingMode } from "../../../services/model-registry";
+import type { ProcessingMode } from "../../../domain/inference/model-registry";
 import {
   detectGlobalContext,
   detectLocalContext,

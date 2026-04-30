@@ -1,4 +1,4 @@
-import { resolveLocalModel } from "../../../services/model-registry";
+import { resolveLocalModel } from "../../../domain/inference/model-registry";
 import { getRouterUrl, getVisionUrl } from "./connection";
 
 /**

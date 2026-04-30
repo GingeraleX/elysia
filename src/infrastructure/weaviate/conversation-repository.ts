@@ -4,7 +4,7 @@ import { asIsoString, asNumber, asRow, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
 import type { ConversationRow, Turn } from "./service";
 import type { WeaviateQueryPort } from "./tenant-repository";
-import { logInfo } from "../shared/pipeline-logger";
+import { logInfo } from "../../shared/pipeline-logger";
 
 const SHOWCASE_FIXTURE_USER_ID =
   process.env.SHOWCASE_SEED_USER_ID?.trim() || "7b41d9c2f0a84e63b5d1c8a2e9f47036";

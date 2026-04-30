@@ -76,12 +76,12 @@ function makeClient() {
   };
 }
 
-void mock.module("../../src/weaviate/client-v3", () => ({
+void mock.module("../../src/infrastructure/weaviate/client-v3", () => ({
   connectWeaviateV3: async () => makeClient(),
   probeWeaviateGrpc: async () => ({ ready: true }),
 }));
 
-const { WeaviateService } = await import("../../src/weaviate/service");
+const { WeaviateService } = await import("../../src/infrastructure/weaviate/service");
 const { defaultSettings } = await import("../../src/domain/config/defaults");
 
 function service(): InstanceType<typeof WeaviateService> {

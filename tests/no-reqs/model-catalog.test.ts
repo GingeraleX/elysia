@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import * as registry from "../../src/services/model-registry";
+import * as registry from "../../src/domain/inference/model-registry";
 import {
   CLOUD_EMBED_MODELS,
   LOCAL_CONFIG,
@@ -30,7 +30,7 @@ import {
   resolveModelEndpoint,
   resolveOcrModel,
   resolveSwapModel,
-} from "../../src/services/model-registry";
+} from "../../src/domain/inference/model-registry";
 
 const ENV_KEYS = ["GEMINI_API_KEY", "LOCAL_API_KEY", "ARCANODE_API_KEY"] as const;
 const envSnapshot = new Map<string, string | undefined>(

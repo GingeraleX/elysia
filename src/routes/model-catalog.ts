@@ -26,7 +26,7 @@ import { t } from "elysia";
 import { requireOwner } from "./admin-users";
 import { verifyToken } from "../middleware/tenancy";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
-import { accounts } from "../repositories/account-repository";
+import { accounts } from "../infrastructure/persistence/repositories/account-repository";
 
 const TIMEOUT_MS = 8000;
 

@@ -23,7 +23,7 @@ import {
   accounts,
   type AccountRecord,
   type AccountSummary,
-} from "../repositories/account-repository";
+} from "../infrastructure/persistence/repositories/account-repository";
 
 const ASSIGNABLE_ROLES = ["USER", "ADMIN", "OWNER"];
 

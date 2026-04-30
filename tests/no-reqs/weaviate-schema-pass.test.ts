@@ -12,9 +12,9 @@
  * the service in schema-initialization.test.ts; this file pins the rule.
  */
 import { describe, expect, it } from "bun:test";
-import { needsTokenizationFix } from "../../src/weaviate/schema-pass";
-import type { SchemaCollectionInfo } from "../../src/weaviate/schema-pass";
-import type { ClassProperty } from "../../src/weaviate/schemas";
+import { needsTokenizationFix } from "../../src/infrastructure/weaviate/schema-pass";
+import type { SchemaCollectionInfo } from "../../src/infrastructure/weaviate/schema-pass";
+import type { ClassProperty } from "../../src/infrastructure/weaviate/schemas";
 
 const existing = (properties: SchemaCollectionInfo["properties"]): SchemaCollectionInfo => ({
   name: "Collection",

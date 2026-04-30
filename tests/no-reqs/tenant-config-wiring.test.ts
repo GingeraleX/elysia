@@ -16,7 +16,7 @@ interface Port {
 const calls: string[] = [];
 let handed: Port | null = null;
 
-void mock.module("../../src/weaviate/tenant-config", () => ({
+void mock.module("../../src/infrastructure/weaviate/tenant-config", () => ({
   TenantConfigStore: class {
     constructor(port: Port) {
       handed = port;
@@ -42,12 +42,12 @@ void mock.module("../../src/weaviate/tenant-config", () => ({
   },
 }));
 
-void mock.module("../../src/weaviate/client-v3", () => ({
+void mock.module("../../src/infrastructure/weaviate/client-v3", () => ({
   connectWeaviateV3: async () => ({}),
   probeWeaviateGrpc: async () => ({ ready: true }),
 }));
 
-const { WeaviateService } = await import("../../src/weaviate/service");
+const { WeaviateService } = await import("../../src/infrastructure/weaviate/service");
 
 describe("WeaviateService tenant configs", () => {
   it("delegates every method to the store and hands it a port", async () => {

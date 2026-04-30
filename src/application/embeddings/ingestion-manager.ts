@@ -17,7 +17,7 @@
 
 import type { EmbeddingRouter } from "./embedding-router";
 import { BatchProcessor } from "./batch-processor";
-import type { AuditLogger } from "../../audit/audit-logger";
+import type { AuditLogger } from "../../infrastructure/observability/audit-logger";
 import type {
   EmbeddingHandler,
   EmbeddedObject,
@@ -25,7 +25,10 @@ import type {
   ModelProvider,
   UserContext,
 } from "./types";
-import { getBestModelForRole, getModelProvider } from "../../embeddings/providers/model-registry";
+import {
+  getBestModelForRole,
+  getModelProvider,
+} from "../../infrastructure/embeddings/providers/model-registry";
 import { logInfo } from "../../shared/pipeline-logger";
 
 /** The one capability the manager needs from the MIME router. */

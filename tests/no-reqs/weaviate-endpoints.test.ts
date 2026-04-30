@@ -13,7 +13,7 @@ import {
   DEFAULT_WEAVIATE_GRPC_PORT,
   DEFAULT_WEAVIATE_HTTP_PORT,
   resolveWeaviateEndpoints,
-} from "../../src/weaviate/client-v3";
+} from "../../src/infrastructure/weaviate/client-v3";
 
 describe("resolveWeaviateEndpoints", () => {
   it("derives the gRPC channel from WEAVIATE_URL", () => {

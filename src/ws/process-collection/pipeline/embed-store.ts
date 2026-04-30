@@ -5,8 +5,8 @@
  * upsert whose accepted count the `done` frame reports.
  */
 import { EmbeddingService } from "../../../application/embeddings/embedding-service";
-import { LOCAL_EMBED_MODELS, resolveEmbedModel } from "../../../services/model-registry";
-import type { ProcessingMode } from "../../../services/model-registry";
+import { LOCAL_EMBED_MODELS, resolveEmbedModel } from "../../../domain/inference/model-registry";
+import type { ProcessingMode } from "../../../domain/inference/model-registry";
 import type { ExtractedRecord } from "../../../application/ingestion/ingestion-engine";
 import { embedRecords } from "../../../application/ingestion/pipeline/embed-stage";
 import { upsertObjects } from "../../../application/ingestion/pipeline/upsert-stage";

@@ -13,7 +13,7 @@ import { beforeAll, describe, expect, it, mock } from "bun:test";
 
 // The app graph reaches the Prisma singleton at import time; this suite never
 // touches a database.
-void mock.module("../../src/services/prisma", () => ({
+void mock.module("../../src/infrastructure/persistence/prisma", () => ({
   default: {
     user: {
       findUnique: async () => null,

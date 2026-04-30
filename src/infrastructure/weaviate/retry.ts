@@ -1,4 +1,4 @@
-import { logInfo } from "../shared/pipeline-logger";
+import { logInfo } from "../../shared/pipeline-logger";
 import { errorMessage } from "./errors";
 
 /**

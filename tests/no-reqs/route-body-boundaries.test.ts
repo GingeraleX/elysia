@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, mock } from "bun:test";
 import { createBase } from "../../src/app/base";
-import { RuntimeState } from "../../src/services/runtime/runtime-state";
+import { RuntimeState } from "../../src/infrastructure/inference/runtime/runtime-state";
 import { weaviateDouble } from "./support/weaviate-double";
 import { fetchStub } from "./support/fetch-stub";
 import createImportStartRoutes from "../../src/routes/imports/start";
@@ -19,7 +19,7 @@ import { createApiModelRoutes } from "../../src/routes/api/model-library";
  * parameters, and the fetch stub keeps a regression from reaching a model.
  */
 
-void mock.module("../../src/services/prisma", () => ({
+void mock.module("../../src/infrastructure/persistence/prisma", () => ({
   default: {
     user: { findUnique: async () => null, findMany: async () => [] },
   },

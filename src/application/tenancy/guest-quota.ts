@@ -15,7 +15,10 @@
  * hard-fails is worse than an unenforced cap.
  */
 
-import { createQuotaStore, type QuotaStore } from "../../repositories/quota-repository";
+import {
+  createQuotaStore,
+  type QuotaStore,
+} from "../../infrastructure/persistence/repositories/quota-repository";
 
 export interface QuotaDecision {
   allowed: boolean;

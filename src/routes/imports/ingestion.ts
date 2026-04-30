@@ -8,7 +8,7 @@
  */
 import { IngestionManager } from "../../application/embeddings/ingestion-manager";
 import { EmbeddingRouter } from "../../application/embeddings/embedding-router";
-import { AuditLogger } from "../../audit/audit-logger";
+import { AuditLogger } from "../../infrastructure/observability/audit-logger";
 import { logInfo } from "../../shared/pipeline-logger";
 
 /** The embedding router — also the source of the supported file types. */

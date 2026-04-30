@@ -1,6 +1,6 @@
 import type { DecoratedApp, CreateAppDeps } from "../app/base";
-import type { WeaviateService } from "../weaviate/service";
-import type { RuntimeState } from "../services/runtime/runtime-state";
+import type { WeaviateService } from "../infrastructure/weaviate/service";
+import type { RuntimeState } from "../infrastructure/inference/runtime/runtime-state";
 import { createAuthRoutes } from "./auth";
 import { createInitRoutes } from "./init";
 import { createUserConfigRoutes } from "./user-config";

@@ -12,7 +12,7 @@ import type {
   CollectionMetadataPort,
 } from "../../../routes/route-deps";
 import type { ExtractedRecord } from "../../../application/ingestion/ingestion-engine";
-import { asString } from "../../../weaviate/graphql-result";
+import { asString } from "../../../infrastructure/weaviate/graphql-result";
 import { logInfo, plog } from "../../../shared/pipeline-logger";
 import { mergeCollectionMetadata } from "../frames";
 

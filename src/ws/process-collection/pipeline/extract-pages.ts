@@ -11,8 +11,8 @@ import {
 } from "../../../application/ingestion/ingestion-engine";
 import type { ExtractedRecord } from "../../../application/ingestion/ingestion-engine";
 import type { RawFilePayload } from "../../../application/ingestion/file-preprocessor";
-import type { ProcessingMode } from "../../../services/model-registry";
-import type { RuntimeState } from "../../../services/runtime/runtime-state";
+import type { ProcessingMode } from "../../../domain/inference/model-registry";
+import type { RuntimeState } from "../../../infrastructure/inference/runtime/runtime-state";
 import { cleanSourceFilename, isVisionPage, pageProgressLabel } from "../frames";
 
 export async function extractPages(opts: {

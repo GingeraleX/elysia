@@ -16,13 +16,13 @@ import {
   getDisplayNameForGguf,
   getSlotCatalog,
   resolveSwapModel,
-} from "../../services/model-registry";
+} from "../../domain/inference/model-registry";
 import { logInfo } from "../../shared/pipeline-logger";
 import { plan as planStack } from "../../application/planning/resource-planner";
-import type { SlotType } from "../../services/model-registry";
-import type { RuntimeState, SlotKey } from "../../services/runtime/runtime-state";
-import { spawnSlotSwap } from "../../services/runtime/process-supervisor";
-import { applyModelConfig } from "../../services/runtime/model-runtime";
+import type { SlotType } from "../../domain/inference/model-registry";
+import type { RuntimeState, SlotKey } from "../../infrastructure/inference/runtime/runtime-state";
+import { spawnSlotSwap } from "../../infrastructure/inference/runtime/process-supervisor";
+import { applyModelConfig } from "../../infrastructure/inference/runtime/model-runtime";
 
 const SWAP_SLOT_BODY = t.Object({
   model: t.Optional(t.String()),

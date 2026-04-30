@@ -9,11 +9,11 @@
  */
 import { analyseCollection } from "../../application/collections/collection-analysis-service";
 import { toWeaviateClassName } from "../../application/collections/collection-name-utils";
-import type { ProcessingMode } from "../../services/model-registry";
+import type { ProcessingMode } from "../../domain/inference/model-registry";
 import type { RawFilePayload } from "../../application/ingestion/file-preprocessor";
 import { b64Bytes, fmtBytes, logInfo, plog, plogSection } from "../../shared/pipeline-logger";
-import type { RuntimeState } from "../../services/runtime/runtime-state";
-import { setIngestionActive } from "../../services/slot-state";
+import type { RuntimeState } from "../../infrastructure/inference/runtime/runtime-state";
+import { setIngestionActive } from "../../infrastructure/inference/slot-state";
 import type { Messages } from "../../domain/locales/types";
 import type { ProcessCollectionService } from "./dispatch";
 import { weaviateBaseUrl } from "./frames";

@@ -10,8 +10,8 @@ import {
   mountedRoutes,
   type RouteFactoryGroup,
 } from "../../src/routes/registry";
-import { WeaviateService } from "../../src/weaviate/service";
-import { RuntimeState } from "../../src/services/runtime/runtime-state";
+import { WeaviateService } from "../../src/infrastructure/weaviate/service";
+import { RuntimeState } from "../../src/infrastructure/inference/runtime/runtime-state";
 
 /**
  * Route parity: the App type, the declared registry, and the app that boots.

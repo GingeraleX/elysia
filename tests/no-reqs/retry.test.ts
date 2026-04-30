@@ -15,7 +15,7 @@
  * answered by whichever client fake another file registered first.
  */
 import { describe, expect, it } from "bun:test";
-import { classifyRetry, withRetry } from "../../src/weaviate/retry";
+import { classifyRetry, withRetry } from "../../src/infrastructure/weaviate/retry";
 
 /** Fails with the given errors in order, then succeeds. Records the attempts. */
 function failingOperation(errors: string[]): {

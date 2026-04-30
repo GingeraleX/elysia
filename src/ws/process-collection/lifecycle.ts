@@ -9,7 +9,7 @@
  * greeting on open, one dispatch call per message, nothing on close.
  */
 import type { DecoratedApp } from "../../app/base";
-import type { RuntimeState } from "../../services/runtime/runtime-state";
+import type { RuntimeState } from "../../infrastructure/inference/runtime/runtime-state";
 import { handleProcessCollectionMessage, type ProcessCollectionService } from "./dispatch";
 
 // No return annotation: Elysia's `Routes`/`Metadata` generics are invariant, so a

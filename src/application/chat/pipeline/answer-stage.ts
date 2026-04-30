@@ -1,8 +1,8 @@
 import type { AgentDecision } from "../../agents/agent-service";
 import type { EnvRecord } from "../../../domain/brain/brain-service";
 import { buildConversationMessages } from "./conversation-messages";
-import type { ModelEndpoint } from "../../../services/model-registry";
-import { getMaxOutputTokens } from "../../../services/model-registry";
+import type { ModelEndpoint } from "../../../domain/inference/model-registry";
+import { getMaxOutputTokens } from "../../../domain/inference/model-registry";
 import { plog } from "../../../shared/pipeline-logger";
 import type { FrameSender } from "./frame-sender";
 

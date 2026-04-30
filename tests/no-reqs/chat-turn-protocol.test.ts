@@ -21,7 +21,7 @@ import { describe, it, expect, spyOn, mock, beforeAll, afterAll } from "bun:test
 // prisma is constructed eagerly at import and requires DATABASE_URL. The guest
 // quota check is the only prisma use on these paths, so stub it with an approved
 // user — that skips the quota branch entirely and keeps the turn offline.
-await mock.module("../../src/services/prisma", () => ({
+await mock.module("../../src/infrastructure/persistence/prisma", () => ({
   default: {
     user: { findUnique: async () => ({ id: "u1", status: "APPROVED" }) },
   },

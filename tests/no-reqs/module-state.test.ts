@@ -5,7 +5,7 @@ import {
   consumeGuestMessage,
   createMemoryQuotaFallback,
 } from "../../src/application/tenancy/guest-quota";
-import type { QuotaStore } from "../../src/repositories/quota-repository";
+import type { QuotaStore } from "../../src/infrastructure/persistence/repositories/quota-repository";
 import { defaultBackendConfig } from "../../src/domain/config/defaults";
 
 /**

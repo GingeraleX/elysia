@@ -9,7 +9,7 @@
  */
 import type { DecoratedApp, CreateAppDeps } from "../app/base";
 import type { ChatTurnService } from "../application/chat/chat-turn-port";
-import type { RuntimeState } from "../services/runtime/runtime-state";
+import type { RuntimeState } from "../infrastructure/inference/runtime/runtime-state";
 import type { ClientPort } from "../routes/route-deps";
 import { runChatTurn } from "../application/chat/chat-turn";
 import { presetLookupFor } from "../application/presets/preset-resolver";

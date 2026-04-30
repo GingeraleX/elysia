@@ -10,19 +10,19 @@ import { describe, expect, it, mock } from "bun:test";
 
 let passes = 0;
 
-void mock.module("../../src/weaviate/schema-pass", () => ({
+void mock.module("../../src/infrastructure/weaviate/schema-pass", () => ({
   initializeSchema: async () => {
     passes += 1;
   },
   needsTokenizationFix: () => false,
 }));
 
-void mock.module("../../src/weaviate/client-v3", () => ({
+void mock.module("../../src/infrastructure/weaviate/client-v3", () => ({
   connectWeaviateV3: async () => ({}),
   probeWeaviateGrpc: async () => ({ ready: true }),
 }));
 
-const { WeaviateService } = await import("../../src/weaviate/service");
+const { WeaviateService } = await import("../../src/infrastructure/weaviate/service");
 
 describe("WeaviateService.initializeSchema", () => {
   it("delegates to the schema-pass module", async () => {

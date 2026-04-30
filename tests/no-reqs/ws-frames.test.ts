@@ -38,7 +38,7 @@ const KNOWN_ACCOUNT = {
   tenantId: "tenant-known",
 };
 
-void mock.module("../../src/services/prisma", () => ({
+void mock.module("../../src/infrastructure/persistence/prisma", () => ({
   default: {
     user: {
       findUnique: async ({ where }: { where: { id?: string; email?: string } }) =>

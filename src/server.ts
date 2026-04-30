@@ -8,7 +8,7 @@
  * its own instance, and the schema pass would run against a different one.
  */
 import { createApp } from "./app";
-import { WeaviateService } from "./weaviate/service";
+import { WeaviateService } from "./infrastructure/weaviate/service";
 import { logInfo } from "./shared/pipeline-logger";
 
 logInfo("\n📡 BACKEND STARTING UP");

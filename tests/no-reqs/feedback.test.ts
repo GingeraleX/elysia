@@ -102,12 +102,12 @@ function makeClient() {
   };
 }
 
-void mock.module("../../src/weaviate/client-v3", () => ({
+void mock.module("../../src/infrastructure/weaviate/client-v3", () => ({
   connectWeaviateV3: async () => makeClient(),
   probeWeaviateGrpc: async () => ({ ready: true }),
 }));
 
-void mock.module("../../src/weaviate/tenant-repository", () => ({
+void mock.module("../../src/infrastructure/weaviate/tenant-repository", () => ({
   TenantRepository: class {
     async resolveTenantForUser(userId: string) {
       return tenantOf(userId);
@@ -115,7 +115,7 @@ void mock.module("../../src/weaviate/tenant-repository", () => ({
   },
 }));
 
-void mock.module("../../src/weaviate/conversation-repository", () => ({
+void mock.module("../../src/infrastructure/weaviate/conversation-repository", () => ({
   ConversationRepository: class {
     async loadTree(userId: string, conversationId: string) {
       return loadTreeImpl(userId, conversationId);
@@ -123,7 +123,7 @@ void mock.module("../../src/weaviate/conversation-repository", () => ({
   },
 }));
 
-const { WeaviateService } = await import("../../src/weaviate/service");
+const { WeaviateService } = await import("../../src/infrastructure/weaviate/service");
 
 const service = (): InstanceType<typeof WeaviateService> =>
   new WeaviateService("http://weaviate.test:8080");

@@ -9,9 +9,9 @@ import type { DecoratedApp } from "../../app/base";
 import { defaultBackendConfig, defaultFrontendConfig } from "../../domain/config/defaults";
 import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import { asJsonObject } from "../../http/json-object";
-import { ONLINE_CONFIG, buildModelsResponse } from "../../services/model-registry";
+import { ONLINE_CONFIG, buildModelsResponse } from "../../domain/inference/model-registry";
 import { logInfo } from "../../shared/pipeline-logger";
-import type { RuntimeState } from "../../services/runtime/runtime-state";
+import type { RuntimeState } from "../../infrastructure/inference/runtime/runtime-state";
 import type { CollectionLifecyclePort, CollectionMetadataPort } from "../route-deps";
 import { providerHost } from "./provider-host";
 

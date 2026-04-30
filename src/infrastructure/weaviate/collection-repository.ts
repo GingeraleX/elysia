@@ -2,7 +2,7 @@ import { Filters, Sorting } from "weaviate-client";
 import type { Filter, FilterValue, WeaviateField } from "weaviate-client";
 import { asIsoString, asNumber, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
-import { logInfo } from "../shared/pipeline-logger";
+import { logInfo } from "../../shared/pipeline-logger";
 import type { CollectionMetadata, CollectionRow, DocumentConfig, FilterConfig } from "./service";
 import type { WeaviateQueryPort } from "./tenant-repository";
 

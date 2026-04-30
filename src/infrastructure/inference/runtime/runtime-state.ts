@@ -14,9 +14,9 @@
  * can see where the state comes from in its signature.
  */
 import { existsSync, readFileSync } from "fs";
-import type { ProcessingMode } from "../model-registry";
-import { resolveSwapModel } from "../model-registry";
-import { logInfo } from "../../shared/pipeline-logger";
+import type { ProcessingMode } from "../../../domain/inference/model-registry";
+import { resolveSwapModel } from "../../../domain/inference/model-registry";
+import { logInfo } from "../../../shared/pipeline-logger";
 
 /** Which GPU stack `start_agents.sh` was last asked to bring up. */
 export const STACK_MODES = [

@@ -33,7 +33,7 @@ import { extractToken, verifyToken } from "../middleware/tenancy";
 import { detectLocale, getMessages } from "../domain/locales";
 import type { Messages } from "../domain/locales/types";
 import { logInfo } from "../shared/pipeline-logger";
-import { isWebSearchConfigured } from "../services/searxng-service";
+import { isWebSearchConfigured } from "../infrastructure/web-search/searxng-service";
 import { registeredTools, TOOL_SPECS } from "../domain/graph/tool-registry";
 import {
   CANONICAL_PRESET_ID,
@@ -54,7 +54,7 @@ import {
   GraphPresetService,
   type GraphPresetRow,
 } from "../application/presets/graph-preset-service";
-import { accounts } from "../repositories/account-repository";
+import { accounts } from "../infrastructure/persistence/repositories/account-repository";
 
 const STATUS: Record<PresetDenialReason, number> = {
   unauthenticated: 401,

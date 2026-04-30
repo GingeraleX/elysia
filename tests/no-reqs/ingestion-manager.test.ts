@@ -22,7 +22,7 @@ import {
   type IngestionModelDeps,
   type SourceType,
 } from "../../src/application/embeddings/ingestion-manager";
-import type { AuditRecord } from "../../src/audit/audit-logger";
+import type { AuditRecord } from "../../src/infrastructure/observability/audit-logger";
 import type {
   EmbeddingHandler,
   ModelConfig,

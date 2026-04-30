@@ -1,12 +1,12 @@
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
 import { asBoolean, asIsoString, asRow, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
-import type { BackendConfig, FrontendConfig, Settings } from "../domain/config/defaults";
+import type { BackendConfig, FrontendConfig, Settings } from "../../domain/config/defaults";
 import {
   defaultBackendConfig,
   defaultFrontendConfig,
   defaultSettings,
-} from "../domain/config/defaults";
+} from "../../domain/config/defaults";
 
 /**
  * Tenant configs: the BackendConfig + FrontendConfig rows stored in the

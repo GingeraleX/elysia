@@ -9,7 +9,7 @@ import type { ClassDefinition } from "./schemas";
 import { initializeSchema } from "./schema-pass";
 import { asNumber, asRow, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
-import type { BackendConfig, FrontendConfig, Settings } from "../domain/config/defaults";
+import type { BackendConfig, FrontendConfig, Settings } from "../../domain/config/defaults";
 import { CollectionRepository } from "./collection-repository";
 import { ConversationRepository } from "./conversation-repository";
 import { TenantRepository } from "./tenant-repository";

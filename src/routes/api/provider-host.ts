@@ -6,7 +6,7 @@
  * provider live?".
  */
 
-import { PROVIDER_URLS } from "../../services/model-registry";
+import { PROVIDER_URLS } from "../../domain/inference/model-registry";
 
 export function providerHost(provider: string): string {
   const url = PROVIDER_URLS[provider];

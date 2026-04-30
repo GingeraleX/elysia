@@ -30,7 +30,7 @@ import {
 } from "../application/chat/raw-audit";
 import { detectLocale, getMessages } from "../domain/locales";
 import type { Messages } from "../domain/locales/types";
-import { accounts } from "../repositories/account-repository";
+import { accounts } from "../infrastructure/persistence/repositories/account-repository";
 
 /** HTTP status per denial. Authorization failures are all client errors. */
 const STATUS: Record<RawAuditDenialReason, number> = {

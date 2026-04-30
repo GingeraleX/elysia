@@ -18,7 +18,7 @@ import {
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 import { detectLocale } from "../domain/locales";
 import { extractToken, verifyToken } from "../middleware/tenancy";
-import { accounts } from "../repositories/account-repository";
+import { accounts } from "../infrastructure/persistence/repositories/account-repository";
 import {
   canonicalTurnPreset,
   presetLookupFor,

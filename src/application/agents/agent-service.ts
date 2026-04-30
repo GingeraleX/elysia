@@ -26,7 +26,7 @@
  * Phase 3 GAP-7 fix from plan_chat.md
  */
 
-import type { ModelEndpoint } from "../../services/model-registry";
+import type { ModelEndpoint } from "../../domain/inference/model-registry";
 import type { GraphReasoningKey } from "../../domain/graph/graph-model";
 import {
   TOOL_SPECS,

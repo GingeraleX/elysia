@@ -5,7 +5,8 @@
  * All other files must: import prisma from "./prisma" (or relative path to here)
  *
  * Anti-pattern to avoid:
- *   ❌ import { PrismaClient } from "../generated/prisma/client"; const prisma = new PrismaClient()
+ *   ❌ `new PrismaClient()` anywhere else, including from the generated client
+ *      at `backend/generated/prisma/client` (gitignored, rebuilt on install)
  *
  * Correct usage:
  *   ✅ import prisma from "./prisma"
@@ -16,7 +17,7 @@
  */
 
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../../generated/prisma/client";
+import { PrismaClient } from "../../../generated/prisma/client";
 
 const connectionString = process.env.DATABASE_URL;
 

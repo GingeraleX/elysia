@@ -20,7 +20,7 @@
  * layer. `ClientPort` is the exception and is deliberately marked: it is the
  * client seam, exposed only for the places that manage their own classes.
  */
-import type { WeaviateService } from "../weaviate/service";
+import type { WeaviateService } from "../infrastructure/weaviate/service";
 
 /** Tenants, roles and membership — also the two lookups caller scoping needs. */
 export type TenantPort = Pick<

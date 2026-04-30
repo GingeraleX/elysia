@@ -6,7 +6,7 @@
  * whole ingestion instead of retrying a session-wide limit.
  */
 import type { Part } from "@google/genai";
-import { resolveCloudModel } from "../../../services/model-registry";
+import { resolveCloudModel } from "../../../domain/inference/model-registry";
 import { csvToText, loadGenAI } from "./connection";
 import { parseExtractionJson, stripThinkingBlocks } from "../../../domain/ingestion/parsing";
 import { buildExtractionPrompt } from "../../../domain/ingestion/prompts";

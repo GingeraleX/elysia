@@ -7,7 +7,7 @@
 import type { DecoratedApp } from "../../app/base";
 import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import { asJsonObject } from "../../http/json-object";
-import { LOCAL_ROUTER_BASE_URL } from "../../services/model-registry";
+import { LOCAL_ROUTER_BASE_URL } from "../../domain/inference/model-registry";
 
 export default function createUtilDebugRoutes(app: DecoratedApp) {
   return (

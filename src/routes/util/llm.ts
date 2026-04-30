@@ -6,7 +6,7 @@
  * actually resolves to, a call that tolerates a reasoning model's empty
  * `content`, and a stripper for the chain-of-thought those models emit.
  */
-import { resolveModelEndpoint } from "../../services/model-registry";
+import { resolveModelEndpoint } from "../../domain/inference/model-registry";
 import { stripThinkingBlocks } from "../../application/ingestion/ingestion-engine";
 import type { Locale } from "../../domain/locales";
 import { logInfo } from "../../shared/pipeline-logger";

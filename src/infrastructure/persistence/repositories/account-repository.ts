@@ -1,5 +1,5 @@
-import type { Prisma, User } from "../../generated/prisma/client";
-import prisma from "../services/prisma";
+import type { Prisma, User } from "../../../../generated/prisma/client";
+import prisma from "../prisma";
 
 /**
  * The only module that touches the `user` table.

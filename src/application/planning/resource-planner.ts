@@ -10,7 +10,11 @@
  *   - ModelMemoryBar.tsx           (UI live preview via plan-stack API)
  */
 
-import { resolveSwapModel, type SlotModelSpec, type SlotType } from "../../services/model-registry";
+import {
+  resolveSwapModel,
+  type SlotModelSpec,
+  type SlotType,
+} from "../../domain/inference/model-registry";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 

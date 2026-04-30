@@ -4,7 +4,7 @@
  * touches a socket, the filesystem or a model, which is what lets the socket
  * handler stay a coordinator.
  */
-import type { ProcessingMode } from "../../services/model-registry";
+import type { ProcessingMode } from "../../domain/inference/model-registry";
 import type { ExtractedRecord } from "../../application/ingestion/ingestion-engine";
 import type { WsInbound } from "../query-handler";
 

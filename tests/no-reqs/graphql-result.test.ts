@@ -17,7 +17,7 @@ import {
   asString,
   firstRow,
   getRows,
-} from "../../src/weaviate/graphql-result";
+} from "../../src/infrastructure/weaviate/graphql-result";
 
 const payload = {
   Get: {

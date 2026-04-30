@@ -6,7 +6,7 @@
  * failing the file.
  */
 import { checkSlotHealth, getVisionUrl, localAuthHeaders, loadGenAI } from "./connection";
-import { resolveCloudModel } from "../../../services/model-registry";
+import { resolveCloudModel } from "../../../domain/inference/model-registry";
 
 export async function detectGlobalContext(
   imageBase64: string,

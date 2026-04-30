@@ -1,4 +1,4 @@
-import type { ModelEndpoint } from "../../../services/model-registry";
+import type { ModelEndpoint } from "../../../domain/inference/model-registry";
 import { sanitizeTitle } from "../conversation-title";
 import type { FrameSender } from "./frame-sender";
 import { plog } from "../../../shared/pipeline-logger";

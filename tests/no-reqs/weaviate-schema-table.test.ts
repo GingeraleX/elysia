@@ -8,7 +8,7 @@
  * filters at runtime and are invisible until a query silently returns nothing.
  */
 import { describe, expect, it } from "bun:test";
-import { WEAVIATE_CLASSES } from "../../src/weaviate/schemas";
+import { WEAVIATE_CLASSES } from "../../src/infrastructure/weaviate/schemas";
 
 const definitions = Object.values(WEAVIATE_CLASSES);
 

@@ -5,9 +5,9 @@
 
 import { Filters } from "weaviate-client";
 import type { WeaviateField } from "weaviate-client";
-import type { WeaviateService } from "../../weaviate/service";
-import { asBoolean, asIsoString, asString } from "../../weaviate/graphql-result";
-import type { GraphQLRow } from "../../weaviate/graphql-result";
+import type { WeaviateService } from "../../infrastructure/weaviate/service";
+import { asBoolean, asIsoString, asString } from "../../infrastructure/weaviate/graphql-result";
+import type { GraphQLRow } from "../../infrastructure/weaviate/graphql-result";
 
 // Minimal TenantTheme shape mirrored from frontend/app/types/theme.ts
 // (kept in sync manually — no shared package yet)

@@ -19,7 +19,7 @@
  * member at the top level. Both the migration and the binding proof live in that.
  */
 import { afterAll, beforeEach, describe, expect, it, mock } from "bun:test";
-import { WEAVIATE_CLASSES } from "../../src/weaviate/schemas";
+import { WEAVIATE_CLASSES } from "../../src/infrastructure/weaviate/schemas";
 
 interface FakeProperty {
   name: string;
@@ -98,12 +98,12 @@ const client = {
   },
 };
 
-void mock.module("../../src/weaviate/client-v3", () => ({
+void mock.module("../../src/infrastructure/weaviate/client-v3", () => ({
   connectWeaviateV3: async () => client,
   probeWeaviateGrpc: async () => ({ ready: true }),
 }));
 
-const { WeaviateService } = await import("../../src/weaviate/service");
+const { WeaviateService } = await import("../../src/infrastructure/weaviate/service");
 
 const originalFetch = globalThis.fetch;
 

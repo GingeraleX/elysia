@@ -17,12 +17,15 @@ import {
   PROCESSING_MODES,
   isProcessingMode,
   resolveSwapModel,
-} from "../../services/model-registry";
+} from "../../domain/inference/model-registry";
 import { logInfo } from "../../shared/pipeline-logger";
-import { STACK_MODES, isStackMode } from "../../services/runtime/runtime-state";
-import type { RuntimeState } from "../../services/runtime/runtime-state";
-import { probeSsh, spawnStackRestart } from "../../services/runtime/process-supervisor";
-import { ingestionActive } from "../../services/slot-state";
+import { STACK_MODES, isStackMode } from "../../infrastructure/inference/runtime/runtime-state";
+import type { RuntimeState } from "../../infrastructure/inference/runtime/runtime-state";
+import {
+  probeSsh,
+  spawnStackRestart,
+} from "../../infrastructure/inference/runtime/process-supervisor";
+import { ingestionActive } from "../../infrastructure/inference/slot-state";
 import { providerHost } from "./provider-host";
 
 /**

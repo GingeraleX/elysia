@@ -3,8 +3,8 @@
  * leaves the 800-line local extractor out of the import graph when only the
  * signature is needed.
  */
-import type { ProcessingMode } from "../../../services/model-registry";
-import { resolveOcrModel } from "../../../services/model-registry";
+import type { ProcessingMode } from "../../../domain/inference/model-registry";
+import { resolveOcrModel } from "../../../domain/inference/model-registry";
 import type { ExtractedRecord } from "../../../domain/ingestion/record";
 import { extractCloud } from "./cloud";
 import { extractLocal } from "./local";

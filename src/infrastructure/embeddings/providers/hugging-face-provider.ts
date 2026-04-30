@@ -7,8 +7,8 @@
 
 import { pipeline } from "@huggingface/transformers";
 import type { FeatureExtractionPipeline } from "@huggingface/transformers";
-import type { ModelProvider } from "../../application/embeddings/types";
-import { logInfo } from "../../shared/pipeline-logger";
+import type { ModelProvider } from "../../../application/embeddings/types";
+import { logInfo } from "../../../shared/pipeline-logger";
 
 export class HuggingFaceProvider implements ModelProvider {
   private modelName: string;

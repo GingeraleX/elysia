@@ -16,15 +16,15 @@ import type { ConfigPort, TenantPort } from "./route-deps";
 import { defaultBackendConfig, defaultFrontendConfig } from "../domain/config/defaults";
 import { STATUS_BY_CODE } from "../presentation/http/errors";
 import { detectLocale, getMessages } from "../domain/locales";
-import { accounts } from "../repositories/account-repository";
+import { accounts } from "../infrastructure/persistence/repositories/account-repository";
 import {
   buildModelsResponse,
   CLOUD_EMBED_MODELS,
   LOCAL_EMBED_MODELS,
-} from "../services/model-registry";
-import type { RuntimeState } from "../services/runtime/runtime-state";
-import { readSlotAliases } from "../services/runtime/runtime-state";
-import { applyModelConfig } from "../services/runtime/model-runtime";
+} from "../domain/inference/model-registry";
+import type { RuntimeState } from "../infrastructure/inference/runtime/runtime-state";
+import { readSlotAliases } from "../infrastructure/inference/runtime/runtime-state";
+import { applyModelConfig } from "../infrastructure/inference/runtime/model-runtime";
 import { logInfo } from "../shared/pipeline-logger";
 
 /** A stored Collection row as returned by WeaviateService.getTenantCollections. */

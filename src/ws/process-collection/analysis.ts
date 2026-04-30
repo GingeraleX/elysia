@@ -5,7 +5,7 @@
  */
 import { analyseCollection } from "../../application/collections/collection-analysis-service";
 import type { ConfigPort, TenantPort } from "../../routes/route-deps";
-import type { ProcessingMode } from "../../services/model-registry";
+import type { ProcessingMode } from "../../domain/inference/model-registry";
 import { loadAnalysisSettings } from "./tenant";
 
 type AnalysisService = Parameters<typeof analyseCollection>[0]["weaviateService"] &

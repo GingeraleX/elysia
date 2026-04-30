@@ -7,7 +7,7 @@
  * never loads this module.
  */
 import type { GoogleGenAI } from "@google/genai";
-import { LOCAL_ROUTER_PORTS, LOCAL_CONFIG } from "../../../services/model-registry";
+import { LOCAL_ROUTER_PORTS, LOCAL_CONFIG } from "../../../domain/inference/model-registry";
 
 /**
  * Structural alias for the dynamically-imported @google/genai client.

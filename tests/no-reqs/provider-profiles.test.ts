@@ -3,7 +3,7 @@ import {
   inferAccuracy,
   inferSpeed,
   registerProviderProfile,
-} from "../../src/services/model-registry";
+} from "../../src/domain/inference/model-registry";
 
 describe("provider profiles", () => {
   it("uses the local profile for local and ollama", () => {

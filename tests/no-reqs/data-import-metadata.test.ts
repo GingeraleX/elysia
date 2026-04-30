@@ -1,7 +1,7 @@
 import { SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, mock } from "bun:test";
 import { createBase, type DecoratedApp } from "../../src/app/base";
-import type { WeaviateService } from "../../src/weaviate/service";
+import type { WeaviateService } from "../../src/infrastructure/weaviate/service";
 import type { IngestionManager } from "../../src/application/embeddings/ingestion-manager";
 import type { EmbeddedObject } from "../../src/application/embeddings/types";
 
@@ -34,7 +34,7 @@ const ACCOUNT = {
 
 // Registered before the route module is imported: the guard reaches PostgreSQL
 // through the prisma singleton.
-void mock.module("../../src/services/prisma", () => ({
+void mock.module("../../src/infrastructure/persistence/prisma", () => ({
   default: {
     user: {
       findUnique: async ({ where }: { where: { id: string } }) =>

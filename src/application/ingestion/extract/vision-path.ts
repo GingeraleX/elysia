@@ -1,4 +1,4 @@
-import { getMaxOutputTokens } from "../../../services/model-registry";
+import { getMaxOutputTokens } from "../../../domain/inference/model-registry";
 import { plog, fmtBytes } from "../../../shared/pipeline-logger";
 import {
   CHUNK_TIMEOUT_MS,

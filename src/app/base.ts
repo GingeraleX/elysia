@@ -23,8 +23,8 @@ import Elysia from "elysia";
 import { jwt } from "@elysiajs/jwt";
 import { cors } from "@elysiajs/cors";
 import { parseEnv } from "@enviria/contracts";
-import type { WeaviateService } from "../weaviate/service";
-import type { RuntimeState } from "../services/runtime/runtime-state";
+import type { WeaviateService } from "../infrastructure/weaviate/service";
+import type { RuntimeState } from "../infrastructure/inference/runtime/runtime-state";
 import type { ChatTurnDeps } from "../application/chat/chat-turn";
 
 /** cors + jwt, on a fresh instance: the lineage every route factory extends. */

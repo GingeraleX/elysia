@@ -1,4 +1,4 @@
-import { accounts } from "../../repositories/account-repository";
+import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
 import type { PresetViewer } from "../presets/preset-auth";
 
 /**

@@ -1,4 +1,4 @@
-import type { WeaviateService } from "../../weaviate/service";
+import type { WeaviateService } from "../../infrastructure/weaviate/service";
 
 /**
  * What a chat turn needs from the data layer — nine methods, not the whole

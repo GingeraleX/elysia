@@ -18,7 +18,7 @@ interface Options {
 
 const calls: Options[] = [];
 
-void mock.module("../../src/weaviate/retry", () => ({
+void mock.module("../../src/infrastructure/weaviate/retry", () => ({
   classifyRetry: () => null,
   withRetry: async (_operation: unknown, options: Options = {}) => {
     calls.push(options);
@@ -26,12 +26,12 @@ void mock.module("../../src/weaviate/retry", () => ({
   },
 }));
 
-void mock.module("../../src/weaviate/client-v3", () => ({
+void mock.module("../../src/infrastructure/weaviate/client-v3", () => ({
   connectWeaviateV3: async () => ({}),
   probeWeaviateGrpc: async () => ({ ready: true }),
 }));
 
-const { WeaviateService } = await import("../../src/weaviate/service");
+const { WeaviateService } = await import("../../src/infrastructure/weaviate/service");
 
 describe("WeaviateService retry", () => {
   it("routes the repositories' retries through the policy module", async () => {

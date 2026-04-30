@@ -1,4 +1,4 @@
-import prisma from "../services/prisma";
+import prisma from "../prisma";
 
 /**
  * Guest quota counters. The caller depends on this interface, not on Prisma, so

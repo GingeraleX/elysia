@@ -1,4 +1,4 @@
-import { WeaviateService } from "../../../src/weaviate/service";
+import { WeaviateService } from "../../../src/infrastructure/weaviate/service";
 
 /**
  * A `WeaviateService` whose methods are the ones the test provides.

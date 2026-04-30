@@ -8,9 +8,9 @@
  * unresolvable tenant aborts the run instead of falling back.
  */
 import type { ConfigPort, TenantPort } from "../../routes/route-deps";
-import type { ProcessingMode } from "../../services/model-registry";
+import type { ProcessingMode } from "../../domain/inference/model-registry";
 import { logInfo, plog } from "../../shared/pipeline-logger";
-import { accounts } from "../../repositories/account-repository";
+import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
 
 export type IngestTenant =
   | {

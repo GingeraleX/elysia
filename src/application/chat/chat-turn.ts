@@ -9,18 +9,18 @@ import {
   resolveModelEndpoint,
   type ModelEndpoint,
   type ProcessingMode,
-} from "../../services/model-registry";
-import type { StackMode } from "../../services/runtime/runtime-state";
+} from "../../domain/inference/model-registry";
+import type { StackMode } from "../../infrastructure/inference/runtime/runtime-state";
 import { plog, plogSection } from "../../shared/pipeline-logger";
 import { detectLocale } from "../../domain/locales";
 import { recordRawAudit } from "./raw-audit";
-import { accounts } from "../../repositories/account-repository";
-import { createQuotaStore } from "../../repositories/quota-repository";
+import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
+import { createQuotaStore } from "../../infrastructure/persistence/repositories/quota-repository";
 import { persistTurn } from "./pipeline/persist-stage";
 import { generateTitle } from "./pipeline/title-stage";
 import type { ChatTurnService } from "./chat-turn-port";
 import type { PresetLookup } from "../presets/preset-resolver";
-import type { QuotaStore } from "../../repositories/quota-repository";
+import type { QuotaStore } from "../../infrastructure/persistence/repositories/quota-repository";
 import { resolveTurn } from "./pipeline/resolve-stage";
 import { routeTurn } from "./pipeline/route-stage";
 import { runToolStage } from "./pipeline/tool-stage";

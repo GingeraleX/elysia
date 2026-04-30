@@ -1,6 +1,6 @@
 import { mock, spyOn } from "bun:test";
 import type { ChatTurnService } from "../../../src/application/chat/chat-turn-port";
-import type { QuotaStore } from "../../../src/repositories/quota-repository";
+import type { QuotaStore } from "../../../src/infrastructure/persistence/repositories/quota-repository";
 import type { PresetLookup } from "../../../src/application/presets/preset-resolver";
 
 /**

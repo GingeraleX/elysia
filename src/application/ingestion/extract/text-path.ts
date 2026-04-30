@@ -1,4 +1,4 @@
-import { getMaxOutputTokens, resolveLocalModel } from "../../../services/model-registry";
+import { getMaxOutputTokens, resolveLocalModel } from "../../../domain/inference/model-registry";
 import { plog } from "../../../shared/pipeline-logger";
 import { checkSlotHealth, csvToText, RouterConnectionError } from "./connection";
 import {

@@ -1,7 +1,7 @@
 import { extractToken, verifyToken, type JWTPayload } from "../../middleware/tenancy";
 import { STATUS_BY_CODE } from "../../presentation/http/errors";
-import type { WeaviateService } from "../../weaviate/service";
-import { accounts } from "../../repositories/account-repository";
+import type { WeaviateService } from "../../infrastructure/weaviate/service";
+import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
 
 /**
  * Who is calling a tenant-scoped route, and which tenant they may touch.

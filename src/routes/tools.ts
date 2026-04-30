@@ -22,7 +22,7 @@
  */
 
 import type { DecoratedApp } from "../app/base";
-import { isWebSearchConfigured } from "../services/searxng-service";
+import { isWebSearchConfigured } from "../infrastructure/web-search/searxng-service";
 import {
   TOOL_SPECS,
   disabledToolsFor,

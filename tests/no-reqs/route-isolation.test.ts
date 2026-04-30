@@ -16,7 +16,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, mock } from "bun:test";
 import { SignJWT } from "jose";
 import { createBase, type DecoratedApp } from "../../src/app/base";
-import type { WeaviateService } from "../../src/weaviate/service";
+import type { WeaviateService } from "../../src/infrastructure/weaviate/service";
 
 const SECRET = "route-isolation-secret-at-least-32-chars";
 const SHOWCASE = "tenant-showcase";
@@ -34,7 +34,7 @@ const USERS = [
 const findUser = (id: string) => USERS.find((u) => u.id === id) ?? null;
 
 // ── prisma mock (routes and the scope guard both read the user row) ──────────
-void mock.module("../../src/services/prisma", () => ({
+void mock.module("../../src/infrastructure/persistence/prisma", () => ({
   default: {
     user: {
       findUnique: async ({ where }: { where: { id: string } }) => findUser(where.id),

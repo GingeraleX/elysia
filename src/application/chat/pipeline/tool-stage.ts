@@ -7,11 +7,11 @@ import {
   searchWeb,
   toWebSourceCard,
   type WebSearchResult,
-} from "../../../services/searxng-service";
-import type { ModelEndpoint } from "../../../services/model-registry";
+} from "../../../infrastructure/web-search/searxng-service";
+import type { ModelEndpoint } from "../../../domain/inference/model-registry";
 import { buildViewEnvironment } from "../view-environment";
 import { EmbeddingService } from "../../embeddings/embedding-service";
-import { resolveEmbedModel } from "../../../services/model-registry";
+import { resolveEmbedModel } from "../../../domain/inference/model-registry";
 import { toDocumentPayload, tryBuildBarChart } from "./payload-builders";
 import { plog } from "../../../shared/pipeline-logger";
 import type { Locale } from "../../../domain/locales/types";

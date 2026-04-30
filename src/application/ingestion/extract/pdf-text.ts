@@ -1,4 +1,4 @@
-import { getMaxOutputTokens } from "../../../services/model-registry";
+import { getMaxOutputTokens } from "../../../domain/inference/model-registry";
 import { getRouterUrl } from "./connection";
 import { EXTRACT_TIMEOUT_MS, postChat, transportErrorFor, unavailableError } from "./chat";
 import { buildExtractionPrompt } from "../../../domain/ingestion/prompts";
