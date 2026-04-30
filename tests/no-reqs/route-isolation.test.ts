@@ -200,14 +200,15 @@ let importProcessRoutes: RouteFactory;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = SECRET;
-  collectionsRoutes = (await import("../../src/routes/collections-read")).default;
-  collectionsMetadataRoutes = (await import("../../src/routes/collections-metadata")).default;
-  dbRoutes = (await import("../../src/routes/db")).default;
-  feedbackRoutes = (await import("../../src/routes/feedback")).default;
-  presetsRoutes = (await import("../../src/routes/presets")).default;
-  auditRoutes = (await import("../../src/routes/audit")).default;
-  importStartRoutes = (await import("../../src/routes/imports/start")).default;
-  importProcessRoutes = (await import("../../src/routes/imports/process")).default;
+  collectionsRoutes = (await import("../../src/presentation/routes/collections-read")).default;
+  collectionsMetadataRoutes = (await import("../../src/presentation/routes/collections-metadata"))
+    .default;
+  dbRoutes = (await import("../../src/presentation/routes/db")).default;
+  feedbackRoutes = (await import("../../src/presentation/routes/feedback")).default;
+  presetsRoutes = (await import("../../src/presentation/routes/presets")).default;
+  auditRoutes = (await import("../../src/presentation/routes/audit")).default;
+  importStartRoutes = (await import("../../src/presentation/routes/imports/start")).default;
+  importProcessRoutes = (await import("../../src/presentation/routes/imports/process")).default;
 });
 
 const originalSecret = process.env.JWT_SECRET;

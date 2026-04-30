@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { createBase } from "../../src/app/base";
-import { createStarterCache } from "../../src/routes/util/starter-cache";
-import createUtilStarterRoutes from "../../src/routes/util/starters";
-import createUtilFollowUpRoutes from "../../src/routes/util/follow-ups";
-import createUtilNerRoutes from "../../src/routes/util/ner";
-import createUtilTitleRoutes from "../../src/routes/util/title";
-import createUtilDebugRoutes from "../../src/routes/util/debug";
+import { createStarterCache } from "../../src/presentation/routes/util/starter-cache";
+import createUtilStarterRoutes from "../../src/presentation/routes/util/starters";
+import createUtilFollowUpRoutes from "../../src/presentation/routes/util/follow-ups";
+import createUtilNerRoutes from "../../src/presentation/routes/util/ner";
+import createUtilTitleRoutes from "../../src/presentation/routes/util/title";
+import createUtilDebugRoutes from "../../src/presentation/routes/util/debug";
 import { fetchStub } from "./support/fetch-stub";
 
 /**

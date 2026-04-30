@@ -9,7 +9,7 @@ import {
   UNREGISTERED_ROUTES,
   mountedRoutes,
   type RouteFactoryGroup,
-} from "../../src/routes/registry";
+} from "../../src/presentation/routes/registry";
 import { WeaviateService } from "../../src/infrastructure/weaviate/service";
 import { RuntimeState } from "../../src/infrastructure/inference/runtime/runtime-state";
 

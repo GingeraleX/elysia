@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { createTreeConfigStore, peekTreeConfig } from "../../src/routes/tree-config";
-import { createStarterCache } from "../../src/routes/util/starter-cache";
+import { createTreeConfigStore, peekTreeConfig } from "../../src/presentation/routes/tree-config";
+import { createStarterCache } from "../../src/presentation/routes/util/starter-cache";
 import {
   consumeGuestMessage,
   createMemoryQuotaFallback,

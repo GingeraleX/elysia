@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createBase } from "../../src/app/base";
-import { createSystemConfigRoutes } from "../../src/routes/system-config";
+import { createSystemConfigRoutes } from "../../src/presentation/routes/system-config";
 
 /**
  * The diagnostics page must report the endpoint the client dials.

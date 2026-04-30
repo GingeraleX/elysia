@@ -3,11 +3,11 @@ import { createBase } from "../../src/app/base";
 import { RuntimeState } from "../../src/infrastructure/inference/runtime/runtime-state";
 import { weaviateDouble } from "./support/weaviate-double";
 import { fetchStub } from "./support/fetch-stub";
-import createImportStartRoutes from "../../src/routes/imports/start";
-import createImportProcessRoutes from "../../src/routes/imports/process";
-import createCollectionsReadRoutes from "../../src/routes/collections-read";
-import createCollectionsMetadataRoutes from "../../src/routes/collections-metadata";
-import { createApiModelRoutes } from "../../src/routes/api/model-library";
+import createImportStartRoutes from "../../src/presentation/routes/imports/start";
+import createImportProcessRoutes from "../../src/presentation/routes/imports/process";
+import createCollectionsReadRoutes from "../../src/presentation/routes/collections-read";
+import createCollectionsMetadataRoutes from "../../src/presentation/routes/collections-metadata";
+import { createApiModelRoutes } from "../../src/presentation/routes/api/model-library";
 
 /**
  * The four bodies that were still asserted rather than validated, after the

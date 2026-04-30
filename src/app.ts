@@ -22,7 +22,7 @@ import { WeaviateService } from "./infrastructure/weaviate/service";
 import type { DecoratedApp, CreateAppDeps } from "./app/base";
 import { createBase, resolveJwtSecret } from "./app/base";
 import { RuntimeState } from "./infrastructure/inference/runtime/runtime-state";
-import { ROUTE_FACTORIES, ROUTE_PATHS, type MergedRoutes } from "./routes/registry";
+import { ROUTE_FACTORIES, ROUTE_PATHS, type MergedRoutes } from "./presentation/routes/registry";
 
 export type { CreateAppDeps, DecoratedApp };
 export { createBase };

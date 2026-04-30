@@ -15,7 +15,7 @@ import {
   type ScopeDeps,
   type ScopeUserRow,
 } from "../../src/application/tenancy/caller-scope";
-import type { JWTPayload } from "../../src/middleware/tenancy";
+import type { JWTPayload } from "../../src/presentation/middleware/tenancy";
 
 const SHOWCASE = "tenant-showcase";
 const TENANT_A = "tenant-a";

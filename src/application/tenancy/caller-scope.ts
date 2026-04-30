@@ -1,4 +1,4 @@
-import { extractToken, verifyToken, type JWTPayload } from "../../middleware/tenancy";
+import { extractToken, verifyToken, type JWTPayload } from "../../presentation/middleware/tenancy";
 import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import type { WeaviateService } from "../../infrastructure/weaviate/service";
 import { accounts } from "../../infrastructure/persistence/repositories/account-repository";

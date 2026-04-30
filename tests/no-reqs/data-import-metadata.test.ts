@@ -61,7 +61,7 @@ const originalFetch = globalThis.fetch;
 beforeAll(async () => {
   process.env.JWT_SECRET = SECRET;
   process.env.WEAVIATE_URL = "http://weaviate.test:8080";
-  const module = await import("../../src/routes/imports/start");
+  const module = await import("../../src/presentation/routes/imports/start");
   importStartRoutes = module.default;
 });
 

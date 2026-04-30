@@ -8,9 +8,9 @@ import {
   pageProgressLabel,
   parseInboundMessage,
   weaviateBaseUrl,
-} from "../../src/ws/process-collection/frames";
+} from "../../src/presentation/ws/process-collection/frames";
 import type { ExtractedRecord } from "../../src/application/ingestion/ingestion-engine";
-import { uploadsDirFor } from "../../src/ws/process-collection/paths";
+import { uploadsDirFor } from "../../src/presentation/ws/process-collection/paths";
 import { resolve } from "node:path";
 
 /**

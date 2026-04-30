@@ -21,7 +21,7 @@ import {
   requireAdmin,
   requireOwner,
   type TenantContext,
-} from "../../src/middleware/tenancy";
+} from "../../src/presentation/middleware/tenancy";
 
 const SECRET = "test-secret-that-is-at-least-32-chars-long";
 const OTHER_SECRET = "a-different-secret-also-long-enough-to-sign";
