@@ -16,7 +16,7 @@ import {
   RuntimeState,
   readSlotAliases,
 } from "../../src/infrastructure/inference/runtime/runtime-state";
-import { createApp } from "../../src/app";
+import { createApp } from "../../src/app/app";
 
 const ENV_KEYS = ["PROCESSING_MODE", "AGENTS_ENV_FILE", "AGENTS_SCRIPT"] as const;
 const saved: Record<string, string | undefined> = {};

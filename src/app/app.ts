@@ -18,11 +18,11 @@
  *      place where a route can be registered — the shape that produced five
  *      silently duplicate handlers.
  */
-import { WeaviateService } from "./infrastructure/weaviate/service";
-import type { DecoratedApp, CreateAppDeps } from "./app/base";
-import { createBase, resolveJwtSecret } from "./app/base";
-import { RuntimeState } from "./infrastructure/inference/runtime/runtime-state";
-import { ROUTE_FACTORIES, ROUTE_PATHS, type MergedRoutes } from "./presentation/routes/registry";
+import { WeaviateService } from "../infrastructure/weaviate/service";
+import type { DecoratedApp, CreateAppDeps } from "./base";
+import { createBase, resolveJwtSecret } from "./base";
+import { RuntimeState } from "../infrastructure/inference/runtime/runtime-state";
+import { ROUTE_FACTORIES, ROUTE_PATHS, type MergedRoutes } from "../presentation/routes/registry";
 
 export type { CreateAppDeps, DecoratedApp };
 export { createBase };

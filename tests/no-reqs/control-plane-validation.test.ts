@@ -31,7 +31,7 @@ process.env.JWT_SECRET = "control-plane-test-secret-at-least-32-chars";
 let request: (path: string, body: unknown) => Promise<Response>;
 
 beforeAll(async () => {
-  const { createApp } = await import("../../src/app");
+  const { createApp } = await import("../../src/app/app");
   const app = createApp();
 
   request = (path, body) =>

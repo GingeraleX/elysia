@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Elysia } from "elysia";
-import { createApp, type App } from "../../src/app";
+import { createApp, type App } from "../../src/app/app";
 import {
   ROUTE_FACTORIES,
   ROUTE_PATHS,
@@ -179,7 +179,9 @@ const runtime = new RuntimeState();
  * de-duplicated by Elysia.
  */
 function inlineRoutePaths(): Set<string> {
-  const source = readFileSync(join(import.meta.dir, "../../src/app.ts"), "utf8");
+  // The composition root reads the inline handlers out of its own source, so the
+  // path here has to follow the file (it lives in app/ now, not src/).
+  const source = readFileSync(join(import.meta.dir, "../../src/app/app.ts"), "utf8");
   const paths = new Set<string>();
   for (const match of source.matchAll(/\.(?:get|post|put|patch|delete)\(\s*"(\/[^"]*)"/g)) {
     paths.add(match[1]);

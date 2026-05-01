@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
-import type { CreateAppDeps } from "../../src/app";
+import type { CreateAppDeps } from "../../src/app/app";
 import { weaviateDouble } from "./support/weaviate-double";
 import { makeQuotaStore, makeService, noAccount } from "./support/chat-turn-harness";
 
@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 async function boot(overrides: Partial<CreateAppDeps> = {}) {
-  const { createApp } = await import("../../src/app");
+  const { createApp } = await import("../../src/app/app");
   const { service } = makeService();
   const serviceDouble = {
     ...service,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
-import type { CreateAppDeps } from "../../src/app";
+import type { CreateAppDeps } from "../../src/app/app";
 import { weaviateDouble } from "./support/weaviate-double";
 import {
   makeQuotaStore,
@@ -76,7 +76,7 @@ afterEach(() => {
 async function boot(overrides: Partial<CreateAppDeps> = {}) {
   // Imported here, not at the top: the Prisma mock below must be registered
   // before the app module (and the repository it binds) is evaluated.
-  const { createApp } = await import("../../src/app");
+  const { createApp } = await import("../../src/app/app");
   const { service } = makeService();
   // The turn port is nine methods; the tenant guard also asks for the showcase
   // tenant, so the double carries it too and the cast stays at this one seam.

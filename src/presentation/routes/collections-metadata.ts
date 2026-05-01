@@ -19,7 +19,7 @@ import { createCollectionGuards } from "./collections-guards";
 import { denialResponse } from "../../application/tenancy/caller-scope";
 import { logInfo } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
-import { asJsonObject } from "../../http/json-object";
+import { asJsonObject } from "../http/json-object";
 
 export default function createCollectionsMetadataRoutes(
   app: DecoratedApp,
