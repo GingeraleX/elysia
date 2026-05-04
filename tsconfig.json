@@ -71,7 +71,8 @@
     // "preserveValueImports": true,                     /* Preserve unused imported values in the JavaScript output that would otherwise be removed. */
 
     /* Interop Constraints */
-    // "isolatedModules": true,                          /* Ensure that each file can be safely transpiled without relying on other imports. */
+    "isolatedModules": true /* Every file must be transpilable on its own: Bun transforms file-by-file, so a construct that only works with whole-program analysis is a runtime surprise. */,
+    "verbatimModuleSyntax": true /* A type-only import must say so. Free here (zero errors), and it keeps a decorative `import { Type }` from becoming a runtime edge between layers. */,
     // "allowSyntheticDefaultImports": true,             /* Allow 'import x from y' when a module doesn't have a default export. */
     "esModuleInterop": true /* Emit additional JavaScript to ease support for importing CommonJS modules. This enables 'allowSyntheticDefaultImports' for type compatibility. */,
     // "preserveSymlinks": true,                         /* Disable resolving symlinks to their realpath. This correlates to the same flag in node. */
@@ -82,6 +83,8 @@
     "noImplicitAny": true /* Error on expressions and declarations with an implied 'any'. */,
     "strictNullChecks": true /* undefined and null are not assignable to other types. */,
     "stableTypeOrdering": true /* Pre-requisite for TypeScript 7, where it is always on. */,
+    "noImplicitOverride": true /* A renamed base method after a move must fail the build, not silently stop overriding. */,
+    "noFallthroughCasesInSwitch": true /* A stage switch that forgot `break` returns the previous branch's value; this makes that a compile error. */,
     // "strictFunctionTypes": true,                      /* When assigning functions, check to ensure parameters and the return values are subtype-compatible. */
     // "strictBindCallApply": true,                      /* Check that the arguments for 'bind', 'call', and 'apply' methods match the original function. */
     // "strictPropertyInitialization": true,             /* Check for class properties that are declared but not set in the constructor. */
