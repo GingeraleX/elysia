@@ -93,11 +93,10 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
     const brainHealthy = await checkSlotHealth(8081, settings);
     plog("BRAIN_SLOT_HEALTH", { port: 8081, healthy: brainHealthy, stackMode });
     if (!brainHealthy) {
-      throw new RouterConnectionError(
-        routerUrl,
-        "Big Brain model is not ready on port 8081 — wait for it to finish loading.",
+      throw new RouterConnectionError({
+        detail: "Big Brain model is not ready on port 8081 — wait for it to finish loading.",
         stackMode,
-      );
+      });
     }
   }
 
@@ -115,18 +114,18 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
           plog("FLASH_DOWN_BRAIN_FALLBACK", { file: filename, stackMode }, "warn");
           textModel = resolveLocalModel("complex", settings); // route to Brain
         } else {
-          throw new RouterConnectionError(
-            routerUrl,
-            "Flash model is not running on port 8082 and Brain is also unavailable. Restart the stack.",
+          throw new RouterConnectionError({
+            detail:
+              "Flash model is not running on port 8082 and Brain is also unavailable. Restart the stack.",
             stackMode,
-          );
+          });
         }
       } else {
-        throw new RouterConnectionError(
-          routerUrl,
-          "Flash model is not running on port 8082. Restart the stack or switch to a different mode.",
+        throw new RouterConnectionError({
+          detail:
+            "Flash model is not running on port 8082. Restart the stack or switch to a different mode.",
           stackMode,
-        );
+        });
       }
     }
   }
@@ -267,7 +266,7 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
       settings,
     });
     if (outcome.kind === "unavailable") {
-      throw unavailableError(outcome, routerUrl, settings?.STACK_MODE as string);
+      throw unavailableError(outcome, settings?.STACK_MODE as string);
     }
     if (outcome.kind === "http-error") {
       console.error(`[IngestionEngine][Local] Text extraction HTTP ${outcome.status} from router`);
@@ -472,7 +471,7 @@ export async function extractUnrecognised(input: TextPathInput): Promise<Extract
       settings,
     });
     if (outcome.kind === "unavailable") {
-      throw unavailableError(outcome, routerUrl, stackMode);
+      throw unavailableError(outcome, stackMode);
     }
     if (outcome.kind === "http-error") {
       console.error(

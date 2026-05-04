@@ -107,16 +107,15 @@ export function transportErrorFor(
 ): RouterConnectionError | null {
   if (error instanceof RouterConnectionError) return error;
   if (isRouterDown(error)) {
-    return new RouterConnectionError(context.url, undefined, context.stackMode);
+    return new RouterConnectionError({ stackMode: context.stackMode });
   }
   if (isTimeoutError(error)) {
     const where = context.slotHint ? ` on ${context.slotHint}` : "";
     const lead = context.timeoutLead ?? "Inference timed out";
-    return new RouterConnectionError(
-      context.url,
-      `${lead} — is model "${context.model}" running${where}? Check GPU Stack Status in Settings.`,
-      context.stackMode,
-    );
+    return new RouterConnectionError({
+      detail: `${lead} — is model "${context.model}" running${where}? Check GPU Stack Status in Settings.`,
+      stackMode: context.stackMode,
+    });
   }
   return null;
 }
@@ -124,8 +123,7 @@ export function transportErrorFor(
 /** The error a 503 becomes on the paths that treat it as fatal. */
 export function unavailableError(
   outcome: { detail?: string },
-  url: string,
   stackMode?: string,
 ): RouterConnectionError {
-  return new RouterConnectionError(url, outcome.detail, stackMode);
+  return new RouterConnectionError({ detail: outcome.detail, stackMode });
 }

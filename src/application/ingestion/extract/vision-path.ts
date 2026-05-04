@@ -150,7 +150,7 @@ export async function extractVision(input: VisionPathInput): Promise<ExtractedRe
         // The vision slot answered 503: the model is not loaded. Raise the way the
         // text paths do, so the run stops instead of reporting the file as done
         // with zero records (the defect this branch used to carry).
-        throw unavailableError(outcome, visionUrl, stackMode);
+        throw unavailableError(outcome, stackMode);
       }
       return [];
     }

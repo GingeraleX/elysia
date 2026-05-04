@@ -209,8 +209,6 @@ export interface DocumentConfig {
 export class WeaviateService {
   /** Transport: the url, the one cached client, and readiness. */
   private readonly connection: WeaviateConnection;
-  /** Guests whose showcase rows are being written right now (two tabs, one seed). */
-  private showcaseSeeding = new Set<string>();
   /** Tenant aggregate, behind one narrow port. */
   private readonly tenants: TenantRepository;
   /** Conversation aggregate, behind the same narrow port. */

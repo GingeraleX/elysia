@@ -201,9 +201,19 @@ export function csvToText(csvText: string, filename: string): string {
  * The WS handler catches this to immediately abort the ingestion loop and
  * send a clear error message to the frontend instead of silently producing
  * 0 records.
+ *
+ * `detail` is the technical reason (slot names, ports, model names); it is
+ * classified into one user-facing sentence here, so callers below never build
+ * prose themselves. The endpoint URL is deliberately NOT part of this error:
+ * the message is rendered in the UI, and an internal port would be noise.
  */
+export interface RouterConnectionFailure {
+  detail?: string;
+  stackMode?: string;
+}
+
 export class RouterConnectionError extends Error {
-  constructor(url: string, detail?: string, stackMode?: string) {
+  constructor({ detail, stackMode }: RouterConnectionFailure = {}) {
     let msg: string;
     if (detail) {
       // Map technical error details to user-friendly messages

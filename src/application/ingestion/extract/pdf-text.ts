@@ -142,7 +142,7 @@ export async function extractPdfText(
       settings,
     });
     if (outcome.kind === "unavailable") {
-      throw unavailableError(outcome, routerUrl, settings?.STACK_MODE as string);
+      throw unavailableError(outcome, settings?.STACK_MODE as string);
     }
     if (outcome.kind === "http-error") {
       console.error(`[IngestionEngine][Local] PDF text fallback HTTP ${outcome.status}`);
