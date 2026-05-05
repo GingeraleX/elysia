@@ -1,93 +1,16 @@
 /**
- * Default config factories matching the Python backend's Config/Settings/FrontendConfig shape.
- * The frontend's BackendConfig and FrontendConfig types must match exactly.
+ * Default config factories for the three configuration shapes.
+ *
+ * The SHAPES live in `@enviria/contracts` (`packages/contracts/src/config.ts`):
+ * the frontend receives exactly these objects, so a type declared here and again
+ * there drifted the moment one side gained a key. What stays here is the only
+ * thing the frontend cannot own — the server-side defaults, which read the
+ * environment.
  */
 
-export interface Settings {
-  API_KEYS: Record<string, string>;
-  // Active model (reflects the current mode's selection)
-  BASE_MODEL: string | null;
-  BASE_PROVIDER: string | null;
-  COMPLEX_MODEL: string | null;
-  COMPLEX_PROVIDER: string | null;
-  // Per-mode model config — Cloud
-  CLOUD_BASE_PROVIDER: string | null;
-  CLOUD_BASE_MODEL: string | null;
-  CLOUD_COMPLEX_PROVIDER: string | null;
-  CLOUD_COMPLEX_MODEL: string | null;
-  // Per-mode model config — Local
-  LOCAL_BASE_PROVIDER: string | null;
-  LOCAL_BASE_MODEL: string | null;
-  LOCAL_COMPLEX_PROVIDER: string | null;
-  LOCAL_COMPLEX_MODEL: string | null;
-  LOCAL_MODEL_API_BASE: string | null;
-  // Ingestion / Embedding model config
-  CLOUD_EMBED_PROVIDER: string | null;
-  CLOUD_EMBED_MODEL: string | null;
-  LOCAL_EMBED_PROVIDER: string | null;
-  LOCAL_EMBED_MODEL: string | null;
-  /** Cloud extraction/OCR model — overrides CLOUD_COMPLEX_MODEL for ingestion only. null = use CLOUD_COMPLEX_MODEL */
-  CLOUD_OCR_MODEL: string | null;
-  /** Local extraction/OCR model — overrides LOCAL_COMPLEX_MODEL for ingestion only. null = use LOCAL_COMPLEX_MODEL */
-  LOCAL_OCR_MODEL: string | null;
-  /**
-   * Raw-turn audit (raw prompt, provider/model, raw response) for this tenant.
-   * Absent or false means disabled, which is the default: the semantic trace is
-   * still emitted to everyone, but the raw material is neither buffered nor
-   * served. Nothing here is ever persisted — see services/rawAudit.
-   */
-  RAW_AUDIT_ENABLED?: boolean;
-  // Processing mode
-  PROCESSING_MODE: "cloud" | "local";
-  WCD_URL: string;
-  WCD_API_KEY: string;
-  WEAVIATE_IS_LOCAL: boolean;
-  WEAVIATE_IS_CUSTOM: boolean;
-  LOCAL_WEAVIATE_PORT: number;
-  LOCAL_WEAVIATE_GRPC_PORT: number;
-  CUSTOM_HTTP_HOST: string;
-  CUSTOM_HTTP_PORT: number;
-  CUSTOM_HTTP_SECURE: boolean;
-  CUSTOM_GRPC_HOST: string;
-  CUSTOM_GRPC_PORT: number;
-  CUSTOM_GRPC_SECURE: boolean;
-  MODEL_API_BASE: string | null;
-  SETTINGS_ID: string;
-  USE_FEEDBACK: boolean;
-  BASE_USE_REASONING: boolean;
-  COMPLEX_USE_REASONING: boolean;
-  LOGGING_LEVEL: string;
-  LOGGING_LEVEL_INT: number;
-}
+import type { BackendConfig, FrontendConfig, Settings } from "@enviria/contracts";
 
-export interface BackendConfig {
-  id: string;
-  name: string;
-  style: string;
-  agent_description: string;
-  end_goal: string;
-  branch_initialisation: string;
-  settings: Settings;
-}
-
-export interface FrontendConfig {
-  save_trees_to_weaviate: boolean;
-  save_configs_to_weaviate: boolean;
-  tree_timeout: number;
-  client_timeout: number;
-  save_location_weaviate_is_local: boolean;
-  save_location_weaviate_is_custom: boolean;
-  save_location_wcd_url: string;
-  save_location_wcd_api_key: string;
-  save_location_local_weaviate_port: number;
-  save_location_local_weaviate_grpc_port: number;
-  save_location_custom_http_host: string;
-  save_location_custom_http_port: number;
-  save_location_custom_http_secure: boolean;
-  save_location_custom_grpc_host: string;
-  save_location_custom_grpc_port: number;
-  save_location_custom_grpc_secure: boolean;
-}
+export type { BackendConfig, FrontendConfig, Settings };
 
 export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
   return {
