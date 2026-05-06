@@ -83,8 +83,9 @@ async function loadDefaultTreeConfig(
   user_id: string,
 ): Promise<BackendConfig> {
   const userTenants = await weaviateService.getUserTenants(user_id).catch(() => null);
-  if (userTenants && userTenants.length > 0) {
-    const tenantId = userTenants[0].tenant_id;
+  const [primaryTenant] = userTenants ?? [];
+  if (primaryTenant) {
+    const tenantId = primaryTenant.tenant_id;
     const configs = await weaviateService.getTenantConfigs(tenantId).catch(() => []);
     const defaultMeta = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
     if (defaultMeta?.uuid) {

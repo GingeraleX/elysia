@@ -398,8 +398,8 @@ function convertPdfToImages(file: RawFilePayload): RawFilePayload[] {
     const total = pageFiles.length;
     const pages: RawFilePayload[] = [];
 
-    for (let i = 0; i < pageFiles.length; i++) {
-      const p = join(dir, pageFiles[i]);
+    for (const [i, pageFile] of pageFiles.entries()) {
+      const p = join(dir, pageFile);
       try {
         const data = readFileSync(p);
         pages.push({

@@ -39,8 +39,8 @@ export function pdfOperatorsToText(raw: string): string {
   while ((match = btEtRegex.exec(raw)) !== null) {
     const tjRegex = /\(([^)]*)\)/g;
     let tj;
-    while ((tj = tjRegex.exec(match[1])) !== null) {
-      const decoded = tj[1]
+    while ((tj = tjRegex.exec(match[1] ?? "")) !== null) {
+      const decoded = (tj[1] ?? "")
         .replace(/\\n/g, "\n")
         .replace(/\\r/g, "\r")
         .replace(/\\t/g, "\t")

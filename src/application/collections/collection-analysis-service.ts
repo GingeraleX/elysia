@@ -83,7 +83,10 @@ function inferType(samples: unknown[]): FieldStat["inferred_type"] {
   // Majority vote
   const counts: Record<string, number> = {};
   for (const t of types) counts[t] = (counts[t] ?? 0) + 1;
-  return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0] as FieldStat["inferred_type"];
+  const [winner] = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  // `types` is never empty (the caller samples at least one record), but an empty
+  // vote is not worth throwing over: "text" is the neutral answer.
+  return (winner?.[0] ?? "text") as FieldStat["inferred_type"];
 }
 
 function computeFieldStat(name: string, values: unknown[]): FieldStat {
@@ -304,7 +307,8 @@ async function callLLM(
 function stripThinkingFromLLMText(text: string): string {
   // 0. Explicit answer marker — model was asked to wrap answer in <ANSWER>...</ANSWER>
   const answerMatch = text.match(/<ANSWER>([\s\S]*?)<\/ANSWER>/i);
-  if (answerMatch) return answerMatch[1].trim();
+  const answer = answerMatch?.[1];
+  if (answer !== undefined) return answer.trim();
 
   // 1. XML <think>/<thinking>/<|channel>thought blocks
   let out = text
@@ -396,13 +400,13 @@ function stripThinkingFromLLMText(text: string): string {
 function tryParseJson(raw: string): unknown {
   // 0. Extract from <ANSWER> tags first (highest priority)
   const answerMatch = raw.match(/<ANSWER>([\s\S]*?)<\/ANSWER>/i);
-  const candidate0 = answerMatch ? answerMatch[1].trim() : null;
+  const candidate0 = answerMatch?.[1]?.trim() ?? null;
 
   // Strip any thinking preamble a model may have left before the JSON
   const withoutThink = stripThinkingFromLLMText(candidate0 ?? raw);
   // Extract JSON from markdown code fence if present
   const fenceMatch = withoutThink.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const jsonStr = fenceMatch ? fenceMatch[1].trim() : withoutThink.trim();
+  const jsonStr = fenceMatch?.[1]?.trim() ?? withoutThink.trim();
   // If the jsonStr doesn't start with { or [, try to find embedded JSON
   const jsonStart = jsonStr.search(/[{[]/);
   const jsonEnd = Math.max(jsonStr.lastIndexOf("}"), jsonStr.lastIndexOf("]"));

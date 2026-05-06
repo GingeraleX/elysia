@@ -65,7 +65,7 @@ export function createInitRoutes(
                 logInfo(`✅ Updated PostgreSQL user with tenantId: ${tenantId}`);
               }
 
-              const tenantName = user.name || user.email.split("@")[0];
+              const tenantName = user.name || user.email.split("@")[0] || user.email;
               await weaviateService.createTenant(tenantId, tenantName, user.id);
               logInfo(`✅ Created tenant in Weaviate: ${tenantId}`);
 

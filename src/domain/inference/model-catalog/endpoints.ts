@@ -125,9 +125,11 @@ export interface ModelEndpoint {
  * These are the canonical OpenAI-compatible endpoints for each provider.
  * Local/custom providers override the URL via settings.LOCAL_MODEL_API_BASE or MODEL_API_BASE.
  */
+const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
+
 export const PROVIDER_URLS: Record<string, string> = {
   arcanode: "https://llm.arcanode.io/v1/chat/completions",
-  openai: "https://api.openai.com/v1/chat/completions",
+  openai: OPENAI_URL,
   anthropic: "https://api.anthropic.com/v1/messages",
   "openrouter/openai": "https://openrouter.ai/api/v1/chat/completions",
   "openrouter/anthropic": "https://openrouter.ai/api/v1/chat/completions",
@@ -219,11 +221,17 @@ export function resolveModelEndpoint(
     const base = localBase.replace(/\/+$/, "");
     url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
   } else if (provider === "azure") {
-    // Azure requires a full per-deployment URL in MODEL_API_BASE
+    // Azure requires a full per-deployment URL in MODEL_API_BASE. Without one the
+    // resolved url stays empty, which the endpoint test pins; turning that into a
+    // throw is a behaviour change and belongs to its own commit.
     const azureBase = (settings?.MODEL_API_BASE as string) || "";
-    url = azureBase ? `${azureBase.replace(/\/+$/, "")}/chat/completions` : PROVIDER_URLS.azure;
+    url = azureBase
+      ? `${azureBase.replace(/\/+$/, "")}/chat/completions`
+      : (PROVIDER_URLS.azure ?? "");
   } else {
-    url = PROVIDER_URLS[provider] || PROVIDER_URLS.openai;
+    // An unknown provider falls back to the OpenAI-compatible endpoint, which is
+    // the same default the map documents for `openai` itself.
+    url = PROVIDER_URLS[provider] ?? OPENAI_URL;
   }
 
   // ── Resolve API key ──────────────────────────────────────────────────────

@@ -225,7 +225,7 @@ function detectCorporateIdentity(results: EnvRecord[]): string {
     const separators = [" - ", " — ", " – "];
     for (const sep of separators) {
       if (fn.includes(sep)) {
-        candidates.push(fn.split(sep)[0].trim());
+        candidates.push((fn.split(sep)[0] ?? fn).trim());
         break;
       }
     }
@@ -242,7 +242,8 @@ function detectCorporateIdentity(results: EnvRecord[]): string {
     {} as Record<string, number>,
   );
 
-  return Object.entries(freq).sort((a, b) => b[1] - a[1])[0][0];
+  const [mostFrequent] = Object.entries(freq).sort((a, b) => b[1] - a[1]);
+  return mostFrequent?.[0] ?? "";
 }
 
 /**
@@ -536,7 +537,7 @@ export function extractChartPayloads(llmResponse: string): {
 
   while ((match = CHART_FENCE_RE.exec(llmResponse)) !== null) {
     try {
-      const raw = JSON.parse(match[1].trim()) as {
+      const raw = JSON.parse(match[1] ?? "") as {
         type?: string;
         title?: string;
         x_axis_label?: string;
@@ -665,7 +666,7 @@ export function extractStructuredPayloads(llmResponse: string): {
   while ((match = DISPLAY_FENCE_RE.exec(llmResponse)) !== null) {
     try {
       const raw: { type?: string; objects?: unknown[]; metadata?: unknown } = JSON.parse(
-        match[1].trim(),
+        match[1] ?? "",
       );
       const displayType = raw.type as DisplayResultType;
 

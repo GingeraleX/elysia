@@ -35,6 +35,48 @@ if (!fs.existsSync(tempDir)) {
 }
 
 /**
+ * The one file a staged upload directory holds, parsed by extension.
+ *
+ * Both the analyze and the confirm stage used to inline this, and both read
+ * `files[0]` without checking it: an empty upload directory produced
+ * `path.join(uploadPath, undefined)` and an unhelpful read error. The CSV branch
+ * also left a short row's missing columns `undefined`; they are empty strings
+ * here, which is what the record schema expects.
+ */
+function readStagedUpload(uploadPath: string): {
+  fields: string[];
+  records: Record<string, unknown>[];
+} {
+  const [fileName] = fs.readdirSync(uploadPath);
+  if (!fileName) throw new Error(`Upload directory ${uploadPath} contains no files`);
+
+  const fileContent = fs.readFileSync(path.join(uploadPath, fileName), "utf-8");
+
+  if (fileName.endsWith(".json")) {
+    const data = JSON.parse(fileContent);
+    const records: Record<string, unknown>[] = Array.isArray(data) ? data : [data];
+    const [firstRow] = records;
+    return { fields: firstRow ? Object.keys(firstRow) : [], records };
+  }
+
+  if (fileName.endsWith(".csv")) {
+    const [header, ...rows] = fileContent.trim().split("\n");
+    const fields = (header ?? "").split(",").map((field) => field.trim());
+    const records = rows.map((line) => {
+      const values = line.split(",");
+      const row: Record<string, unknown> = {};
+      fields.forEach((field, i) => {
+        row[field] = values[i] ?? "";
+      });
+      return row;
+    });
+    return { fields, records };
+  }
+
+  return { fields: ["content"], records: [{ content: fileContent }] };
+}
+
+/**
  * Detect a display type for each field using field-name keywords + sample-value heuristics.
  * Falls back to "text" for unrecognised fields.
  * All decisions are case-insensitive and pure (no I/O, unit-testable).
@@ -347,29 +389,9 @@ export default function createCollectionsImportRoutes(
                 return { success: false, error: "Upload session not found" };
               }
 
-              const files = fs.readdirSync(uploadPath);
-              const filePath = path.join(uploadPath, files[0]);
-              const fileContent = fs.readFileSync(filePath, "utf-8");
-
-              if (files[0].endsWith(".json")) {
-                const data = JSON.parse(fileContent);
-                parsedData = Array.isArray(data) ? data : [data];
-                if (parsedData.length > 0) fields = Object.keys(parsedData[0]);
-              } else if (files[0].endsWith(".csv")) {
-                const lines = fileContent.trim().split("\n");
-                fields = lines[0].split(",").map((f: string) => f.trim());
-                parsedData = lines.slice(1).map((line: string) => {
-                  const values = line.split(",");
-                  const obj: Record<string, unknown> = {};
-                  fields.forEach((field, i) => {
-                    obj[field] = values[i];
-                  });
-                  return obj;
-                });
-              } else {
-                parsedData = [{ content: fileContent }];
-                fields = ["content"];
-              }
+              const staged = readStagedUpload(uploadPath);
+              parsedData = staged.records;
+              fields = staged.fields;
               analysisId = `analysis-${upload_id}`;
               analysisCollectionId = upload_id;
 
@@ -522,8 +544,10 @@ export default function createCollectionsImportRoutes(
                 } catch {
                   parsedData = [];
                 }
-                if (parsedData.length > 0)
-                  fields = Object.keys(parsedData[0]).filter((k) => !k.startsWith("_"));
+                if (parsedData.length > 0) {
+                  const [firstRow] = parsedData;
+                  if (firstRow) fields = Object.keys(firstRow).filter((k) => !k.startsWith("_"));
+                }
                 analysisId = `analysis-${collection_name}-${Date.now()}`;
                 analysisCollectionId = collection_name;
 
@@ -591,28 +615,8 @@ export default function createCollectionsImportRoutes(
             }
 
             const uploadPath = path.join(tempDir, tenant_id, upload_id);
-            const files = fs.readdirSync(uploadPath);
-            const filePath = path.join(uploadPath, files[0]);
-            const fileContent = fs.readFileSync(filePath, "utf-8");
-
-            let dataRecords: Record<string, unknown>[] = [];
-            if (files[0].endsWith(".json")) {
-              const data = JSON.parse(fileContent);
-              dataRecords = Array.isArray(data) ? data : [data];
-            } else if (files[0].endsWith(".csv")) {
-              const lines = fileContent.trim().split("\n");
-              const headers = lines[0].split(",").map((h: string) => h.trim());
-              dataRecords = lines.slice(1).map((line: string) => {
-                const values = line.split(",");
-                const obj: Record<string, unknown> = {};
-                headers.forEach((header: string, i: number) => {
-                  obj[header] = values[i];
-                });
-                return obj;
-              });
-            } else {
-              dataRecords = [{ content: fileContent }];
-            }
+            const staged = readStagedUpload(uploadPath);
+            const dataRecords = staged.records;
 
             const collectionId = `collection-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
             await weaviateService.createCollectionMetadata({

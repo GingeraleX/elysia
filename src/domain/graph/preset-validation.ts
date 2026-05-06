@@ -160,7 +160,9 @@ export function parsePresetGraph(input: unknown): PresetParseResult {
   if (roots.length !== 1) {
     return fail("root_count", `graph must have exactly one root, found ${roots.length}`);
   }
-  const root = roots[0].id;
+  const [rootNode] = roots;
+  if (!rootNode) return fail("root_count", "graph must have exactly one root");
+  const root = rootNode.id;
 
   // ── Acyclic ──────────────────────────────────────────────────────────────
   // Depth-first over outgoing edges: reaching a node that is still on the

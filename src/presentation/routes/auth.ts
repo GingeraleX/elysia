@@ -72,7 +72,7 @@ export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort 
 
             // Generate tenant ID first
             const tenantId = `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-            const tenantName = company_name || email.split("@")[0];
+            const tenantName = company_name || email.split("@")[0] || email;
 
             // Create user in PostgreSQL with tenantId.
             // `status` starts PENDING: registration is open to the internet, so a new

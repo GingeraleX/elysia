@@ -50,8 +50,9 @@ export async function resolveIngestTenant(opts: {
     // LOCAL_OCR_MODEL, LOCAL_EMBED_MODEL, etc. from user settings are always respected.
     try {
       const tenants = await weaviateService.getUserTenants(ingest_user_id);
-      if (tenants.length > 0) {
-        const weaviateTenantId: string = tenants[0].tenant_id;
+      const [weaviateTenant] = tenants;
+      if (weaviateTenant) {
+        const weaviateTenantId: string = weaviateTenant.tenant_id;
         resolvedTenantId = weaviateTenantId; // Weaviate value wins if available
         logInfo(`[WS process_collection] Resolved tenantId from Weaviate: ${resolvedTenantId}`);
         plog("TENANT_RESOLVED", { method: "weaviate", tenantId: resolvedTenantId });
@@ -114,8 +115,9 @@ export async function loadAnalysisSettings(
   if (analysis_user_id) {
     try {
       const tenants = await weaviateService.getUserTenants(analysis_user_id);
-      if (tenants.length > 0) {
-        const configs = await weaviateService.getTenantConfigs(tenants[0].tenant_id);
+      const [analysisTenant] = tenants;
+      if (analysisTenant) {
+        const configs = await weaviateService.getTenantConfigs(analysisTenant.tenant_id);
         const defaultCfg =
           configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
         if (defaultCfg?.uuid) {

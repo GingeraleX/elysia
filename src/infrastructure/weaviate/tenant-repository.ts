@@ -179,7 +179,8 @@ export class TenantRepository {
         limit: 1,
         returnProperties: ["uuid"],
       });
-      return asString(firstTenant[0]?.properties, "uuid") ?? null;
+      const [tenantRow] = firstTenant;
+      return asString(tenantRow?.properties, "uuid") ?? null;
     });
   }
 
@@ -195,7 +196,8 @@ export class TenantRepository {
 
   async resolveTenantForUser(userId: string): Promise<string | null> {
     const tenants = await this.getUserTenants(userId);
-    if (tenants && tenants.length > 0) return tenants[0].tenant_id;
+    const [ownTenant] = tenants ?? [];
+    if (ownTenant) return ownTenant.tenant_id;
     return this.getShowcaseTenantId();
   }
 

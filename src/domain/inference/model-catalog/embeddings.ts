@@ -60,14 +60,24 @@ export const LOCAL_EMBED_MODELS: { value: string; label: string; dims: number }[
  * Cloud → Gemini/OpenAI via Weaviate native vectorizer.
  * Local → @xenova/transformers sentence-transformer model ID.
  */
+/**
+ * The catalog's first entry, which every call site treats as the default.
+ * An empty catalog is a programming error, not a runtime condition to absorb.
+ */
+function firstModelValue(models: readonly { value: string }[]): string {
+  const [first] = models;
+  if (!first) throw new Error("embedding model catalog is empty");
+  return first.value;
+}
+
 export function resolveEmbedModel(
   mode: "cloud" | "local",
   settings?: Record<string, unknown>,
 ): string {
   if (mode === "local") {
-    return (settings?.LOCAL_EMBED_MODEL as string) || LOCAL_EMBED_MODELS[0].value;
+    return (settings?.LOCAL_EMBED_MODEL as string) || firstModelValue(LOCAL_EMBED_MODELS);
   }
-  return (settings?.CLOUD_EMBED_MODEL as string) || CLOUD_EMBED_MODELS[0].value;
+  return (settings?.CLOUD_EMBED_MODEL as string) || firstModelValue(CLOUD_EMBED_MODELS);
 }
 
 /**

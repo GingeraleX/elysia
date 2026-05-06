@@ -27,10 +27,13 @@ export function tryBuildBarChart(
     return typeof v === "string" && (v as string).length <= 60 && (v as string).length > 0;
   });
 
+  // The first candidates are read once and checked: the index types are
+  // `string | undefined`, and only a present key can name a column.
+  const [labelKey] = labelKeys;
+  const [valueKey] = numericKeys;
+
   // Strategy 1: label + numeric → scatter/bar of value per label
-  if (labelKeys.length > 0 && numericKeys.length > 0) {
-    const labelKey = labelKeys[0];
-    const valueKey = numericKeys[0];
+  if (labelKey !== undefined && valueKey !== undefined) {
     const slice = (items as Record<string, unknown>[]).slice(0, 20);
     const x_labels = slice.map((i) => String(i[labelKey] ?? ""));
     const y_values: { [k: string]: number[] } = {};
@@ -45,8 +48,7 @@ export function tryBuildBarChart(
   }
 
   // Strategy 2: count by a categorical label field
-  if (labelKeys.length > 0) {
-    const labelKey = labelKeys[0];
+  if (labelKey !== undefined) {
     const counts: Record<string, number> = {};
     for (const item of items as Record<string, unknown>[]) {
       const val = String(item[labelKey] ?? "unknown");

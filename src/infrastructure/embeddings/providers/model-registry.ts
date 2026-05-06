@@ -6,7 +6,10 @@
 import type { ModelConfig, ModelProvider } from "../../../application/embeddings/types";
 import { HuggingFaceProvider } from "./hugging-face-provider";
 
-const MODEL_CONFIGS: Record<string, ModelConfig> = {
+// `satisfies` instead of a `Record<string, ModelConfig>` annotation: the keys
+// stay literal, so `MODEL_CONFIGS["csv-gte"]` is a known entry rather than
+// `ModelConfig | undefined` (and a typo is a compile error).
+const MODEL_CONFIGS = {
   "text-minilm": {
     provider: "huggingface",
     modelName: "Xenova/all-MiniLM-L6-v2",
@@ -19,7 +22,7 @@ const MODEL_CONFIGS: Record<string, ModelConfig> = {
     dimension: 384,
     bestFor: ["csv"],
   },
-};
+} satisfies Record<string, ModelConfig>;
 
 export function getBestModelForRole(role: "text" | "csv" | "pdf"): ModelConfig {
   if (role === "csv") {

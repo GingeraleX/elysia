@@ -89,7 +89,7 @@ export const createApiRuntimeRoutes = (app: DecoratedApp, runtime: RuntimeState)
         complex_model: ONLINE_CONFIG.COMPLEX_MODEL,
         embedding_model: "gemini-embedding-001",
         provider: ONLINE_CONFIG.BASE_PROVIDER,
-        requires_key: `${ONLINE_CONFIG.BASE_PROVIDER.split("/")[0].toUpperCase()}_API_KEY`,
+        requires_key: `${(ONLINE_CONFIG.BASE_PROVIDER.split("/")[0] ?? ONLINE_CONFIG.BASE_PROVIDER).toUpperCase()}_API_KEY`,
         api_endpoint: providerHost(ONLINE_CONFIG.BASE_PROVIDER),
       },
       local: {

@@ -4,11 +4,8 @@ import { buildConversationMessages } from "./conversation-messages";
 import type { ModelEndpoint } from "../../../domain/inference/model-registry";
 import { getMaxOutputTokens } from "../../../domain/inference/model-registry";
 import { plog } from "../../../shared/pipeline-logger";
+import type { Messages } from "../../../domain/locales/types";
 import type { FrameSender } from "./frame-sender";
-
-interface Messages {
-  chat: Record<string, string>;
-}
 
 export interface AnswerStageInput {
   emit: FrameSender;

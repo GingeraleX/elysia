@@ -32,6 +32,28 @@ export interface StackControlConfig {
   routerControlUrl?: string;
 }
 
+/** A configured `<ssh> <host> [args…]` command, split with both halves checked. */
+export interface SshCommand {
+  bin: string;
+  host: string;
+  rest: string[];
+}
+
+/**
+ * Split an SSH command from the environment, refusing a command that names no host.
+ *
+ * Indexing the split array yields `string | undefined` once `noUncheckedIndexedAccess`
+ * is on — and `spawn(undefined, …)` used to be the fallback, which is a TypeError at
+ * runtime rather than a configuration error at start.
+ */
+export function splitSshCommand(command: string, variable: string): SshCommand {
+  const [bin, host, ...rest] = command.trim().split(/\s+/);
+  if (!bin || !host) {
+    throw new Error(`${variable} must be "<ssh> <host> [args…]" — got "${command}"`);
+  }
+  return { bin, host, rest };
+}
+
 export function stackControlConfig(): StackControlConfig {
   return {
     agentsScript: process.env.AGENTS_SCRIPT,
@@ -100,10 +122,11 @@ export function spawnStackRestart(
 
   let child: ChildProcess;
   if (sshAgentsCmd) {
-    const parts = sshAgentsCmd.trim().split(/\s+/);
-    const sshBin = parts[0];
-    const sshHost = parts[1];
-    const remoteScriptArgs = parts.slice(2);
+    const {
+      bin: sshBin,
+      host: sshHost,
+      rest: remoteScriptArgs,
+    } = splitSshCommand(sshAgentsCmd, "SSH_AGENTS_CMD");
 
     // Values are GGUF filenames — alphanumeric plus [._-] — so they need no quoting.
     const envStr = Object.entries(envOverrides)
@@ -165,7 +188,7 @@ export function spawnSlotSwap(args: SlotSwapArgs): SpawnOutcome {
 
   let child: ChildProcess;
   if (sshSwapCmd) {
-    const [sshCmd, ...sshArgs] = sshSwapCmd.split(/\s+/);
+    const { bin: sshCmd, rest: sshArgs } = splitSshCommand(sshSwapCmd, "SSH_SWAP_CMD");
     child = spawn(sshCmd, [...sshArgs, ...argv], { detached: true, stdio: "ignore" });
   } else if (swapScript) {
     child = spawn("bash", [swapScript, ...argv], {
@@ -194,9 +217,15 @@ export interface SshProbe {
 export async function probeSsh(sshAgentsCmd: string | undefined): Promise<SshProbe> {
   if (!sshAgentsCmd) return { reachable: null, error: null };
 
-  const parts = sshAgentsCmd.trim().split(/\s+/);
-  const sshBin = parts[0];
-  const sshHost = parts[1];
+  let bin: string;
+  let host: string;
+  try {
+    ({ bin, host } = splitSshCommand(sshAgentsCmd, "SSH_AGENTS_CMD"));
+  } catch (error) {
+    // A malformed command is a configuration fault, not a lost connection: report
+    // it as unreachable-but-explained rather than throwing out of a health probe.
+    return { reachable: false, error: (error as Error).message };
+  }
 
   return await new Promise<SshProbe>((resolve) => {
     let settled = false;
@@ -206,13 +235,9 @@ export async function probeSsh(sshAgentsCmd: string | undefined): Promise<SshPro
       resolve(probe);
     };
 
-    const child = spawn(
-      sshBin,
-      ["-o", "ConnectTimeout=3", "-o", "BatchMode=yes", sshHost, "echo ok"],
-      {
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
+    const child = spawn(bin, ["-o", "ConnectTimeout=3", "-o", "BatchMode=yes", host, "echo ok"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     const out: string[] = [];
 
     const timer = setTimeout(() => {
@@ -274,10 +299,8 @@ export async function writeEnvLocal(vars: Record<string, string>): Promise<void>
   }
 
   if (sshAgentsCmd) {
-    const parts = sshAgentsCmd.split(/\s+/);
-    const sshBin = parts[0];
-    const sshHost = parts[1];
-    const remotePath = parts.slice(2)[0] ?? "";
+    const { bin: sshBin, host: sshHost, rest } = splitSshCommand(sshAgentsCmd, "SSH_AGENTS_CMD");
+    const remotePath = rest[0] ?? "";
     const remoteDir = remotePath.replace(/\/[^/]+$/, "");
     const remoteFile = `${remoteDir}/env.local`;
 

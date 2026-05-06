@@ -153,7 +153,9 @@ export async function initializeSchema(deps: SchemaPassDeps): Promise<void> {
         });
         if (page.objects.length === 0) break;
         objects.push(...page.objects);
-        after = page.objects[page.objects.length - 1].uuid;
+        // The length check above guarantees a last element; the indexer cannot see it.
+        const [lastPage] = page.objects.slice(-1);
+        if (lastPage?.uuid) after = lastPage.uuid;
         if (page.objects.length < 100) break;
       } catch {
         break;

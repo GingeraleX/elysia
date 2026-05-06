@@ -162,10 +162,11 @@ export const createApiModelRoutes = (app: DecoratedApp, runtime: RuntimeState) =
             { ready: boolean; models: string[] }
           >;
           for (const [slotKey, info] of Object.entries(state)) {
-            if (info.ready && info.models.length > 0) {
+            const [reportModel] = info.models;
+            if (info.ready && reportModel !== undefined) {
               // The first model ID from llama-server /v1/models is the --alias value
               // which maps to a GGUF via MODEL_SWAP_CATALOG
-              const spec = resolveSwapModel(info.models[0]);
+              const spec = resolveSwapModel(reportModel);
               if (spec) {
                 runtime.setSlotModel(slotKey as SlotKey, spec.gguf);
               }

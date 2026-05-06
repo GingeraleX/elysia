@@ -27,6 +27,21 @@ import { readSlotAliases } from "../../infrastructure/inference/runtime/runtime-
 import { applyModelConfig } from "../../infrastructure/inference/runtime/model-runtime";
 import { logInfo } from "../../shared/pipeline-logger";
 
+/**
+ * The caller's first tenant id, or null when they belong to none.
+ *
+ * Every config route needs exactly this: the tenant is a property of the
+ * membership list, and `userTenants[0].tenant_id` is `string | undefined` under
+ * noUncheckedIndexedAccess even right after a length check. Returning null lets
+ * each route keep its own refusal shape.
+ */
+function firstTenantId(
+  userTenants: ReadonlyArray<{ tenant_id?: string }> | undefined,
+): string | null {
+  const [first] = userTenants ?? [];
+  return first?.tenant_id ?? null;
+}
+
 /** A stored Collection row as returned by WeaviateService.getTenantCollections. */
 interface CollectionListRow {
   uuid?: string;
@@ -146,11 +161,11 @@ export function createUserConfigRoutes(
           logInfo(`\n📋 FETCHING CONFIGS FOR USER: ${user_id}`);
 
           const userTenants = await weaviateService.getUserTenants(user_id);
-          if (!userTenants || userTenants.length === 0) {
+          const tenantId = firstTenantId(userTenants);
+          if (tenantId === null) {
             return { success: true, error: "", configs: [], warnings: ["User has no tenants"] };
           }
 
-          const tenantId = userTenants[0].tenant_id;
           const configs = await weaviateService.getTenantConfigs(tenantId);
 
           const formattedConfigs = configs.map(
@@ -191,13 +206,13 @@ export function createUserConfigRoutes(
           logInfo(`\n📖 FETCHING CURRENT CONFIG FOR USER: ${user_id}`);
 
           const userTenants = await weaviateService.getUserTenants(user_id);
-          if (!userTenants || userTenants.length === 0) {
+          const tenantId = firstTenantId(userTenants);
+          if (tenantId === null) {
             const cfg = defaultBackendConfig(`guest-config-${user_id}`);
             const fe = defaultFrontendConfig();
             return { error: "", config: cfg, frontend_config: fe };
           }
 
-          const tenantId = userTenants[0].tenant_id;
           const configs = await weaviateService.getTenantConfigs(tenantId);
           const defaultMeta =
             configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
@@ -337,7 +352,7 @@ export function createUserConfigRoutes(
               }
               await weaviateService.createTenant(
                 tenantId,
-                user.name || user.email.split("@")[0],
+                user.name || user.email.split("@")[0] || user.email,
                 user.id,
               );
               const adminRoleId = `role-admin-${tenantId}`;
@@ -352,7 +367,8 @@ export function createUserConfigRoutes(
               userTenants = await weaviateService.getUserTenants(user_id);
             }
 
-            if (!userTenants || userTenants.length === 0) {
+            const tenantId = firstTenantId(userTenants);
+            if (tenantId === null) {
               set.status = STATUS_BY_CODE.invalid_input;
               return {
                 success: false,
@@ -362,8 +378,6 @@ export function createUserConfigRoutes(
                 warnings: [],
               };
             }
-
-            const tenantId = userTenants[0].tenant_id;
 
             // Extract BackendConfig and FrontendConfig from request body
             // The frontend sends { name, config: BackendConfig, frontend_config: FrontendConfig, default: bool }
@@ -454,7 +468,8 @@ export function createUserConfigRoutes(
           logInfo(`\n✨ CREATING NEW CONFIG: ${newConfigId} FOR USER: ${user_id}`);
 
           const userTenants = await weaviateService.getUserTenants(user_id);
-          if (!userTenants || userTenants.length === 0) {
+          const tenantId = firstTenantId(userTenants);
+          if (tenantId === null) {
             set.status = STATUS_BY_CODE.invalid_input;
             return {
               success: false,
@@ -464,8 +479,6 @@ export function createUserConfigRoutes(
               warnings: [],
             };
           }
-
-          const tenantId = userTenants[0].tenant_id;
 
           await weaviateService.saveTenantConfig({
             id: newConfigId,
@@ -525,12 +538,11 @@ export function createUserConfigRoutes(
             const { user_id } = params;
 
             const userTenants = await weaviateService.getUserTenants(user_id);
-            if (!userTenants || userTenants.length === 0) {
+            const tenantId = firstTenantId(userTenants);
+            if (tenantId === null) {
               set.status = STATUS_BY_CODE.invalid_input;
               return { error: "User has no tenants" };
             }
-
-            const tenantId = userTenants[0].tenant_id;
             const configs = await weaviateService.getTenantConfigs(tenantId);
             const defaultMeta =
               configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];

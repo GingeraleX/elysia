@@ -207,9 +207,11 @@ export class FeedbackStore {
       else if (val === 1) feedback_by_value.positive++;
       else if (val <= 0) feedback_by_value.negative++;
 
-      // Group by day
-      const day = item.created_at ? item.created_at.split("T")[0] : "unknown";
-      if (!feedback_by_date[day]) {
+      // Group by day. The day bucket is created on first sight, so the read below
+      // cannot miss: an index-signature lookup would still be `| undefined`.
+      const day = item.created_at ? (item.created_at.split("T")[0] ?? "unknown") : "unknown";
+      const existing = feedback_by_date[day];
+      if (!existing) {
         feedback_by_date[day] = {
           mean: 0,
           count: 0,
@@ -220,6 +222,7 @@ export class FeedbackStore {
         };
       }
       const d = feedback_by_date[day];
+      if (!d) continue;
       d.count++;
       d.sum += val;
       if (val === 2) d.superpositive++;

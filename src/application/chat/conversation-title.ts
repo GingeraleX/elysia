@@ -92,7 +92,7 @@ export function sanitizeTitle(raw: string, fallbackQuery = ""): string {
   // Prefer the first sentence: "What is Enviria? Answer in two sentences" names
   // the topic before the question mark, and that reads far better than a cut
   // made in the middle of the instruction that follows.
-  const firstSentence = candidate.split(/[.!?;]+/)[0].trim();
+  const firstSentence = (candidate.split(/[.!?;]+/)[0] ?? candidate).trim();
   if (firstSentence.split(" ").length >= 2) candidate = firstSentence;
 
   // Word-boundary truncation: cutting mid-word looks like a rendering bug.

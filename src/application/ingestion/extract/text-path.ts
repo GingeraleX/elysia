@@ -155,7 +155,7 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
       estimatedChunks: windows.length,
     });
     const allChunkRecords: ExtractedRecord[] = [];
-    for (let ci = 0; ci < windows.length; ci++) {
+    for (const [ci, window] of windows.entries()) {
       const chunkPayload = {
         model: textModel,
         messages: [
@@ -167,11 +167,11 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
           },
           {
             role: "user",
-            content: `/no_think\nFile: ${filename} (chunk ${ci + 1}/${windows.length})\n\n${windows[ci]}`,
+            content: `/no_think\nFile: ${filename} (chunk ${ci + 1}/${windows.length})\n\n${window}`,
           },
         ],
         temperature: 0.1,
-        max_tokens: getMaxOutputTokens(textModel, "ingestion", 4096, windows[ci].length),
+        max_tokens: getMaxOutputTokens(textModel, "ingestion", 4096, window.length),
         chat_template_kwargs: { enable_thinking: false },
       };
       try {

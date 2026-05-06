@@ -30,7 +30,10 @@ export class BatchProcessor {
         const vectors = await this.withRetry(() => this.provider.embed(texts));
 
         slice.forEach((obj, idx) => {
-          obj.vector = vectors[idx];
+          // A provider that returns fewer vectors than inputs would leave a hole;
+          // skipping the hole is better than storing `undefined` as a vector.
+          const vector = vectors[idx];
+          if (vector !== undefined) obj.vector = vector;
         });
 
         result.push(...slice);

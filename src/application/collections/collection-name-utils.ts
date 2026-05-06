@@ -40,8 +40,8 @@ export function toWeaviateClassName(raw: string): string {
     return `Collection_${Date.now()}`;
   }
 
-  // Capitalise the first letter
-  name = name[0].toUpperCase() + name.slice(1);
+  // Capitalise the first letter (`charAt` is typed `string`, `name[0]` is not)
+  name = name.charAt(0).toUpperCase() + name.slice(1);
 
   return name;
 }

@@ -14,13 +14,9 @@ import { EmbeddingService } from "../../embeddings/embedding-service";
 import { resolveEmbedModel } from "../../../domain/inference/model-registry";
 import { toDocumentPayload, tryBuildBarChart } from "./payload-builders";
 import { plog } from "../../../shared/pipeline-logger";
-import type { Locale } from "../../../domain/locales/types";
+import type { Locale, Messages } from "../../../domain/locales/types";
 import type { ChatTurnService } from "../chat-turn-port";
 import type { FrameSender } from "./frame-sender";
-
-interface Messages {
-  chat: Record<string, string>;
-}
 
 export interface ToolStageInput {
   service: ChatTurnService;

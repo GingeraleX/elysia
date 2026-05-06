@@ -199,7 +199,8 @@ export class CollectionRepository {
 
       const rows = objects.map((object) => toCollectionRow(object.properties));
       if (rows.length === 0) return null;
-      return oldestFirst(rows)[0];
+      const [oldest] = oldestFirst(rows);
+      return oldest ?? null;
     });
   }
 
@@ -223,7 +224,8 @@ export class CollectionRepository {
 
       const rows = objects.map((object) => toCollectionRow(object.properties));
       if (rows.length === 0) return null;
-      return oldestFirst(rows)[0];
+      const [oldest] = oldestFirst(rows);
+      return oldest ?? null;
     });
   }
 
@@ -795,7 +797,10 @@ export class CollectionRepository {
         .map((f) => this.buildFilterClause(f, filter))
         .filter((clause): clause is FilterValue => clause !== null);
       if (operands.length === 0) return null;
-      if (operands.length === 1) return operands[0];
+      if (operands.length === 1) {
+        const [only] = operands;
+        return only ?? null;
+      }
       return cfg.type === "all" ? Filters.and(...operands) : Filters.or(...operands);
     }
 

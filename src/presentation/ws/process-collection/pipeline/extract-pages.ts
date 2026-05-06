@@ -38,9 +38,10 @@ export async function extractPages(opts: {
   const totalPages = expandedFiles.length;
   let abortIngestion = false;
 
-  for (let i = 0; i < expandedFiles.length; i++) {
+  // `entries()` yields a present element; indexing with `i` would be `T | undefined`
+  // under noUncheckedIndexedAccess even though the bound is checked.
+  for (const [i, file] of expandedFiles.entries()) {
     if (abortIngestion) break;
-    const file = expandedFiles[i];
     const percent = 5 + Math.floor((i / totalPages) * 85);
     const pageLabel = pageProgressLabel(file.filename, i, totalPages);
 

@@ -20,7 +20,7 @@ export class EmbeddingRouter {
 
   resolve(mime: string): EmbeddingHandler {
     // Normalize MIME type - remove charset and parameters
-    const baseMime = mime.split(";")[0].trim().toLowerCase();
+    const baseMime = (mime.split(";")[0] ?? mime).trim().toLowerCase();
 
     logInfo(`[EmbeddingRouter] Resolving MIME: "${mime}" -> "${baseMime}"`);
 

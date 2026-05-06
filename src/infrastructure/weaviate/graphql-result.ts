@@ -47,7 +47,8 @@ export function firstRow(data: unknown, className: string): GraphQLRow | null {
   return getRows(data, className)[0] ?? null;
 }
 
-export function asString(row: GraphQLRow | null, field: string): string | undefined {
+/** A string field, or undefined when the row (or the field) is absent. */
+export function asString(row: GraphQLRow | null | undefined, field: string): string | undefined {
   const value = row?.[field];
   return typeof value === "string" ? value : undefined;
 }

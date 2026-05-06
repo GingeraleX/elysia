@@ -488,7 +488,8 @@ export class WeaviateService {
         returnProperties: ["tree_data"],
       });
 
-      const treeData = asString(objects[0]?.properties, "tree_data");
+      const [treeRow] = objects;
+      const treeData = asString(treeRow?.properties, "tree_data");
       if (!treeData) return [];
       const parsed: unknown = JSON.parse(treeData);
       if (!Array.isArray(parsed)) return [];

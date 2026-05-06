@@ -163,8 +163,10 @@ export async function resolveTurn(input: ResolveStageInput): Promise<ResolveStag
   while ((match = nerEntityRe.exec(query)) !== null)
     entitySpans.push([match.index, match.index + match[0].length]);
   while ((match = nerNounRe.exec(query)) !== null) {
-    if (!NER_STOP.has(match[1].toLowerCase()))
-      nounSpans.push([match.index, match.index + match[1].length]);
+    // A capture group is `string | undefined`: the noun pattern has one, but the
+    // compiler cannot know that, and an absent group must not throw here.
+    const noun = match[1] ?? "";
+    if (!NER_STOP.has(noun.toLowerCase())) nounSpans.push([match.index, match.index + noun.length]);
   }
   emit({
     type: "ner",

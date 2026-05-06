@@ -24,17 +24,17 @@ export async function detectDocumentContext(opts: {
   const { files, mode, googleApiKey, tenantSettings, context, send } = opts;
 
   let resolvedContext = context;
-  if (
-    mode === "cloud" &&
-    googleApiKey &&
-    files.length > 0 &&
-    files[0].mime_type.startsWith("image/")
-  ) {
+  // One lookup for the first page: indexing `files[i]` yields `T | undefined` under
+  // noUncheckedIndexedAccess even though every branch below checks the length.
+  const [firstFile] = files;
+  const firstIsImage = firstFile !== undefined && firstFile.mime_type.startsWith("image/");
+
+  if (mode === "cloud" && googleApiKey && firstFile && firstIsImage) {
     send({ type: "progress", percent: 3, label: "Detecting document context…" });
     try {
       const detected = await detectGlobalContext(
-        files[0].content_b64,
-        files[0].mime_type,
+        firstFile.content_b64,
+        firstFile.mime_type,
         googleApiKey,
         tenantSettings,
       );
@@ -54,19 +54,19 @@ export async function detectDocumentContext(opts: {
   // Same purpose as cloud detection but uses the local vision model (OCR :8083)
   // with /no_think prefix. Only runs when cloud detection didn't run.
   // Skip for tiny files (< 10 KB) — they rarely have a parseable document header.
-  const firstFileBytes = files.length > 0 ? Math.round(files[0].content_b64.length * 0.75) : 0;
+  const firstFileBytes = firstFile ? Math.round(firstFile.content_b64.length * 0.75) : 0;
   if (
     mode === "local" &&
     !resolvedContext &&
-    files.length > 0 &&
-    files[0].mime_type.startsWith("image/") &&
+    firstFile &&
+    firstIsImage &&
     firstFileBytes >= 10_240
   ) {
     send({ type: "progress", percent: 3, label: "Detecting document context (local)…" });
     try {
       const detected = await detectLocalContext(
-        files[0].content_b64,
-        files[0].mime_type,
+        firstFile.content_b64,
+        firstFile.mime_type,
         tenantSettings,
       );
       if (detected) {

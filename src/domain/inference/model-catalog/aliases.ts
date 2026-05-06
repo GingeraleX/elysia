@@ -38,7 +38,8 @@ export function resolveSwapModel(modelKey: string): SlotModelSpec | null {
   if (remapped) modelKey = remapped;
 
   // 1. Direct catalog key match
-  if (MODEL_SWAP_CATALOG[modelKey]) return MODEL_SWAP_CATALOG[modelKey];
+  const spec = MODEL_SWAP_CATALOG[modelKey];
+  if (spec) return spec;
 
   // 2. Exact alias match
   for (const spec of Object.values(MODEL_SWAP_CATALOG)) {

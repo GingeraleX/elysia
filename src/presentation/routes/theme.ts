@@ -22,6 +22,7 @@ function getTenantIdFromJwt(headers: Record<string, string | undefined>): string
 
   try {
     const [, payloadB64] = token.split(".");
+    if (!payloadB64) return null;
     const decoded = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
     return decoded?.tenantId ?? null;
   } catch {
@@ -36,6 +37,7 @@ function getRoleFromJwt(headers: Record<string, string | undefined>): string | n
 
   try {
     const [, payloadB64] = token.split(".");
+    if (!payloadB64) return null;
     const decoded = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
     return decoded?.role ?? null;
   } catch {

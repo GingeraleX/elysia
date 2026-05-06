@@ -135,9 +135,9 @@ function runNer(text: string): {
   // Noun heuristic: words ≥3 chars not in stop list, any case
   const wordRe = /\b([a-zA-Z]{3,})\b/g;
   while ((m = wordRe.exec(text)) !== null) {
-    const word = m[1].toLowerCase();
+    const word = (m[1] ?? "").toLowerCase();
     if (!STOP_WORDS.has(word)) {
-      noun_spans.push([m.index, m.index + m[1].length]);
+      noun_spans.push([m.index, m.index + word.length]);
     }
   }
 
