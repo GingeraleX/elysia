@@ -18,6 +18,7 @@
  *     not own the transcript (a guest votes, then signs in).
  */
 import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { at, defined } from "../support/narrow";
 
 interface Stored {
   uuid: string;
@@ -128,7 +129,8 @@ const { WeaviateService } = await import("../../src/infrastructure/weaviate/serv
 const service = (): InstanceType<typeof WeaviateService> =>
   new WeaviateService("http://weaviate.test:8080");
 
-const insertOf = (index = 0): Record<string, unknown> => recorder.inserts[index].properties;
+const insertOf = (index = 0): Record<string, unknown> =>
+  at(recorder.inserts, index, "insert").properties;
 
 beforeEach(() => {
   db = { feedback: [], conversation: [] };
@@ -285,7 +287,7 @@ describe("getFeedbackMetadata", () => {
       negative: 1,
       superpositive: 0,
     });
-    expect(recorder.queries[0].options).toMatchObject({
+    expect(at(recorder.queries).options).toMatchObject({
       limit: 10_000,
       returnProperties: ["feedback", "created_at"],
     });
@@ -342,17 +344,17 @@ describe("listFeedback", () => {
       query_id: "Query",
     });
     const item = page.items[0];
-    expect(item.user_prompt).toBe("What is 2+2?");
-    expect(item.assistant_response).toBe("Four.");
+    expect(defined(item).user_prompt).toBe("What is 2+2?");
+    expect(defined(item).assistant_response).toBe("Four.");
     // Duration is read from the turn, rounded to one decimal of a second.
-    expect(item.time_taken_seconds).toBe(3.2);
-    expect(item.route).toEqual(["search"]);
-    expect(item.reasoning).toBe("trivial");
-    expect(item.collections).toEqual(["Docs"]);
-    expect(item.base_lm_used).toBe("base-x");
-    expect(item.complex_lm_used).toBe("cx-y");
+    expect(defined(item).time_taken_seconds).toBe(3.2);
+    expect(defined(item).route).toEqual(["search"]);
+    expect(defined(item).reasoning).toBe("trivial");
+    expect(defined(item).collections).toEqual(["Docs"]);
+    expect(defined(item).base_lm_used).toBe("base-x");
+    expect(defined(item).complex_lm_used).toBe("cx-y");
     // The history stops at the rated answer, so the later exchange is excluded.
-    expect(item.conversation_history).toEqual([
+    expect(defined(item).conversation_history).toEqual([
       { role: "user", content: "What is 2+2?" },
       { role: "assistant", content: "Four." },
     ]);
@@ -375,7 +377,7 @@ describe("listFeedback", () => {
 
     const page = await service().listFeedback();
 
-    expect(page.items[0].time_taken_seconds).toBe(3);
+    expect(at(defined(page).items).time_taken_seconds).toBe(3);
   });
 
   it("recovers the transcript by conversation id when the voter does not own it", async () => {
@@ -395,8 +397,8 @@ describe("listFeedback", () => {
 
     const page = await service().listFeedback();
 
-    expect(page.items[0].user_prompt).toBe("What is 2+2?");
-    expect(page.items[0].assistant_response).toBe("Four.");
+    expect(at(defined(page).items).user_prompt).toBe("What is 2+2?");
+    expect(at(defined(page).items).assistant_response).toBe("Four.");
   });
 
   it("scopes the list to a tenant and repairs legacy rows it resolves", async () => {
@@ -415,7 +417,7 @@ describe("listFeedback", () => {
     const page = await service().listFeedback({ tenant_id: "t1" });
 
     expect(page.total).toBe(1);
-    expect(page.items[0].user_id).toBe("u1");
+    expect(at(defined(page).items).user_id).toBe("u1");
     // The legacy row was patched in the background, by object id.
     expect(recorder.updates).toEqual([{ id: "w1", properties: { tenant_id: "t1" } }]);
   });

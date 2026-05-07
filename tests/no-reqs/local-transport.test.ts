@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
+import { defined } from "../support/narrow";
 
 const ROUTER = "http://router.test:8090/v1/chat/completions";
 const VISION = "http://router.test:8083/v1/chat/completions";
@@ -104,12 +105,12 @@ describe("text path", () => {
 
     timeout.mockRestore();
     expect(records).toHaveLength(1);
-    expect(records[0].content).toBe("Alpha record text");
+    expect(defined(records[0]).content).toBe("Alpha record text");
     // Every record carries the file it came from.
-    expect(records[0].source_filename).toBe("note.txt");
+    expect(defined(records[0]).source_filename).toBe("note.txt");
     expect(requests).toHaveLength(1);
-    expect(requests[0].url).toBe(ROUTER);
-    expect(requests[0].body.model).toBe("base-x");
+    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).body.model).toBe("base-x");
     expect(timeouts).toEqual([180_000]);
   });
 
@@ -241,7 +242,7 @@ describe("text path", () => {
       return AbortSignal.abort();
     });
     serve((_url, body) => {
-      const user = (body.messages as Array<{ role: string; content: string }>)[1].content;
+      const user = defined((body.messages as Array<{ role: string; content: string }>)[1]).content;
       const chunk = /chunk (\d+)\/(\d+)/.exec(user);
       // The chunked path drops records under 61 characters, so keep them longer.
       return oneRecord(
@@ -270,9 +271,9 @@ describe("text path", () => {
     );
 
     expect(requests).toHaveLength(2);
-    expect(requests[1].body.model).toBe("complex-x");
+    expect(defined(requests[1]).body.model).toBe("complex-x");
     expect(records).toHaveLength(1);
-    expect(records[0].content).toBe("from brain");
+    expect(defined(records[0]).content).toBe("from brain");
   });
 });
 
@@ -289,8 +290,8 @@ describe("vision path", () => {
     );
 
     expect(requests).toHaveLength(1);
-    expect(requests[0].url).toBe(VISION);
-    expect(requests[0].body.model).toBe("ocr-x");
+    expect(defined(requests[0]).url).toBe(VISION);
+    expect(defined(requests[0]).body.model).toBe("ocr-x");
     expect(records).toHaveLength(1);
   });
 
@@ -327,8 +328,8 @@ describe("vision path", () => {
 
     timeout.mockRestore();
     expect(requests).toHaveLength(1);
-    expect(requests[0].url).toBe(ROUTER);
-    expect(requests[0].body.model).toBe("base-x");
+    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).body.model).toBe("base-x");
     expect(timeouts).toEqual([60_000]);
     expect(records).toHaveLength(1);
   });
@@ -347,8 +348,8 @@ describe("unknown MIME", () => {
     );
 
     expect(requests).toHaveLength(1);
-    expect(requests[0].url).toBe(ROUTER);
-    expect(requests[0].body.model).toBe("base-x");
+    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).body.model).toBe("base-x");
     expect(records).toHaveLength(1);
   });
 });

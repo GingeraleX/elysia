@@ -11,6 +11,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import type { ThemeService as ThemeServiceClass } from "../../src/application/theme/theme-service";
 import { weaviateDouble } from "./support/weaviate-double";
+import { defined } from "../support/narrow";
 
 // ── Mock collection API ─────────────────────────────────────────────────────
 
@@ -92,10 +93,10 @@ describe("ThemeService", () => {
       rows = [themeRow()];
       const service = new ThemeService(weaviateDouble(mockWeaviateService));
       const [theme] = await service.listThemes("tenant-123");
-      expect(theme.uuid).toBe("theme-1");
-      expect(theme.name).toBe("Default");
-      expect(theme.is_default).toBe(true);
-      expect(theme.created_at).toBe("2026-01-01T00:00:00.000Z");
+      expect(defined(theme).uuid).toBe("theme-1");
+      expect(defined(theme).name).toBe("Default");
+      expect(defined(theme).is_default).toBe(true);
+      expect(defined(theme).created_at).toBe("2026-01-01T00:00:00.000Z");
     });
 
     it("🔒 CRITICAL: should not return themes from another tenant", async () => {

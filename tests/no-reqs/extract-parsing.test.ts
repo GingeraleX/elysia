@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { parseExtractionJson, stripThinkingBlocks } from "../../src/domain/ingestion/parsing";
+import { defined } from "../support/narrow";
 
 describe("stripThinkingBlocks", () => {
   it("removes a closed thinking block and keeps the JSON", () => {
@@ -28,8 +29,8 @@ describe("parseExtractionJson", () => {
   it("parses the array the prompt asks for", () => {
     const records = parseExtractionJson('[{"content":"a","category":"Staff Profile"}]');
     expect(records).toHaveLength(1);
-    expect(records[0].content).toBe("a");
-    expect(records[0].category).toBe("Staff Profile");
+    expect(defined(records[0]).content).toBe("a");
+    expect(defined(records[0]).category).toBe("Staff Profile");
   });
 
   it("unwraps a records envelope", () => {
@@ -47,16 +48,16 @@ describe("parseExtractionJson", () => {
       '```json\n[{"content":"line one\nline two","keywords":["x"],},]\n```',
     );
     expect(records).toHaveLength(1);
-    expect(records[0].content).toBe("line one\nline two");
+    expect(defined(records[0]).content).toBe("line one\nline two");
   });
 
   it("normalises Italian money and defaults a missing category", () => {
     const [record] = parseExtractionJson(
       '[{"content":"a","primary_value":"€ 1.254.780,50","chart_values":["3","x"]}]',
     );
-    expect(record.primary_value).toBe(1254780.5);
-    expect(record.chart_values).toEqual([3, 0]);
-    expect(record.category).toBe("Operational Procedure");
+    expect(defined(record).primary_value).toBe(1254780.5);
+    expect(defined(record).chart_values).toEqual([3, 0]);
+    expect(defined(record).category).toBe("Operational Procedure");
   });
 
   it("returns nothing when the reply contains no object", () => {

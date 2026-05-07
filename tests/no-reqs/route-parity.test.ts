@@ -12,6 +12,7 @@ import {
 } from "../../src/presentation/routes/registry";
 import { WeaviateService } from "../../src/infrastructure/weaviate/service";
 import { RuntimeState } from "../../src/infrastructure/inference/runtime/runtime-state";
+import { at } from "../support/narrow";
 
 /**
  * Route parity: the App type, the declared registry, and the app that boots.
@@ -184,7 +185,7 @@ function inlineRoutePaths(): Set<string> {
   const source = readFileSync(join(import.meta.dir, "../../src/app/app.ts"), "utf8");
   const paths = new Set<string>();
   for (const match of source.matchAll(/\.(?:get|post|put|patch|delete)\(\s*"(\/[^"]*)"/g)) {
-    paths.add(match[1]);
+    paths.add(at(match, 1, "captured route path"));
   }
   return paths;
 }

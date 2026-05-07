@@ -4,6 +4,7 @@ import { createBase, type DecoratedApp } from "../../src/app/base";
 import type { WeaviateService } from "../../src/infrastructure/weaviate/service";
 import type { IngestionManager } from "../../src/application/embeddings/ingestion-manager";
 import type { EmbeddedObject } from "../../src/application/embeddings/types";
+import { at } from "../support/narrow";
 
 /**
  * `POST /api/import/start`, driven to its metadata write.
@@ -209,7 +210,7 @@ describe("POST /api/import/start — display mappings reach the collection metad
     expect(((await res.json()) as { success: boolean }).success).toBe(true);
     expect(metadata.length).toBe(1);
     // The wiring under test: the request's mapping is what the collection keeps.
-    expect(metadataJson(metadata[0]).display_mappings).toEqual({
+    expect(metadataJson(at(metadata)).display_mappings).toEqual({
       price: "chart_bar",
       logo: "image",
     });
@@ -230,7 +231,7 @@ describe("POST /api/import/start — display mappings reach the collection metad
     });
 
     expect(res.status).toBe(200);
-    expect(metadataJson(metadata[0]).display_mappings).toEqual({ price: "chart_line" });
+    expect(metadataJson(at(metadata)).display_mappings).toEqual({ price: "chart_line" });
   });
 
   it("writes the objects under the tenant the credential resolved", async () => {

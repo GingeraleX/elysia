@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, mock } from "bun:test";
 import type { CreateAppDeps } from "../../src/app/app";
 import { weaviateDouble } from "./support/weaviate-double";
 import { makeQuotaStore, makeService, noAccount } from "./support/chat-turn-harness";
+import { defined } from "../support/narrow";
 
 /**
  * `/ws/process_collection` over a real socket.
@@ -143,14 +144,14 @@ describe("WS /ws/process_collection — dispatch", () => {
   it("requires a collection name on the analysis path", async () => {
     const frames = withoutGreeting(await talk(await boot(), { type: "start" }));
     expect(frames).toHaveLength(1);
-    expect(frames[0].type).toBe("error");
-    expect(String(frames[0].message)).toBe("collection_name is required");
+    expect(defined(frames[0]).type).toBe("error");
+    expect(String(defined(frames[0]).message)).toBe("collection_name is required");
   });
 
   it("localises that refusal from the message payload", async () => {
     const frames = withoutGreeting(await talk(await boot(), { type: "start", locale: "it" }));
     expect(frames).toHaveLength(1);
-    expect(String(frames[0].message)).toBe("collection_name è obbligatorio");
+    expect(String(defined(frames[0]).message)).toBe("collection_name è obbligatorio");
   });
 
   it("refuses an account that is not approved before any pipeline work", async () => {
@@ -162,10 +163,10 @@ describe("WS /ws/process_collection — dispatch", () => {
       }),
     );
     expect(frames).toHaveLength(1);
-    expect(frames[0].type).toBe("error");
+    expect(defined(frames[0]).type).toBe("error");
     // chat.guestIngestionBlocked, not a pipeline frame.
-    expect(String(frames[0].message)).not.toBe("collection_name is required");
-    expect(String(frames[0].message)).toMatch(/approved|approv/i);
+    expect(String(defined(frames[0]).message)).not.toBe("collection_name is required");
+    expect(String(defined(frames[0]).message)).toMatch(/approved|approv/i);
   });
 
   it("lets an approved account through the gate to the analysis contract", async () => {
@@ -173,8 +174,8 @@ describe("WS /ws/process_collection — dispatch", () => {
       await talk(await boot(), { type: "start", user_id: KNOWN_ACCOUNT.id }),
     );
     expect(frames).toHaveLength(1);
-    expect(frames[0].type).toBe("error");
-    expect(String(frames[0].message)).toBe("collection_name is required");
+    expect(defined(frames[0]).type).toBe("error");
+    expect(String(defined(frames[0]).message)).toBe("collection_name is required");
   });
 
   it("stops an unattributed ingestion when no tenant can be resolved", async () => {
@@ -185,7 +186,7 @@ describe("WS /ws/process_collection — dispatch", () => {
       }),
     );
     expect(frames).toHaveLength(1);
-    expect(frames[0].type).toBe("error");
-    expect(String(frames[0].message)).toMatch(/tenant/i);
+    expect(defined(frames[0]).type).toBe("error");
+    expect(String(defined(frames[0]).message)).toMatch(/tenant/i);
   });
 });

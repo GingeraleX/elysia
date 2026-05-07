@@ -11,6 +11,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { plan, parseVramGb } from "../../src/application/planning/resource-planner";
+import { defined } from "../support/narrow";
 
 describe("ResourcePlanner", () => {
   describe("parseVramGb", () => {
@@ -81,8 +82,8 @@ describe("ResourcePlanner", () => {
 
       // First remediation should be a ctx reduction on brain (highest KV consumer)
       const first = result.remediations[0];
-      expect(first.action).toBe("reduce_ctx");
-      expect(first.slot).toBe("brain");
+      expect(defined(first).action).toBe("reduce_ctx");
+      expect(defined(first).slot).toBe("brain");
     });
 
     it("should fit big-brain 32B solo in 24 GB but not in 16 GB", () => {

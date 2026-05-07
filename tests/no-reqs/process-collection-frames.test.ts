@@ -12,6 +12,7 @@ import {
 import type { ExtractedRecord } from "../../src/application/ingestion/ingestion-engine";
 import { uploadsDirFor } from "../../src/presentation/ws/process-collection/paths";
 import { resolve } from "node:path";
+import { defined } from "../support/narrow";
 
 /**
  * The pure half of `/ws/process_collection`.
@@ -157,8 +158,8 @@ describe("buildBatchObjects", () => {
       vectors,
       tenantId: "tenant-1",
     });
-    expect(object.class).toBe("Invoices");
-    expect(object.properties).toMatchObject({
+    expect(defined(object).class).toBe("Invoices");
+    expect(defined(object).properties).toMatchObject({
       content: "row",
       category: "invoice",
       keywords: ["k"],
@@ -167,7 +168,7 @@ describe("buildBatchObjects", () => {
       source_filename: "a.pdf",
       tenant_id: "tenant-1",
     });
-    expect(object.vector).toEqual([0.1, 0.2]);
+    expect(defined(object).vector).toEqual([0.1, 0.2]);
   });
 
   it("defaults a missing date, a non-numeric value and a missing filename", () => {
@@ -177,9 +178,9 @@ describe("buildBatchObjects", () => {
       [record({ primary_date: undefined, primary_value: JSON.parse('"12"') })],
       { collectionName: "Invoices", vectors, tenantId: "tenant-1" },
     );
-    expect(object.properties.primary_date).toBe("");
-    expect(object.properties.primary_value).toBe(0);
-    expect(object.properties.source_filename).toBe("");
+    expect(defined(object).properties.primary_date).toBe("");
+    expect(defined(object).properties.primary_value).toBe(0);
+    expect(defined(object).properties.source_filename).toBe("");
   });
 
   it("serialises raw_details and pads a missing vector with zeros", () => {
@@ -188,8 +189,8 @@ describe("buildBatchObjects", () => {
       vectors: [[5, 6, 7]],
       tenantId: "tenant-1",
     });
-    expect(object.properties.raw_details).toBe('{"a":1}');
-    expect(object.vector).toEqual([5, 6, 7]);
+    expect(defined(object).properties.raw_details).toBe('{"a":1}');
+    expect(defined(object).vector).toEqual([5, 6, 7]);
   });
 });
 

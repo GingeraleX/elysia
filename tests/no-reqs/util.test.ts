@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { defined } from "../support/narrow";
 
 // ─── Inline NER test (no imports needed — logic is pure) ─────────────────────
 
@@ -49,7 +50,8 @@ function runNer(text: string): {
   let m: RegExpExecArray | null;
   while ((m = entityRe.exec(text)) !== null) entity_spans.push([m.index, m.index + m[0].length]);
   while ((m = wordRe.exec(text)) !== null) {
-    if (!STOP_WORDS.has(m[1].toLowerCase())) noun_spans.push([m.index, m.index + m[1].length]);
+    if (!STOP_WORDS.has(defined(m[1]).toLowerCase()))
+      noun_spans.push([m.index, m.index + defined(m[1]).length]);
   }
   return { entity_spans, noun_spans };
 }
@@ -144,7 +146,7 @@ describe("CollectionAnalysisService — analyseCollection", () => {
     it("should extract JSON from markdown code fence", () => {
       const raw = '```json\n{"field": "text"}\n```';
       const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
-      const jsonStr = fenceMatch ? fenceMatch[1].trim() : raw.trim();
+      const jsonStr = fenceMatch ? defined(fenceMatch[1]).trim() : raw.trim();
       const parsed = JSON.parse(jsonStr);
       expect(parsed).toEqual({ field: "text" });
     });

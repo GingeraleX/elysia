@@ -20,6 +20,7 @@ import {
 } from "../../src/application/presets/preset-resolver";
 import type { GraphPresetRow } from "../../src/application/presets/graph-preset-service";
 import type { PresetViewer } from "../../src/application/presets/preset-auth";
+import { defined } from "../support/narrow";
 
 const ROW_ID = "11111111-2222-3333-4444-555555555555";
 
@@ -133,8 +134,8 @@ describe("canonical selection", () => {
   it("localizes the canonical graph to the reader", async () => {
     const it = canonicalTurnPreset("it");
     const en = canonicalTurnPreset("en");
-    expect(it.graph.nodes.root.name).toBe("Radice");
-    expect(en.graph.nodes.root.name).toBe("Root");
+    expect(defined(it.graph.nodes.root).name).toBe("Radice");
+    expect(defined(en.graph.nodes.root).name).toBe("Root");
   });
 });
 
@@ -169,10 +170,10 @@ describe("approved member", () => {
       { requestedPresetId: ROW_ID, viewer: member(), tenantId: "tenant-a", locale: "it" },
       [row({ graph: custom })],
     );
-    expect(result.graph.nodes.root.name).toBe("Radice");
-    expect(result.graph.nodes.query.name).toBe("Cerca documenti");
-    expect(result.graph.nodes.mio_nodo.name).toBe("Nodo del cliente");
-    expect(result.graph.nodes.mio_nodo.description).toBe("testo del cliente");
+    expect(defined(result.graph.nodes.root).name).toBe("Radice");
+    expect(defined(result.graph.nodes.query).name).toBe("Cerca documenti");
+    expect(defined(result.graph.nodes.mio_nodo).name).toBe("Nodo del cliente");
+    expect(defined(result.graph.nodes.mio_nodo).description).toBe("testo del cliente");
   });
 
   it("is refused another tenant's preset and falls back", async () => {

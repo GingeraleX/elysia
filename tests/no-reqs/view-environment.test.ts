@@ -17,6 +17,7 @@ import {
   previewColumns,
   sanitiseCell,
 } from "../../src/application/chat/view-environment";
+import { at, defined } from "../support/narrow";
 
 const row = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   category: "invoice",
@@ -130,7 +131,7 @@ describe("buildViewEnvironment", () => {
     });
 
     expect(payload?.environment_preview).toHaveLength(1);
-    expect(payload?.environment_preview[0].content).toBe("Fattura 42");
+    expect(at(defined(payload).environment_preview).content).toBe("Fattura 42");
   });
 
   it("returns null when the tool produced no records", () => {
@@ -171,7 +172,7 @@ describe("buildViewEnvironment", () => {
     );
     const payload = buildViewEnvironment({ tools: ["query"], metadata: [], records });
     expect(payload?.environment_preview).toHaveLength(MAX_PREVIEW_ROWS);
-    expect(payload?.environment_preview[0].content).toBe("record 0");
+    expect(at(defined(payload).environment_preview).content).toBe("record 0");
   });
 
   it("never leaks a secret value into the preview", () => {
@@ -205,6 +206,6 @@ describe("buildViewEnvironment", () => {
       metadata: [],
       records: [row({ extra: "present" }), row()],
     });
-    expect(payload?.environment_preview[1].extra).toBe(null);
+    expect(at(defined(payload).environment_preview, 1, "second preview row").extra).toBe(null);
   });
 });

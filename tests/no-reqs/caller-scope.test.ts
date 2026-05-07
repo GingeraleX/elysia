@@ -62,7 +62,7 @@ function deps(
     findUser: async (id) => users.find((u) => u.id === id) ?? null,
     resolveTenantForUser: async (id) =>
       options.memberships && id in options.memberships
-        ? options.memberships[id]
+        ? (options.memberships[id] ?? null)
         : (users.find((u) => u.id === id)?.tenantId ?? null),
     showcaseTenantId: async () => {
       if (options.showcaseThrows) throw new Error("weaviate down");

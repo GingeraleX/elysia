@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import * as routing from "../../src/application/ingestion/extract/routing";
+import { defined } from "../support/narrow";
 
 const ROUTER = "http://route.test:9999/v1/chat/completions";
 
@@ -61,8 +62,8 @@ describe("extractLocal routing", () => {
     await extractLocal(payload, "text/plain", "note.txt", "context", settings);
 
     expect(requests).toHaveLength(1);
-    expect(requests[0].url).toBe(ROUTER);
-    expect(requests[0].body.model).toBe("route-text-model");
+    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).body.model).toBe("route-text-model");
     // The extractor asked the routing module, with the caller's settings.
     expect(routeSpy).toHaveBeenCalledWith(settings);
     routeSpy.mockRestore();

@@ -11,6 +11,7 @@
  * store was extracted.
  */
 import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { defined } from "../support/narrow";
 
 interface Insert {
   name: string;
@@ -64,8 +65,8 @@ describe("storeAnalysis", () => {
     });
 
     expect(inserts).toHaveLength(1);
-    expect(inserts[0].name).toBe("Analysis");
-    const row = inserts[0].properties;
+    expect(defined(inserts[0]).name).toBe("Analysis");
+    const row = defined(inserts[0]).properties;
     expect(row.uuid).toBe("a1");
     expect(row.collection_id).toBe("c1");
     expect(row.tenant_id).toBe("t1");
@@ -88,7 +89,7 @@ describe("storeAnalysis", () => {
       field_count: 0,
     });
 
-    expect(inserts[0].properties.field_display_types).toBe("{}");
+    expect(defined(inserts[0]).properties.field_display_types).toBe("{}");
   });
 });
 
@@ -104,8 +105,8 @@ describe("createUploadSession", () => {
       collection_name: "Docs",
     });
 
-    expect(inserts[0].name).toBe("UploadSession");
-    const row = inserts[0].properties;
+    expect(defined(inserts[0]).name).toBe("UploadSession");
+    const row = defined(inserts[0]).properties;
     expect(row.uuid).toBe("s1");
     expect(row.tenant_id).toBe("t1");
     expect(row.user_id).toBe("u1");

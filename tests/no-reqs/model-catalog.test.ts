@@ -31,6 +31,7 @@ import {
   resolveOcrModel,
   resolveSwapModel,
 } from "../../src/domain/inference/model-registry";
+import { at, entry } from "../support/narrow";
 
 const ENV_KEYS = ["GEMINI_API_KEY", "LOCAL_API_KEY", "ARCANODE_API_KEY"] as const;
 const envSnapshot = new Map<string, string | undefined>(
@@ -43,6 +44,16 @@ afterEach(() => {
     else process.env[key] = value;
   }
 });
+
+type Models = ReturnType<typeof buildModelsResponse>;
+
+/** The picker entry for one model, with the missing case named in the failure. */
+const pickerEntry = (response: Models, provider: string, modelId: string) =>
+  entry(
+    entry(response, provider, `provider "${provider}"`),
+    modelId,
+    `model "${provider}/${modelId}"`,
+  );
 
 describe("processing modes", () => {
   it("narrows only the modes the runtime understands", () => {
@@ -107,8 +118,8 @@ describe("model resolution", () => {
   });
 
   it("resolves an embedding model per mode", () => {
-    expect(resolveEmbedModel("local")).toBe(LOCAL_EMBED_MODELS[0].value);
-    expect(resolveEmbedModel("cloud")).toBe(CLOUD_EMBED_MODELS[0].value);
+    expect(resolveEmbedModel("local")).toBe(at(LOCAL_EMBED_MODELS).value);
+    expect(resolveEmbedModel("cloud")).toBe(at(CLOUD_EMBED_MODELS).value);
     expect(resolveEmbedModel("local", { LOCAL_EMBED_MODEL: "Xenova/gte-small" })).toBe(
       "Xenova/gte-small",
     );
@@ -129,7 +140,7 @@ describe("endpoint resolution", () => {
     const endpoint = resolveModelEndpoint("base");
     expect(endpoint.provider).toBe("arcanode");
     expect(endpoint.model).toBe("auto");
-    expect(endpoint.url).toBe(PROVIDER_URLS.arcanode);
+    expect(endpoint.url).toBe(entry(PROVIDER_URLS, "arcanode"));
     expect(endpoint.apiKey).toBe("");
   });
 
@@ -201,27 +212,44 @@ describe("catalog response", () => {
     const response = buildModelsResponse();
     expect(Object.keys(response).sort()).toEqual(Object.keys(providerToModels).sort());
     for (const [provider, models] of Object.entries(providerToModels)) {
-      expect(Object.keys(response[provider])).toEqual(models);
-      expect(response[provider][models[0]].api_keys).toEqual(providerToApiKeys[provider]);
+      expect(Object.keys(entry(response, provider, `provider "${provider}"`))).toEqual(models);
+      expect(pickerEntry(response, provider, at(models)).api_keys).toEqual(
+        entry(providerToApiKeys, provider, `api keys for "${provider}"`),
+      );
     }
   });
 
   it("lets the local display names win over the cloud ones", () => {
     const response = buildModelsResponse();
-    expect(response.local["gemini-2.5-pro"].name).toBe("Qwen3.5 9B  (Thinking · 128k ctx · Q4)");
-    expect(response.gemini["gemini-2.5-pro"].name).toBe(MODEL_DISPLAY_NAMES["gemini-2.5-pro"]);
-    expect(response.local["gemini-2.5-pro"].name).not.toBe(response.gemini["gemini-2.5-pro"].name);
+    expect(pickerEntry(response, "local", "gemini-2.5-pro").name).toBe(
+      "Qwen3.5 9B  (Thinking · 128k ctx · Q4)",
+    );
+    expect(pickerEntry(response, "gemini", "gemini-2.5-pro").name).toBe(
+      entry(MODEL_DISPLAY_NAMES, "gemini-2.5-pro"),
+    );
+    expect(pickerEntry(response, "local", "gemini-2.5-pro").name).not.toBe(
+      pickerEntry(response, "gemini", "gemini-2.5-pro").name,
+    );
   });
 
   it("hints speed and accuracy from the provider profile", () => {
     const response = buildModelsResponse();
-    expect(response.local["gemma-4-31b"]).toMatchObject({ speed: "slow", accuracy: "high" });
-    expect(response.local["gemma-4-e2b"]).toMatchObject({ speed: "fast", accuracy: "medium" });
-    expect(response.openai["gpt-4.1-nano"]).toMatchObject({ speed: "fast", accuracy: "low" });
+    expect(pickerEntry(response, "local", "gemma-4-31b")).toMatchObject({
+      speed: "slow",
+      accuracy: "high",
+    });
+    expect(pickerEntry(response, "local", "gemma-4-e2b")).toMatchObject({
+      speed: "fast",
+      accuracy: "medium",
+    });
+    expect(pickerEntry(response, "openai", "gpt-4.1-nano")).toMatchObject({
+      speed: "fast",
+      accuracy: "low",
+    });
   });
 
   it("uses the local display names for every local alias", () => {
-    for (const model of providerToModels.local) {
+    for (const model of entry(providerToModels, "local")) {
       expect(LOCAL_MODEL_DISPLAY_NAMES[model]).toBeDefined();
     }
   });
@@ -229,19 +257,19 @@ describe("catalog response", () => {
 
 describe("swap catalog", () => {
   it("resolves a catalog key directly", () => {
-    expect(resolveSwapModel("flash")).toBe(MODEL_SWAP_CATALOG.flash);
+    expect(resolveSwapModel("flash")).toBe(entry(MODEL_SWAP_CATALOG, "flash"));
   });
 
   it("resolves an exact alias", () => {
-    expect(resolveSwapModel("gemini-1.5-flash")).toBe(MODEL_SWAP_CATALOG.flash);
+    expect(resolveSwapModel("gemini-1.5-flash")).toBe(entry(MODEL_SWAP_CATALOG, "flash"));
     expect(resolveSwapModel("gemini-1.5-pro-vision")?.gguf).toBe(
-      MODEL_SWAP_CATALOG["vl-8b-think"].gguf,
+      entry(MODEL_SWAP_CATALOG, "vl-8b-think").gguf,
     );
   });
 
   it("remaps a legacy alias before looking anything up", () => {
-    expect(resolveSwapModel("gemini-1.5-pro")).toBe(MODEL_SWAP_CATALOG["ds-r1-14b"]);
-    expect(resolveSwapModel("gemini-big-brain")).toBe(MODEL_SWAP_CATALOG["big-brain"]);
+    expect(resolveSwapModel("gemini-1.5-pro")).toBe(entry(MODEL_SWAP_CATALOG, "ds-r1-14b"));
+    expect(resolveSwapModel("gemini-big-brain")).toBe(entry(MODEL_SWAP_CATALOG, "big-brain"));
   });
 
   it("falls back to the default entry of the routing port", () => {
@@ -306,7 +334,7 @@ describe("context budget", () => {
   it("names the loaded model by its gguf file", () => {
     expect(getDisplayNameForGguf("DeepSeek-OCR-2")).toBe("DeepSeek OCR 2 (Document OCR · ~3.5 GB)");
     expect(getDisplayNameForGguf("missing.gguf", "gemini-ocr-2")).toBe(
-      LOCAL_MODEL_DISPLAY_NAMES["gemini-ocr-2"],
+      entry(LOCAL_MODEL_DISPLAY_NAMES, "gemini-ocr-2"),
     );
     expect(getDisplayNameForGguf("missing.gguf")).toBe("missing.gguf");
   });

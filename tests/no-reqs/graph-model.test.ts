@@ -17,6 +17,7 @@ import {
   reasoningText,
 } from "../../src/domain/graph/graph-model";
 import { setToolEnabled } from "../../src/domain/graph/tool-registry";
+import { defined } from "../support/narrow";
 
 const ALL = { hasCollections: true, webSearch: true };
 
@@ -87,9 +88,9 @@ describe("graphModel.buildAvailableGraph — completeness", () => {
 describe("graphModel.buildAvailableGraph — authored metadata & flags", () => {
   it("marks the root as root + branch, and never bakes reasoning into a node", () => {
     const g = buildAvailableGraph(ALL, "en");
-    expect(g.nodes.root.is_root).toBe(true);
-    expect(g.nodes.root.is_branch).toBe(true);
-    expect(g.nodes.root.description).toBeNull();
+    expect(defined(g.nodes.root).is_root).toBe(true);
+    expect(defined(g.nodes.root).is_branch).toBe(true);
+    expect(defined(g.nodes.root).description).toBeNull();
     // No node carries a `reasoning` field — that lives on traversal edges only.
     for (const node of Object.values(g.nodes)) {
       expect("reasoning" in node).toBe(false);
@@ -98,16 +99,16 @@ describe("graphModel.buildAvailableGraph — authored metadata & flags", () => {
 
   it("gives tool nodes the authored docstring and leaves a null description", () => {
     const g = buildAvailableGraph(ALL, "en");
-    expect(g.nodes.query.is_branch).toBe(true);
-    expect(g.nodes.query.is_root).toBe(false);
-    expect(typeof g.nodes.query.description).toBe("string");
-    expect((g.nodes.query.description ?? "").length).toBeGreaterThan(20);
+    expect(defined(g.nodes.query).is_branch).toBe(true);
+    expect(defined(g.nodes.query).is_root).toBe(false);
+    expect(typeof defined(g.nodes.query).description).toBe("string");
+    expect((defined(g.nodes.query).description ?? "").length).toBeGreaterThan(20);
     // text_response answers on itself → not a branch
-    expect(g.nodes.text_response.is_branch).toBe(false);
+    expect(defined(g.nodes.text_response).is_branch).toBe(false);
     const leaf = g.nodes.query_text_response;
-    expect(leaf.is_branch).toBe(false);
-    expect(leaf.is_root).toBe(false);
-    expect(leaf.description).toBeNull();
+    expect(defined(leaf).is_branch).toBe(false);
+    expect(defined(leaf).is_root).toBe(false);
+    expect(defined(leaf).description).toBeNull();
   });
 });
 
@@ -123,10 +124,10 @@ describe("graphModel — localization", () => {
 
   it("builds an Italian graph with Italian node names", () => {
     const g = buildAvailableGraph(ALL, "it");
-    expect(g.nodes.root.name).toBe("Radice");
-    expect(g.nodes.text_response.name).toBe("Risposta testuale");
-    expect(g.nodes.web_search.name).toBe("Ricerca web");
-    expect(g.nodes.query_text_response.name).toBe("Cerca documenti risposta");
+    expect(defined(g.nodes.root).name).toBe("Radice");
+    expect(defined(g.nodes.text_response).name).toBe("Risposta testuale");
+    expect(defined(g.nodes.web_search).name).toBe("Ricerca web");
+    expect(defined(g.nodes.query_text_response).name).toBe("Cerca documenti risposta");
   });
 
   it("resolves router reasoning keys to localized text", () => {

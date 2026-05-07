@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
+import { defined } from "../support/narrow";
 
 let requests: Array<{ url: string; body: Record<string, unknown> }>;
 let probes: number[];
@@ -59,7 +60,7 @@ function serve(handler: (body: Record<string, unknown>, index: number) => Respon
 }
 
 const userMessage = (body: Record<string, unknown>): string =>
-  (body.messages as Array<{ role: string; content: string }>)[1].content;
+  defined((body.messages as Array<{ role: string; content: string }>)[1]).content;
 
 beforeEach(() => {
   requests = [];
@@ -118,7 +119,7 @@ describe("slot health", () => {
     );
 
     expect(probes).toEqual([8082, 8081]);
-    expect(requests[0].body.model).toBe("complex-x");
+    expect(defined(requests[0]).body.model).toBe("complex-x");
   });
 
   it("refuses when Flash and Brain are both down in conversation mode", async () => {
@@ -168,7 +169,7 @@ describe("slot health", () => {
     );
 
     expect(probes).not.toContain(8082);
-    expect(requests[0].body.model).toBe("ocr-x");
+    expect(defined(requests[0]).body.model).toBe("ocr-x");
   });
 
   it("refuses when the Big Brain slot is still loading", async () => {
@@ -202,7 +203,7 @@ describe("chunking", () => {
 
     expect(conversationCalls).toBe(1);
     expect(flashCalls).toBeGreaterThan(1);
-    expect(userMessage(requests[0].body)).toContain("chunk 1/");
+    expect(userMessage(defined(requests[0]).body)).toContain("chunk 1/");
   });
 
   it("drops short chunk records and falls through to the full document", async () => {
@@ -226,7 +227,7 @@ describe("chunking", () => {
     expect(fullCalls).toHaveLength(1);
     expect(requests.length).toBeGreaterThan(1);
     expect(records).toHaveLength(1);
-    expect(records[0].content).toBe("A full record, long enough to be kept");
+    expect(defined(records[0]).content).toBe("A full record, long enough to be kept");
   });
 });
 
@@ -243,7 +244,7 @@ describe("the zero-record Brain retry", () => {
     );
 
     expect(requests.map((request) => request.body.model)).toEqual(["base-x", "complex-x"]);
-    expect(records[0].content).toBe("from the brain");
+    expect(defined(records[0]).content).toBe("from the brain");
   });
 
   it("does not retry when the Brain slot is down", async () => {
@@ -273,7 +274,7 @@ describe("the zero-record Brain retry", () => {
     );
 
     expect(requests).toHaveLength(1);
-    expect(requests[0].body.model).toBe("base-x");
+    expect(defined(requests[0]).body.model).toBe("base-x");
   });
 
   it("does not retry against the model that just failed", async () => {
@@ -304,7 +305,7 @@ describe("CSV", () => {
       settings("conversation"),
     );
 
-    const user = userMessage(requests[0].body);
+    const user = userMessage(defined(requests[0]).body);
     expect(user).toContain("Columns: name,total");
     expect(user).toContain("Row 1: Ada,10");
     expect(user).toContain("Row 2: Grace,20");

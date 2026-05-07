@@ -17,6 +17,7 @@ import {
   parsePresetGraph,
   validatePresetGraph,
 } from "../../src/domain/graph/preset-validation";
+import { defined } from "../support/narrow";
 
 interface NodeOverrides {
   name?: string;
@@ -67,9 +68,9 @@ describe("parsePresetGraph — accepted shapes", () => {
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.graph.nodes.root.id).toBe("root");
-    expect(result.graph.nodes.root.description).toBeNull();
-    expect(result.graph.nodes.root.instruction).toBeNull();
+    expect(defined(result.graph.nodes.root).id).toBe("root");
+    expect(defined(result.graph.nodes.root).description).toBeNull();
+    expect(defined(result.graph.nodes.root).instruction).toBeNull();
   });
 
   it("accepts the canonical preset built from ToolRegistry", () => {
@@ -79,7 +80,7 @@ describe("parsePresetGraph — accepted shapes", () => {
     const canonical = canonicalPreset("en");
     expect(canonical.id).toBe(CANONICAL_PRESET_ID);
     expect(canonical.schema_version).toBe(PRESET_SCHEMA_VERSION);
-    expect(canonical.graph.nodes.root.is_root).toBe(true);
+    expect(defined(canonical.graph.nodes.root).is_root).toBe(true);
     const result = parsePresetGraph(canonical.graph);
     expect(result.ok).toBe(true);
     if (!result.ok) return;

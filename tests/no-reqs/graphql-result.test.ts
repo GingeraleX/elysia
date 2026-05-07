@@ -18,6 +18,7 @@ import {
   firstRow,
   getRows,
 } from "../../src/infrastructure/weaviate/graphql-result";
+import { at, defined } from "../support/narrow";
 
 const payload = {
   Get: {
@@ -36,7 +37,7 @@ const payload = {
 describe("getRows", () => {
   it("returns the rows of the requested class", () => {
     expect(getRows(payload, "TenantConfig")).toHaveLength(2);
-    expect(getRows(payload, "TenantConfig")[0].uuid).toBe("cfg-1");
+    expect(defined(getRows(payload, "TenantConfig")[0]).uuid).toBe("cfg-1");
   });
 
   it("returns an empty list for every shape the server can produce instead", () => {
@@ -63,7 +64,7 @@ describe("firstRow", () => {
 
 describe("field coercions", () => {
   it("reads the declared type", () => {
-    const row = getRows(payload, "TenantConfig")[0];
+    const row = at(getRows(payload, "TenantConfig"));
     expect(asString(row, "config_name")).toBe("Default");
     expect(asBoolean(row, "is_default")).toBe(true);
     expect(asNumber({ duration_ms: 12.5 }, "duration_ms")).toBe(12.5);
@@ -99,11 +100,12 @@ describe("field coercions", () => {
 
 describe("asMetadata", () => {
   it("reads the _additional id when the query asked for it", () => {
-    expect(asMetadata(getRows(payload, "TenantConfig")[0])).toEqual({ id: "weaviate-1" });
+    expect(asMetadata(at(getRows(payload, "TenantConfig")))).toEqual({ id: "weaviate-1" });
   });
 
   it("returns undefined when the block is absent or malformed", () => {
-    expect(asMetadata(getRows(payload, "TenantConfig")[1])).toBeUndefined();
+    // No second row: the absent block is what the function must tolerate.
+    expect(asMetadata(getRows(payload, "TenantConfig")[1] ?? null)).toBeUndefined();
     expect(asMetadata({ _additional: { id: 7 } })).toBeUndefined();
     expect(asMetadata(null)).toBeUndefined();
   });

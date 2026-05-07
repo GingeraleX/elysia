@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
+import { defined } from "../support/narrow";
 
 const ROUTER = "http://router.test:8090/v1/chat/completions";
 const VISION = "http://router.test:8083/v1/chat/completions";
@@ -96,10 +97,10 @@ describe("the vision call", () => {
     const records = await extractLocal(image, "image/png", "receipt.png", "ctx", settings());
 
     expect(requests).toHaveLength(1);
-    expect(requests[0].url).toBe(VISION);
-    expect(requests[0].body.model).toBe("ocr-x");
+    expect(defined(requests[0]).url).toBe(VISION);
+    expect(defined(requests[0]).body.model).toBe("ocr-x");
     expect(timeouts).toEqual([180_000]);
-    expect(records[0].content).toBe("Record read from the image");
+    expect(defined(records[0]).content).toBe("Record read from the image");
   });
 
   it("sends the image as a data URI and asks for structured records", async () => {
@@ -107,17 +108,21 @@ describe("the vision call", () => {
 
     await extractLocal(image, "image/jpeg", "photo.jpg", "ctx", settings());
 
-    const user = (requests[0].body.messages as Array<{ role: string; content: unknown }>)[1];
-    const parts = user.content as Array<{
+    const user = (
+      defined(requests[0]).body.messages as Array<{ role: string; content: unknown }>
+    )[1];
+    const parts = defined(user).content as Array<{
       type: string;
       text?: string;
       image_url?: { url: string };
     }>;
-    expect(parts[0].type).toBe("text");
-    expect(parts[0].text).toContain("Extract all structured records from this document image.");
-    expect(parts[1].type).toBe("image_url");
-    expect(parts[1].image_url?.url).toBe(`data:image/jpeg;base64,${image}`);
-    expect(requests[0].body.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(defined(parts[0]).type).toBe("text");
+    expect(defined(parts[0]).text).toContain(
+      "Extract all structured records from this document image.",
+    );
+    expect(defined(parts[1]).type).toBe("image_url");
+    expect(defined(parts[1]).image_url?.url).toBe(`data:image/jpeg;base64,${image}`);
+    expect(defined(requests[0]).body.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 
   it("skips the OCR probe in big_brain and sends vision through the router", async () => {
@@ -126,8 +131,8 @@ describe("the vision call", () => {
     await extractLocal(image, "image/png", "receipt.png", "ctx", settings("big_brain"));
 
     expect(probes).not.toContain(8083);
-    expect(requests[0].url).toBe(ROUTER);
-    expect(requests[0].body.model).toBe("gemini-big-brain");
+    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).body.model).toBe("gemini-big-brain");
   });
 
   it("returns no records for an empty answer, without retrying", async () => {
@@ -148,12 +153,14 @@ describe("the OCR-down fallback", () => {
     const records = await extractLocal(image, "image/png", "receipt.png", "ctx", settings());
 
     expect(requests).toHaveLength(1);
-    expect(requests[0].url).toBe(ROUTER);
-    expect(requests[0].body.model).toBe("base-x");
+    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).body.model).toBe("base-x");
     expect(timeouts).toEqual([60_000]);
-    const user = (requests[0].body.messages as Array<{ role: string; content: string }>)[1];
-    expect(user.content).toContain("OCR slot unavailable");
-    expect(records[0].content).toBe("guessed from the filename");
+    const user = (
+      defined(requests[0]).body.messages as Array<{ role: string; content: string }>
+    )[1];
+    expect(defined(user).content).toContain("OCR slot unavailable");
+    expect(defined(records[0]).content).toBe("guessed from the filename");
   });
 
   it("swallows a failure on the lossy path and returns nothing", async () => {

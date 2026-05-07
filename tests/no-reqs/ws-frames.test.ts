@@ -8,6 +8,7 @@ import {
   stallingBody,
   stubModel,
 } from "./support/chat-turn-harness";
+import { defined } from "../support/narrow";
 
 /**
  * The socket contract, over a real socket.
@@ -197,7 +198,7 @@ describe("WS transport — frame order reaches the client", () => {
     expect(textOf(frames)).toContain("The answer");
 
     // The end marker survives serialisation and is the last frame.
-    expect(frames[frames.length - 1].stream_end).toBe(true);
+    expect(defined(frames[frames.length - 1]).stream_end).toBe(true);
     expect(types[types.length - 1]).toBe("text");
     expect(types).not.toContain("tree_update");
   });
@@ -223,7 +224,7 @@ describe("WS transport — frame order reaches the client", () => {
     expect(types.indexOf("graph")).toBeLessThan(types.indexOf("edge"));
     // The cut-short note reaches the client, and the marker still terminates.
     expect(textOf(frames)).toMatch(/stopped responding in time|incomplete/i);
-    expect(frames[frames.length - 1].stream_end).toBe(true);
+    expect(defined(frames[frames.length - 1]).stream_end).toBe(true);
     for (const frame of answerFrames(frames)) {
       expect(frame.stream_id).toBeDefined();
     }
@@ -268,7 +269,7 @@ describe("WS transport — frame order reaches the client", () => {
     const types = typesOf(frames);
 
     expect(types).toEqual(["error"]);
-    expect((frames[0].payload as { error?: string }).error).toBe("guest_limit_reached");
+    expect((defined(frames[0]).payload as { error?: string }).error).toBe("guest_limit_reached");
     // A refused turn must not emit protocol frames.
     expect(types).not.toContain("graph");
     expect(types).not.toContain("edge");

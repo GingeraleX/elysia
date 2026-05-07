@@ -20,6 +20,7 @@
  */
 import { afterAll, beforeEach, describe, expect, it, mock } from "bun:test";
 import { WEAVIATE_CLASSES } from "../../src/infrastructure/weaviate/schemas";
+import { defined } from "../support/narrow";
 
 interface FakeProperty {
   name: string;
@@ -171,7 +172,7 @@ describe("initializeSchema", () => {
       description: "Tenant/Organization",
       vectorizer: "none",
       vectorIndexType: "hnsw",
-      properties: WEAVIATE_CLASSES.TENANT.properties,
+      properties: defined(WEAVIATE_CLASSES.TENANT).properties,
     });
   });
 
@@ -273,8 +274,8 @@ describe("initializeSchema", () => {
       { className: "Role", limit: 100, after: "uuid-99" },
     ]);
     expect(inserted).toHaveLength(150);
-    expect(inserted[0].id).toBe("uuid-0");
-    expect(inserted[149].id).toBe("uuid-149");
+    expect(defined(inserted[0]).id).toBe("uuid-0");
+    expect(defined(inserted[149]).id).toBe("uuid-149");
   });
 
   it("routes readiness through the connection module", async () => {

@@ -20,6 +20,7 @@ import {
   resolveWeaviateUrl,
   type ReadinessProbe,
 } from "../../src/infrastructure/weaviate/connection";
+import { at } from "../support/narrow";
 
 const ENV = { WEAVIATE_URL: "http://env:8080", WEAVIATE_HOST: "host", WEAVIATE_PORT: "9999" };
 
@@ -93,7 +94,8 @@ function scriptedProbe(
     grpcCalls: 0,
     async httpReady() {
       state.httpCalls += 1;
-      return http[Math.min(state.httpCalls - 1, http.length - 1)];
+      // The script repeats its last answer once exhausted, so the index stays in bounds.
+      return at(http, Math.min(state.httpCalls - 1, http.length - 1), "scripted http answer");
     },
     async grpcReady() {
       state.grpcCalls += 1;

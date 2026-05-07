@@ -16,6 +16,7 @@ import { fetchStub } from "./support/fetch-stub";
 import { buildPdf } from "./support/pdf-fixture";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
+import { defined } from "../support/narrow";
 
 const ROUTER = "http://router.test:8090/v1/chat/completions";
 
@@ -58,7 +59,7 @@ function serve(handler: (body: Record<string, unknown>) => Response): void {
 }
 
 const userMessage = (body: Record<string, unknown>): string =>
-  (body.messages as Array<{ role: string; content: string }>)[1].content;
+  defined((body.messages as Array<{ role: string; content: string }>)[1]).content;
 
 beforeEach(() => {
   requests = [];
@@ -88,12 +89,12 @@ describe("a PDF with a text layer", () => {
     const records = await extractLocal(pdf, "application/pdf", "invoice.pdf", "ctx", settings());
 
     expect(requests).toHaveLength(1);
-    expect(requests[0].url).toBe(ROUTER);
-    expect(requests[0].body.model).toBe("base-x");
+    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).body.model).toBe("base-x");
     expect(timeouts).toEqual([180_000]);
-    expect(userMessage(requests[0].body)).toContain("Document Content (extracted text):");
-    expect(userMessage(requests[0].body)).toContain("Hello from a real PDF page");
-    expect(records[0].content).toBe("Record read from the PDF");
+    expect(userMessage(defined(requests[0]).body)).toContain("Document Content (extracted text):");
+    expect(userMessage(defined(requests[0]).body)).toContain("Hello from a real PDF page");
+    expect(defined(records[0]).content).toBe("Record read from the PDF");
   });
 
   it("joins several drawn lines into one document", async () => {
@@ -102,7 +103,7 @@ describe("a PDF with a text layer", () => {
 
     await extractLocal(pdf, "application/pdf", "order.pdf", "ctx", settings());
 
-    const user = userMessage(requests[0].body);
+    const user = userMessage(defined(requests[0]).body);
     expect(user).toContain("First line of the order");
     expect(user).toContain("Second line of the order");
   });

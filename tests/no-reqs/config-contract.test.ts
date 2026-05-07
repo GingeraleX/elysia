@@ -11,11 +11,7 @@
  * adding a field is a deliberate act in both places.
  */
 import { describe, expect, it } from "bun:test";
-import {
-  backendConfigSchema,
-  frontendConfigSchema,
-  settingsSchema,
-} from "@enviria/contracts";
+import { backendConfigSchema, frontendConfigSchema, settingsSchema } from "@enviria/contracts";
 import {
   defaultBackendConfig,
   defaultFrontendConfig,
@@ -33,10 +29,13 @@ const requiredKeys = (schema: {
 }): string[] => [...(schema.required ?? [])].sort();
 
 /** Both directions at once: nothing undeclared, nothing required missing. */
-function expectKeysAgree(factory: object, schema: {
-  properties: Record<string, unknown>;
-  required?: string[];
-}): void {
+function expectKeysAgree(
+  factory: object,
+  schema: {
+    properties: Record<string, unknown>;
+    required?: string[];
+  },
+): void {
   const produced = keys(factory);
   // A key the factory invents is a key no consumer knows about.
   expect(produced.filter((key) => !schemaKeys(schema).includes(key))).toEqual([]);

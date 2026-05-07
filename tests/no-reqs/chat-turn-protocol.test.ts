@@ -32,6 +32,7 @@ const { runChatTurn } = await import("../../src/application/chat/chat-turn");
 import type { ChatTurnService } from "../../src/application/chat/chat-turn-port";
 import type { GraphPayload, EdgePayload } from "@enviria/contracts";
 import { fetchStub } from "./support/fetch-stub";
+import { defined } from "../support/narrow";
 
 /** A wire message as the handler emits it — only `type`/`payload` are asserted. */
 type Sent = { type: string; payload?: unknown; [key: string]: unknown };
@@ -174,9 +175,9 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
       // text_response answers on itself: a single root → leaf hop, and it resets.
       const edges = edgesOf(sent);
       expect(edges).toHaveLength(1);
-      expect(edges[0].from).toBe("root");
-      expect(edges[0].to).toBe("text_response");
-      expect(edges[0].reset_tree).toBe(true);
+      expect(defined(edges[0]).from).toBe("root");
+      expect(defined(edges[0]).to).toBe("text_response");
+      expect(defined(edges[0]).reset_tree).toBe(true);
 
       // Answer chunks stream after the edge and before the terminal `completed`.
       const answers = answerChunkIdxs(sent);
@@ -188,7 +189,7 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
       expect(types[types.length - 1]).toBe("completed");
 
       // The graph payload is flat nodes + structural edges, never a nested tree.
-      const graph = sent[graphIdx].payload as GraphPayload;
+      const graph = defined(sent[graphIdx]).payload as GraphPayload;
       expect(graph.nodes).toBeDefined();
       expect(Array.isArray(graph.edges)).toBe(true);
       expect("base_tree" in graph).toBe(false);
@@ -257,13 +258,13 @@ describe("chatTurn protocol — graph emitted once, before traversal", () => {
         },
         stubWeaviate({ collections: [] }),
       );
-      const graph = sent[typesOf(sent).indexOf("graph")].payload as GraphPayload;
-      expect(graph.nodes.root.name).toBe("Radice");
-      expect(graph.nodes.text_response.name).toBe("Risposta testuale");
+      const graph = defined(sent[typesOf(sent).indexOf("graph")]).payload as GraphPayload;
+      expect(defined(graph.nodes.root).name).toBe("Radice");
+      expect(defined(graph.nodes.text_response).name).toBe("Risposta testuale");
       const edges = edgesOf(sent);
       expect(edges).toHaveLength(1);
-      expect(edges[0].to).toBe("text_response");
-      expect(edges[0].reasoning).toBe("Identità o saluto — nessun recupero necessario.");
+      expect(defined(edges[0]).to).toBe("text_response");
+      expect(defined(edges[0]).reasoning).toBe("Identità o saluto — nessun recupero necessario.");
     } finally {
       spy.mockRestore();
     }
@@ -305,14 +306,14 @@ describe("chatTurn persistence — flow view is structured, never transcript pol
       }
 
       const assistant = rows[1];
-      expect(assistant.tool).toBe("aggregate");
-      expect(assistant.tool_node).toBe("aggregate_text_response");
-      expect(assistant.preset_id).toBe("canonical");
-      expect(assistant.graph_version).toBe(1);
-      expect(assistant.graph).toBeDefined();
-      expect(assistant.content).toBe("Hello there");
+      expect(defined(assistant).tool).toBe("aggregate");
+      expect(defined(assistant).tool_node).toBe("aggregate_text_response");
+      expect(defined(assistant).preset_id).toBe("canonical");
+      expect(defined(assistant).graph_version).toBe(1);
+      expect(defined(assistant).graph).toBeDefined();
+      expect(defined(assistant).content).toBe("Hello there");
       // Both hops persisted, reset only on the first — replayable on reload.
-      const edges = assistant.edges as EdgePayload[];
+      const edges = defined(assistant).edges as EdgePayload[];
       expect(edges).toHaveLength(2);
       expect(edges.map((e) => e.reset_tree)).toEqual([true, false]);
     } finally {

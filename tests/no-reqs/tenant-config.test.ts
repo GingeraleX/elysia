@@ -16,6 +16,7 @@
  *     and settings_json along with the flag.
  */
 import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { at, defined } from "../support/narrow";
 
 interface StoredRow {
   /** The object's own uuid — what deletes and updates address. */
@@ -89,7 +90,7 @@ function service(): InstanceType<typeof WeaviateService> {
 }
 
 const insertedSettings = (): Record<string, unknown> => {
-  const raw = recorder.inserts[0].settings_json;
+  const raw = at(recorder.inserts, 0, "settings insert").settings_json;
   if (typeof raw !== "string") throw new Error("settings_json was not a string");
   return JSON.parse(raw) as Record<string, unknown>;
 };
@@ -185,14 +186,14 @@ describe("saveTenantConfig", () => {
 
     expect(result).toEqual({ id: "new-uuid" });
     const row = recorder.inserts[0];
-    expect(row.uuid).toBe("cfg-9");
-    expect(row.tenant_id).toBe("t1");
-    expect(row.user_id).toBe("");
-    expect(row.config_name).toBe("New Config");
-    expect(row.is_default).toBe(false);
+    expect(defined(row).uuid).toBe("cfg-9");
+    expect(defined(row).tenant_id).toBe("t1");
+    expect(defined(row).user_id).toBe("");
+    expect(defined(row).config_name).toBe("New Config");
+    expect(defined(row).is_default).toBe(false);
     expect(insertedSettings().CLOUD_BASE_PROVIDER).toBe("arcanode");
-    expect(row.created_at).toBe(row.updated_at);
-    expect(Math.abs(Date.parse(String(row.created_at)) - before)).toBeLessThan(5000);
+    expect(defined(row).created_at).toBe(defined(row).updated_at);
+    expect(Math.abs(Date.parse(String(defined(row).created_at)) - before)).toBeLessThan(5000);
     expect(recorder.deletes).toEqual([]);
   });
 
@@ -214,9 +215,9 @@ describe("saveTenantConfig", () => {
 
     expect(recorder.deletes).toEqual(["w1"]);
     const row = recorder.inserts[0];
-    expect(row.config_name).toBe("Renamed");
-    expect(row.created_at).toBe("2024-01-01T00:00:00.000Z");
-    expect(row.updated_at).not.toBe("2024-01-01T00:00:00.000Z");
+    expect(defined(row).config_name).toBe("Renamed");
+    expect(defined(row).created_at).toBe("2024-01-01T00:00:00.000Z");
+    expect(defined(row).updated_at).not.toBe("2024-01-01T00:00:00.000Z");
     // The stored settings survived the replace.
     expect(insertedSettings().BASE_MODEL).toBe("stored-model");
   });

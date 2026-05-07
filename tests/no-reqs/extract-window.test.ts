@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { windowText } from "../../src/domain/ingestion/window";
+import { defined } from "../support/narrow";
 
 const OPTIONS = { threshold: 100, size: 40, overlap: 10 };
 
@@ -37,8 +38,8 @@ describe("windowText", () => {
     const windows = windowText(text, OPTIONS);
 
     for (let i = 1; i < windows.length; i += 1) {
-      const previousEnd = windows[i - 1].slice(-OPTIONS.overlap);
-      expect(windows[i].startsWith(previousEnd)).toBe(true);
+      const previousEnd = defined(windows[i - 1]).slice(-OPTIONS.overlap);
+      expect(defined(windows[i]).startsWith(previousEnd)).toBe(true);
     }
   });
 
@@ -47,7 +48,7 @@ describe("windowText", () => {
     const windows = windowText(text, OPTIONS);
     const step = OPTIONS.size - OPTIONS.overlap;
 
-    expect(windows[windows.length - 1].endsWith("FINAL-MARKER")).toBe(true);
+    expect(defined(windows[windows.length - 1]).endsWith("FINAL-MARKER")).toBe(true);
 
     // Each window is a slice at its own offset, and together they cover every
     // character. A boundary walk-back shortens a window but never skips text.
@@ -77,7 +78,7 @@ describe("windowText", () => {
     const options = { threshold: 10, size: 40, overlap: 5 };
     const windows = windowText(` ${"x".repeat(79)}`, options);
 
-    expect(windows[0].length).toBeGreaterThanOrEqual(options.size * 0.8);
+    expect(defined(windows[0]).length).toBeGreaterThanOrEqual(options.size * 0.8);
   });
 
   it("rejects sizing that would not terminate or would lose text", () => {

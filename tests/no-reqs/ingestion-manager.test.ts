@@ -28,6 +28,7 @@ import type {
   ModelConfig,
   RawChunk,
 } from "../../src/application/embeddings/types";
+import { at, defined } from "../support/narrow";
 
 const USER = { userId: "user-a", organizationId: "org-a", roles: ["MEMBER"] };
 
@@ -61,7 +62,7 @@ function router(handlers: Record<string, EmbeddingHandler>): FileRouter {
       // `File` reports `text/plain;charset=utf-8` — the real router strips the
       // parameters before matching, so this one does too (a stricter double would
       // fail on a shape production never sees).
-      const base = mime.split(";")[0].trim().toLowerCase();
+      const base = at(defined(mime).split(";"), 0, "mime type").trim().toLowerCase();
       const found = handlers[base];
       if (!found) throw new Error(`Unsupported file type: ${base}`);
       return found;
@@ -207,17 +208,17 @@ describe("IngestionManager.ingestFiles", () => {
     const result = await manager.ingestFiles([file("notes.txt")], USER);
     const [first, second] = result.embeddedObjects ?? [];
 
-    expect(first.className).toBe("Document");
-    expect(first.properties.organizationId).toBe("org-a");
-    expect(first.properties.allowedRoles).toEqual(["MEMBER"]);
-    expect(first.properties.visibility).toBe("private");
-    expect(first.properties.fileName).toBe("notes.txt");
-    expect(first.properties.chunkIndex).toBe(0);
-    expect(second.properties.chunkIndex).toBe(1);
-    expect(first.metadata.userId).toBe("user-a");
-    expect(first.metadata.modelName).toBe("fake-1");
+    expect(defined(first).className).toBe("Document");
+    expect(defined(first).properties.organizationId).toBe("org-a");
+    expect(defined(first).properties.allowedRoles).toEqual(["MEMBER"]);
+    expect(defined(first).properties.visibility).toBe("private");
+    expect(defined(first).properties.fileName).toBe("notes.txt");
+    expect(defined(first).properties.chunkIndex).toBe(0);
+    expect(defined(second).properties.chunkIndex).toBe(1);
+    expect(defined(first).metadata.userId).toBe("user-a");
+    expect(defined(first).metadata.modelName).toBe("fake-1");
     // The vector is what the provider returned for that chunk's text.
-    expect(first.vector).toEqual([first.properties.content.length, 1]);
+    expect(defined(first).vector).toEqual([defined(first).properties.content.length, 1]);
   });
 
   it("routes a CSV to the Table class and asks about the csv role", async () => {
@@ -230,7 +231,7 @@ describe("IngestionManager.ingestFiles", () => {
 
     const result = await manager.ingestFiles([file("rows.csv", "text/csv")], USER);
 
-    expect(result.embeddedObjects?.[0].className).toBe("Table");
+    expect(at(defined(result).embeddedObjects ?? [], 0, "embedded object").className).toBe("Table");
     expect(roles).toEqual(["csv"]);
   });
 
@@ -263,8 +264,8 @@ describe("IngestionManager.ingestFiles", () => {
       "embedding_processed",
       "ingestion_complete",
     ]);
-    expect(events[1].details).toEqual({ chunkCount: 2 });
-    expect(events[3].details).toMatchObject({ totalChunks: 2 });
+    expect(defined(events[1]).details).toEqual({ chunkCount: 2 });
+    expect(defined(events[3]).details).toMatchObject({ totalChunks: 2 });
   });
 
   it("isolates a file the router cannot route, and ingests the others", async () => {
