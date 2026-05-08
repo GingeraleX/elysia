@@ -10,9 +10,13 @@ import { defineConfig, env } from "prisma/config";
  * .env loading the CLI used to do implicitly; CI exports the variable instead,
  * so the same file works in both places.
  *
- * The application does not use this file: `src/services/prisma.ts` builds the
- * client with the pg driver adapter, which is the only runtime path to the
- * database.
+ * The application does not use this file: `src/infrastructure/persistence/prisma.ts`
+ * builds the client with the pg driver adapter, which is the only runtime path to
+ * the database.
+ *
+ * `db execute`, `migrate deploy` and `migrate status` no longer accept `--schema`
+ * in v7 — this file is how they learn both the schema path and the URL, so the CLI
+ * has to run with `backend/` as its working directory.
  */
 export default defineConfig({
   schema: "prisma/schema.prisma",
