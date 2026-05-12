@@ -29,10 +29,9 @@
 import type { ModelEndpoint } from "../../domain/inference/model-registry";
 import type { GraphReasoningKey } from "../../domain/graph/graph-model";
 import {
-  TOOL_SPECS,
-  disabledToolsFor,
-  registeredToolNames,
+  toolRegistry,
   type ToolName,
+  type ToolRegistry,
   type ToolSpec,
 } from "../../domain/graph/tool-registry";
 
@@ -83,7 +82,7 @@ export function buildRoutingPrompt(input: {
     hasCollections,
     conversationHistory,
     availableTools,
-    specs = Object.values(TOOL_SPECS),
+    specs = toolRegistry.specs,
   } = input;
 
   const offered = availableTools
@@ -426,6 +425,12 @@ export interface DecisionOptions {
    * never offered to the router, not even through a fast-path regex.
    */
   presetTools?: ToolName[];
+  /**
+   * The registry to route against. The process-wide one by default; a caller
+   * holding a narrowed catalog (a preset's, a test's) passes its own so the
+   * candidate list and the prompt come from the same source.
+   */
+  registry?: ToolRegistry;
 }
 
 /**
@@ -443,14 +448,16 @@ export async function decideIntent(
   opts: DecisionOptions = {},
 ): Promise<AgentDecision> {
   const webSearch = opts.webSearch === true;
+  const registry = opts.registry ?? toolRegistry;
   // Candidate list for this deployment: whatever the registry says is
   // registered here (web_search only with SearXNG credentials, knowledge tools
   // only with collections), minus this user's opt-outs. Every fast path below
   // and the prompt itself read from this list, so a disabled tool can never
   // come back through a regex.
-  const disabled = disabledToolsFor(opts.userId);
+  const disabled = registry.disabledFor(opts.userId);
   const presetTools = opts.presetTools;
-  const allowedTools = registeredToolNames({ hasCollections, webSearch })
+  const allowedTools = registry
+    .registeredNames({ hasCollections, webSearch })
     .filter((name) => !disabled.includes(name))
     .filter((name) => !presetTools || presetTools.includes(name));
   const can = (tool: ToolName) => allowedTools.includes(tool);

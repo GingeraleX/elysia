@@ -19,12 +19,10 @@
 
 import { getMessage, type Locale } from "../locales";
 import {
-  isToolEnabledFor,
-  registeredTools,
-  TOOL_SPECS,
-  isToolName,
+  toolRegistry,
   type RegistryOptions,
   type ToolName,
+  type ToolRegistry,
 } from "./tool-registry";
 import type { GraphNode, GraphPayload } from "@enviria/contracts";
 
@@ -97,6 +95,7 @@ export interface GraphBuildOptions extends RegistryOptions {
 export function localizePresetGraph(
   graph: { nodes: Record<string, GraphNode>; edges: [string, string][] },
   locale: Locale,
+  registry: ToolRegistry = toolRegistry,
 ): { nodes: Record<string, GraphNode>; edges: [string, string][] } {
   const nodes: Record<string, GraphNode> = {};
 
@@ -105,18 +104,18 @@ export function localizePresetGraph(
       nodes[id] = { ...node, name: rootLabel(locale) };
       continue;
     }
-    if (isToolName(id)) {
+    if (registry.isToolName(id)) {
       nodes[id] = {
         ...node,
         name: toolNodeLabel(id, locale),
         // The docstring is the authored contract the router reads, so it is
         // never paraphrased per locale.
-        description: TOOL_SPECS[id].description,
+        description: registry.spec(id).description,
       };
       continue;
     }
     const base = id.endsWith("_text_response") ? id.slice(0, -"_text_response".length) : "";
-    if (isToolName(base)) {
+    if (registry.isToolName(base)) {
       nodes[id] = { ...node, name: leafLabel(base, locale) };
       continue;
     }
@@ -136,7 +135,11 @@ export function localizePresetGraph(
  * are the authored tool docstrings, and the root/branch flags let the frontend
  * lay the graph out without re-deriving the structure.
  */
-export function buildAvailableGraph(opts: GraphBuildOptions, locale: Locale): GraphPayload {
+export function buildAvailableGraph(
+  opts: GraphBuildOptions,
+  locale: Locale,
+  registry: ToolRegistry = toolRegistry,
+): GraphPayload {
   const nodes: Record<string, GraphNode> = {
     root: {
       id: "root",
@@ -149,12 +152,12 @@ export function buildAvailableGraph(opts: GraphBuildOptions, locale: Locale): Gr
   };
   const edges: [string, string][] = [];
 
-  for (const spec of registeredTools(opts)) {
+  for (const spec of registry.registered(opts)) {
     // A tool this user disabled is not offered to the agent, so it must not
     // appear in the available graph either — the picture has to match what the
     // router can actually pick.
-    if (!isToolName(spec.id)) continue;
-    if (!isToolEnabledFor(opts.userId, spec.id)) continue;
+    if (!registry.isToolName(spec.id)) continue;
+    if (!registry.isEnabledFor(opts.userId, spec.id)) continue;
 
     const tool: ToolName = spec.id;
     nodes[tool] = {

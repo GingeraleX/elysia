@@ -45,6 +45,12 @@ export interface ToolStageInput {
    * local model) injects a stub so retrieving never downloads a model.
    */
   embedQuery?: QueryEmbedder;
+  /**
+   * The dispatch table for this turn. The handlers above run when the caller
+   * has no substitute; injecting one is how a single tool is replaced without
+   * a module mock standing in for the whole stage.
+   */
+  toolDispatch?: ToolDispatch;
 }
 
 /** Turns a search query into a vector, or `undefined` to fall back to BM25. */
@@ -120,6 +126,16 @@ export interface ToolContext {
  * sixty lines out of the reader's way.
  */
 export type ToolHandler = (ctx: ToolContext) => Promise<ToolOutcome>;
+
+/**
+ * The dispatch table as a value.
+ *
+ * Typed as a `Record` over `ToolName` rather than a function that takes the
+ * name, so the exhaustiveness is still a missing-property error: a table with
+ * five of six tools does not compile, whether it is the built-in one or an
+ * injected substitute. Being a value is what makes it injectable.
+ */
+export type ToolDispatch = Readonly<Record<ToolName, ToolHandler>>;
 
 /** Empty outcome — every handler overrides only what it actually produces. */
 function nothing(): ToolOutcome {
@@ -658,9 +674,11 @@ const queryTool: ToolHandler = async ({
  *
  * Exhaustive by construction: `Record<ToolName, ToolHandler>` means a tool that
  * exists in the registry but has no handler does not compile, which is what the
- * trailing `else` could not say.
+ * trailing `else` could not say. `runToolStage` reads the table it is handed and
+ * falls back to this one, so the built-ins are the default and not the only
+ * option.
  */
-const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
+export const builtinToolDispatch: ToolDispatch = {
   text_response: textResponseTool,
   query: queryTool,
   aggregate: aggregateTool,
@@ -696,14 +714,14 @@ export async function runToolStage(input: ToolStageInput): Promise<ToolStageResu
     complexEndpoint: complexEp,
     rawSettings,
     embedQuery,
+    toolDispatch,
   } = input;
 
   // ── Step 1: Tool execution — one handler per tool ──────────────────────
   // Mirrors: Tool.status sent before each tool runs; the tool → answer hop
   // is emitted once the outcome text is known, before the answer streams.
-  const { envRecords, webResults, webSearchError, toolMessage } = await TOOL_HANDLERS[
-    decision.tool
-  ]({
+  const { envRecords, webResults, webSearchError, toolMessage } = await (toolDispatch ??
+    builtinToolDispatch)[decision.tool]({
     service: weaviateService,
     decision,
     emit: send,

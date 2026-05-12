@@ -24,7 +24,7 @@ import type { QuotaStore } from "../../infrastructure/persistence/repositories/q
 import { resolveTurn } from "./pipeline/resolve-stage";
 import { routeTurn } from "./pipeline/route-stage";
 import { runToolStage } from "./pipeline/tool-stage";
-import type { QueryEmbedder } from "./pipeline/tool-stage";
+import type { QueryEmbedder, ToolDispatch } from "./pipeline/tool-stage";
 import { streamAnswer } from "./pipeline/answer-stage";
 
 /**
@@ -86,6 +86,12 @@ export interface ChatTurnDeps {
    */
   embedQuery?: QueryEmbedder;
   /**
+   * Tool handlers for this turn. Omitted in production, where the built-in
+   * table runs; a caller that substitutes one tool passes a whole table so the
+   * remaining five keep their behaviour.
+   */
+  toolDispatch?: ToolDispatch;
+  /**
    * The process's active processing mode, supplied by the caller that owns the
    * runtime state. A per-message `processing_mode` on the socket wins.
    */
@@ -107,6 +113,7 @@ export async function runChatTurn({
   presetLookup = NO_AUTHORED_PRESETS,
   streamIdleTimeoutMs,
   embedQuery,
+  toolDispatch,
   processingMode = "cloud",
   stackMode = "conversation",
 }: ChatTurnDeps): Promise<void> {
@@ -293,6 +300,7 @@ export async function runChatTurn({
     complexEndpoint: complexEp,
     rawSettings,
     embedQuery,
+    toolDispatch,
   });
   if (!tool.completed) return;
   const { envRecords, systemMessage, toolMessage } = tool;

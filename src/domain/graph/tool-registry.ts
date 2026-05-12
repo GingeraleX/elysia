@@ -204,3 +204,53 @@ export function primaryOutcome(tool: string): string {
   const outcomes = outcomesFor(tool);
   return outcomes[0] ?? `${tool}_text_response`;
 }
+
+/**
+ * The registry as a port.
+ *
+ * Everything above is the implementation: one catalog, and the functions that
+ * read it and hold the per-user opt-outs. This interface is the contract the
+ * request path depends on instead, so a turn can be handed a different
+ * registry — a test catalog with a seventh tool, a tenant-scoped subset —
+ * without a module mock that replaces the file for every other test in the
+ * process, which is the failure mode `--isolate` exists to contain.
+ *
+ * The methods mirror the free functions deliberately: the default instance
+ * delegates to them rather than re-implementing them, so there is one
+ * behaviour to keep correct and no chance of the two drifting.
+ */
+export interface ToolRegistry {
+  /** Every tool the catalog knows, registered here or not. */
+  readonly specs: readonly ToolSpec[];
+  /** Runtime narrowing for ids that cross a boundary. */
+  isToolName(value: unknown): value is ToolName;
+  /** The rows whose declared dependencies this deployment satisfies. */
+  registered(opts: RegistryOptions): ToolSpec[];
+  /** The same rows, by id. */
+  registeredNames(opts: RegistryOptions): ToolName[];
+  /** The authored row for a tool. */
+  spec(tool: ToolName): ToolSpec;
+  /** Tool ids this user switched off. */
+  disabledFor(userId: string | undefined): ToolName[];
+  isEnabledFor(userId: string | undefined, tool: ToolName): boolean;
+  /** Switch a tool off or back on for one user. */
+  setEnabled(userId: string, tool: ToolName, enabled: boolean): void;
+  /** Leaf node ids a tool can land on. */
+  outcomes(tool: string): string[];
+  /** The canonical leaf id for a tool. */
+  primaryOutcome(tool: string): string;
+}
+
+/** The process-wide registry: the catalog above, with its per-user opt-outs. */
+export const toolRegistry: ToolRegistry = {
+  specs: Object.values(TOOL_SPECS),
+  isToolName,
+  registered: registeredTools,
+  registeredNames: registeredToolNames,
+  spec: (tool) => TOOL_SPECS[tool],
+  disabledFor: disabledToolsFor,
+  isEnabledFor: isToolEnabledFor,
+  setEnabled: setToolEnabled,
+  outcomes: outcomesFor,
+  primaryOutcome,
+};
