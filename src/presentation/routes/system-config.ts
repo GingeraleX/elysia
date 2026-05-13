@@ -9,6 +9,7 @@ import { t } from "elysia";
 import { logInfo } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 import { resolveWeaviateEndpoints } from "../../infrastructure/weaviate/client-v3";
+import { createConfigStore, type ConfigStore } from "../../shared/config-store";
 
 /**
  * The gRPC endpoint the client will actually dial.
@@ -60,8 +61,15 @@ function withResolvedGrpc<T extends object>(section: string, value: T): T {
 /** The endpoint as the store starts out, so a PATCH response is not misleading. */
 const initialGrpc = resolvedGrpcEndpoint();
 
-// In-memory store for system config (would be persisted to env/DB in production)
-let systemConfig = {
+/**
+ * The configuration a store starts from, read once from the environment.
+ *
+ * This is the seed, not the state. `createSystemConfigStore()` takes a deep
+ * copy, so a PATCH through one store is invisible to the next — a module-level
+ * `let` here meant a write in one test changed what every later test read, and
+ * left a live value living as long as the module rather than the app.
+ */
+const INITIAL_SYSTEM_CONFIG = {
   // Agent Configuration
   agent: {
     description: process.env.AGENT_DESCRIPTION || "You are a helpful AI assistant",
@@ -300,7 +308,20 @@ let systemConfig = {
   },
 };
 
-export const createSystemConfigRoutes = (app: DecoratedApp) => {
+export type SystemConfig = typeof INITIAL_SYSTEM_CONFIG;
+
+/** A store over an independent copy of the environment-derived seed. */
+export function createSystemConfigStore(): ConfigStore<SystemConfig> {
+  return createConfigStore(structuredClone(INITIAL_SYSTEM_CONFIG));
+}
+
+/** The process-wide store: what `/system/config` reads and PATCHes. */
+export const systemConfigStore: ConfigStore<SystemConfig> = createSystemConfigStore();
+
+export const createSystemConfigRoutes = (
+  app: DecoratedApp,
+  store: ConfigStore<SystemConfig> = systemConfigStore,
+) => {
   /**
    * Get system configuration
    * GET /system/config
@@ -309,47 +330,49 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
   const c1 = app.get("/system/config", async () => {
     logInfo(`\n⚙️  FETCHING SYSTEM CONFIGURATION`);
 
+    const config = store.get();
+
     // Return config with sensitive keys masked
     const maskedConfig = {
-      agent: systemConfig.agent,
-      models: systemConfig.models,
+      agent: config.agent,
+      models: config.models,
       weaviate: {
-        ...withResolvedGrpc("weaviate", systemConfig.weaviate),
-        apiKey: systemConfig.weaviate.apiKey ? "***" : null,
+        ...withResolvedGrpc("weaviate", config.weaviate),
+        apiKey: config.weaviate.apiKey ? "***" : null,
       },
       storage: {
-        ...systemConfig.storage,
-        apiKey: systemConfig.storage.apiKey ? "***" : null,
+        ...config.storage,
+        apiKey: config.storage.apiKey ? "***" : null,
       },
-      timeouts: systemConfig.timeouts,
-      logging: systemConfig.logging,
+      timeouts: config.timeouts,
+      logging: config.logging,
       apiKeys: {
-        openaiKey: systemConfig.apiKeys.openaiKey ? "***" : null,
-        anthropicKey: systemConfig.apiKeys.anthropicKey ? "***" : null,
-        huggingfaceKey: systemConfig.apiKeys.huggingfaceKey ? "***" : null,
-        weaviateApiKey: systemConfig.apiKeys.weaviateApiKey ? "***" : null,
-        storageWeaviateApiKey: systemConfig.apiKeys.storageWeaviateApiKey ? "***" : null,
+        openaiKey: config.apiKeys.openaiKey ? "***" : null,
+        anthropicKey: config.apiKeys.anthropicKey ? "***" : null,
+        huggingfaceKey: config.apiKeys.huggingfaceKey ? "***" : null,
+        weaviateApiKey: config.apiKeys.weaviateApiKey ? "***" : null,
+        storageWeaviateApiKey: config.apiKeys.storageWeaviateApiKey ? "***" : null,
         customKeys: {},
       },
       weaviateService: {
-        ...withResolvedGrpc("weaviateService", systemConfig.weaviateService),
-        apiKey: systemConfig.weaviateService.apiKey ? "***" : null,
+        ...withResolvedGrpc("weaviateService", config.weaviateService),
+        apiKey: config.weaviateService.apiKey ? "***" : null,
       },
-      backend: systemConfig.backend,
-      database: systemConfig.database,
+      backend: config.backend,
+      database: config.database,
       auth: {
-        ...systemConfig.auth,
+        ...config.auth,
       },
       embeddings: {
-        ...systemConfig.embeddings,
-        apiKey: systemConfig.embeddings.apiKey ? "***" : null,
+        ...config.embeddings,
+        apiKey: config.embeddings.apiKey ? "***" : null,
       },
-      agents: systemConfig.agents,
-      vectorStore: systemConfig.vectorStore,
-      cache: systemConfig.cache,
-      monitoring: systemConfig.monitoring,
-      uploads: systemConfig.uploads,
-      features: systemConfig.features,
+      agents: config.agents,
+      vectorStore: config.vectorStore,
+      cache: config.cache,
+      monitoring: config.monitoring,
+      uploads: config.uploads,
+      features: config.features,
     };
 
     return {
@@ -369,7 +392,9 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
 
     logInfo(`\n⚙️  FETCHING CONFIG SECTION: ${section}`);
 
-    if (!(section in systemConfig)) {
+    const config = store.get();
+
+    if (!(section in config)) {
       console.warn(`⚠️  Unknown config section: ${section}`);
       set.status = STATUS_BY_CODE.not_found;
       return {
@@ -378,7 +403,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
       };
     }
 
-    let sectionConfig = systemConfig[section as keyof typeof systemConfig];
+    let sectionConfig = config[section as keyof SystemConfig];
 
     // Mask sensitive data for specific sections
     if (section === "apiKeys") {
@@ -436,7 +461,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
 
       logInfo(`\n⚙️  UPDATING CONFIG SECTION: ${section}`);
 
-      if (!(section in systemConfig)) {
+      if (!(section in store.get())) {
         console.warn(`⚠️  Unknown config section: ${section}`);
         set.status = STATUS_BY_CODE.not_found;
         return {
@@ -448,29 +473,33 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
       try {
         // Validate API keys section
         if (section === "apiKeys") {
-          // Merge custom keys if provided
-          if (updates.customKeys && typeof updates.customKeys === "object") {
-            systemConfig.apiKeys.customKeys = {
-              ...systemConfig.apiKeys.customKeys,
-              ...updates.customKeys,
-            };
-            delete updates.customKeys;
-          }
-          // Update standard API keys
-          Object.keys(updates).forEach((key) => {
-            if (key in systemConfig.apiKeys) {
-              (systemConfig.apiKeys as Record<string, unknown>)[key] = updates[key];
+          store.update((current) => {
+            const apiKeys = { ...current.apiKeys };
+            // Merge custom keys if provided
+            if (updates.customKeys && typeof updates.customKeys === "object") {
+              apiKeys.customKeys = {
+                ...apiKeys.customKeys,
+                ...updates.customKeys,
+              };
+              delete updates.customKeys;
             }
+            // Update standard API keys
+            for (const key of Object.keys(updates)) {
+              if (key in apiKeys) {
+                (apiKeys as Record<string, unknown>)[key] = updates[key];
+              }
+            }
+            return { ...current, apiKeys };
           });
         } else {
           // Update the config
-          systemConfig = {
-            ...systemConfig,
+          store.update((current) => ({
+            ...current,
             [section]: {
-              ...systemConfig[section as keyof typeof systemConfig],
+              ...current[section as keyof SystemConfig],
               ...updates,
             },
-          };
+          }));
         }
 
         logInfo(`✅ Config section updated: ${section}`);
@@ -478,7 +507,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
         return {
           success: true,
           section,
-          config: withResolvedGrpc(section, systemConfig[section as keyof typeof systemConfig]),
+          config: withResolvedGrpc(section, store.get()[section as keyof SystemConfig]),
           message: `${section} configuration updated successfully`,
         };
       } catch (error) {
@@ -504,6 +533,8 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
   const c4 = c3.post("/system/config/validate", async () => {
     logInfo(`\n✅ VALIDATING SYSTEM CONFIGURATION`);
 
+    const config = store.get();
+
     const validationResults = {
       weaviate: { healthy: false, message: "" },
       database: { healthy: false, message: "" },
@@ -512,7 +543,7 @@ export const createSystemConfigRoutes = (app: DecoratedApp) => {
 
     // Test Weaviate connectivity
     try {
-      const response = await fetch(`${systemConfig.weaviate.url}/v1/.well-known/ready`);
+      const response = await fetch(`${config.weaviate.url}/v1/.well-known/ready`);
       validationResults.weaviate = {
         healthy: response.ok,
         message: response.ok ? "Weaviate connected" : "Weaviate unhealthy",

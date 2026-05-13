@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createBase } from "../../src/app/base";
-import { createSystemConfigRoutes } from "../../src/presentation/routes/system-config";
+import {
+  createSystemConfigRoutes,
+  createSystemConfigStore,
+  type SystemConfig,
+} from "../../src/presentation/routes/system-config";
+import type { ConfigStore } from "../../src/shared/config-store";
 
 /**
  * The diagnostics page must report the endpoint the client dials.
@@ -12,6 +17,9 @@ import { createSystemConfigRoutes } from "../../src/presentation/routes/system-c
  * asks `resolveWeaviateEndpoints()`, the same function `connectWeaviateV3()` uses,
  * and `WEAVIATE_GRPC_URL` is set below to a third, deliberately wrong value so a
  * regression that consults it again fails here instead of in production.
+ *
+ * Each test gets its own store. The route module used to be the store, so a
+ * PATCH here changed what every later test in the process read.
  */
 
 const SECRET = "system-config-test-secret-at-least-32-x";
@@ -26,7 +34,11 @@ interface GrpcReport {
 // No return annotation: the factory hands back a chained Elysia whose type cannot be
 // re-annotated as `DecoratedApp` (two nominal instances of the same name), so both
 // sides are left to infer from the same module instance.
-const mount = () => createSystemConfigRoutes(createBase(SECRET));
+/** The store this test owns; recreated before each case. */
+let store: ConfigStore<SystemConfig> = createSystemConfigStore();
+
+const mount = (given: ConfigStore<SystemConfig> = store) =>
+  createSystemConfigRoutes(createBase(SECRET), given);
 
 const get = async (path: string): Promise<Response> =>
   mount().handle(new Request(`http://test.local${path}`, { method: "GET" }));
@@ -43,6 +55,7 @@ const patch = async (path: string, body: unknown): Promise<Response> =>
 const saved = { ...process.env };
 
 beforeEach(() => {
+  store = createSystemConfigStore();
   process.env.WEAVIATE_URL = "http://weaviate.internal:8080";
   process.env.WEAVIATE_GRPC_HOST = "grpc.internal";
   process.env.WEAVIATE_GRPC_PORT = "50061";
@@ -106,5 +119,29 @@ describe("GET /system/config — the reported gRPC endpoint", () => {
     const reread = await get("/system/config/weaviate");
     const again = (await reread.json()) as { config: GrpcReport };
     expect(again.config.grpcUrl).toBe("grpc.internal:50061");
+  });
+});
+
+describe("the config store", () => {
+  it("should keep a PATCH inside the store it was given", async () => {
+    const patched = await patch("/system/config/weaviate", {
+      url: "http://patched.example:9999",
+    });
+    expect(patched.status).toBe(200);
+    const written = (await patched.json()) as { config?: { url?: string } };
+    expect(written.config?.url).toBe("http://patched.example:9999");
+
+    const here = (await (await get("/system/config/weaviate")).json()) as {
+      config: { url?: string };
+    };
+    expect(here.config.url).toBe("http://patched.example:9999");
+
+    // A second store starts from the seed: the write did not escape the route
+    // module into every other caller in the process.
+    const other = await mount(createSystemConfigStore()).handle(
+      new Request("http://test.local/system/config/weaviate", { method: "GET" }),
+    );
+    const there = (await other.json()) as { config: { url?: string } };
+    expect(there.config.url).not.toBe("http://patched.example:9999");
   });
 });
