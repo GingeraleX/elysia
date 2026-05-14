@@ -170,28 +170,38 @@ export function registeredToolNames(opts: RegistryOptions): ToolName[] {
 /**
  * Per-user opt-outs, set through POST /tools/:user_id/remove.
  *
- * In-memory by design: this mirrors the reference `add_tool`/`remove_tool` API
- * surface and is intentionally restart-scoped, since the persisted source of
- * truth for a tenant's capabilities is its collections + deployment config.
+ * Restart-scoped by design: this mirrors the reference `add_tool`/`remove_tool`
+ * API surface, and the persisted source of truth for a tenant's capabilities is
+ * its collections and deployment config.
+ *
+ * It is a store rather than a module-level Map so the opt-outs live with the
+ * registry that holds them: a process has one, a test or a narrowed deployment
+ * builds its own instead of switching tools off for every other caller in the
+ * process and switching them back on in a `finally`.
  */
-const disabledByUser = new Map<string, Set<ToolName>>();
-
-export function setToolEnabled(userId: string, tool: ToolName, enabled: boolean): void {
-  if (!userId) return;
-  const disabled = disabledByUser.get(userId) ?? new Set<ToolName>();
-  if (enabled) disabled.delete(tool);
-  else disabled.add(tool);
-  if (disabled.size === 0) disabledByUser.delete(userId);
-  else disabledByUser.set(userId, disabled);
+export interface ToolOptOuts {
+  setEnabled(userId: string, tool: ToolName, enabled: boolean): void;
+  disabledFor(userId: string | undefined): ToolName[];
+  isEnabledFor(userId: string | undefined, tool: ToolName): boolean;
 }
 
-export function disabledToolsFor(userId: string | undefined): ToolName[] {
-  if (!userId) return [];
-  return [...(disabledByUser.get(userId) ?? [])];
-}
-
-export function isToolEnabledFor(userId: string | undefined, tool: ToolName): boolean {
-  return !disabledToolsFor(userId).includes(tool);
+/** A fresh, empty store, held for as long as the object is. */
+export function inMemoryToolOptOuts(): ToolOptOuts {
+  const disabledByUser = new Map<string, Set<ToolName>>();
+  const disabledFor = (userId: string | undefined): ToolName[] =>
+    userId ? [...(disabledByUser.get(userId) ?? [])] : [];
+  return {
+    setEnabled: (userId, tool, enabled) => {
+      if (!userId) return;
+      const disabled = disabledByUser.get(userId) ?? new Set<ToolName>();
+      if (enabled) disabled.delete(tool);
+      else disabled.add(tool);
+      if (disabled.size === 0) disabledByUser.delete(userId);
+      else disabledByUser.set(userId, disabled);
+    },
+    disabledFor,
+    isEnabledFor: (userId, tool) => !disabledFor(userId).includes(tool),
+  };
 }
 
 /** Leaf node ids a tool can land on — used to reconstruct the flow view. */
@@ -209,17 +219,19 @@ export function primaryOutcome(tool: string): string {
  * The registry as a port.
  *
  * Everything above is the implementation: one catalog, and the functions that
- * read it and hold the per-user opt-outs. This interface is the contract the
- * request path depends on instead, so a turn can be handed a different
- * registry — a test catalog with a seventh tool, a tenant-scoped subset —
- * without a module mock that replaces the file for every other test in the
- * process, which is the failure mode `--isolate` exists to contain.
+ * read it. This interface is the contract the request path depends on instead,
+ * so a turn can be handed a different registry — a subset of the tools, its own
+ * opt-out store — without a module mock that replaces the file for every other
+ * test in the process, which is the failure mode `--isolate` exists to contain.
  *
  * The methods mirror the free functions deliberately: the default instance
- * delegates to them rather than re-implementing them, so there is one
- * behaviour to keep correct and no chance of the two drifting.
+ * delegates to them rather than re-implementing them, so there is one behaviour
+ * to keep correct and no chance of the two drifting. The three opt-out methods
+ * are the exception and go the other way — they come from `ToolOptOuts`, which
+ * is the stateful part, and the free functions delegate *to* the default
+ * registry rather than to a second copy of the same Map.
  */
-export interface ToolRegistry {
+export interface ToolRegistry extends ToolOptOuts {
   /** Every tool the catalog knows, registered here or not. */
   readonly specs: readonly ToolSpec[];
   /** Runtime narrowing for ids that cross a boundary. */
@@ -230,27 +242,55 @@ export interface ToolRegistry {
   registeredNames(opts: RegistryOptions): ToolName[];
   /** The authored row for a tool. */
   spec(tool: ToolName): ToolSpec;
-  /** Tool ids this user switched off. */
-  disabledFor(userId: string | undefined): ToolName[];
-  isEnabledFor(userId: string | undefined, tool: ToolName): boolean;
-  /** Switch a tool off or back on for one user. */
-  setEnabled(userId: string, tool: ToolName, enabled: boolean): void;
   /** Leaf node ids a tool can land on. */
   outcomes(tool: string): string[];
   /** The canonical leaf id for a tool. */
   primaryOutcome(tool: string): string;
 }
 
+/**
+ * A registry over the catalog above, owning the given opt-outs.
+ *
+ * `specs`, `isToolName` and `spec` are not parameterised: the catalog is the
+ * union the whole backend is typed against, and a registry that invented a row
+ * would be promising a tool no handler could run. Injection narrows (through
+ * `registered` and the opt-outs); it does not extend.
+ */
+export function createToolRegistry(opts: { optOuts?: ToolOptOuts } = {}): ToolRegistry {
+  const optOuts = opts.optOuts ?? inMemoryToolOptOuts();
+  return {
+    specs: Object.values(TOOL_SPECS),
+    isToolName,
+    registered: registeredTools,
+    registeredNames: registeredToolNames,
+    spec: (tool) => TOOL_SPECS[tool],
+    outcomes: outcomesFor,
+    primaryOutcome,
+    setEnabled: optOuts.setEnabled,
+    disabledFor: optOuts.disabledFor,
+    isEnabledFor: optOuts.isEnabledFor,
+  };
+}
+
 /** The process-wide registry: the catalog above, with its per-user opt-outs. */
-export const toolRegistry: ToolRegistry = {
-  specs: Object.values(TOOL_SPECS),
-  isToolName,
-  registered: registeredTools,
-  registeredNames: registeredToolNames,
-  spec: (tool) => TOOL_SPECS[tool],
-  disabledFor: disabledToolsFor,
-  isEnabledFor: isToolEnabledFor,
-  setEnabled: setToolEnabled,
-  outcomes: outcomesFor,
-  primaryOutcome,
-};
+export const toolRegistry: ToolRegistry = createToolRegistry();
+
+// The REST routes manage opt-outs by user id and hold no registry of their own,
+// so they keep the three free functions. They are the same store the default
+// registry reads — one process, one answer — routed through it rather than
+// reaching for a second Map.
+
+/** Switch a tool off or back on for one user. */
+export function setToolEnabled(userId: string, tool: ToolName, enabled: boolean): void {
+  toolRegistry.setEnabled(userId, tool, enabled);
+}
+
+/** The tools this user switched off. */
+export function disabledToolsFor(userId: string | undefined): ToolName[] {
+  return toolRegistry.disabledFor(userId);
+}
+
+/** Whether this user still has a tool. */
+export function isToolEnabledFor(userId: string | undefined, tool: ToolName): boolean {
+  return toolRegistry.isEnabledFor(userId, tool);
+}

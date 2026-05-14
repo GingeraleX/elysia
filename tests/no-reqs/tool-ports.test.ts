@@ -17,6 +17,7 @@ import {
 } from "../../src/domain/graph/graph-model";
 import {
   TOOL_SPECS,
+  createToolRegistry,
   registeredToolNames,
   setToolEnabled,
   toolRegistry,
@@ -67,12 +68,26 @@ describe("ToolRegistry — the default instance", () => {
   });
 
   it("should read back an opt-out written through it", () => {
-    const userId = "test-ports-user";
+    const registry = createToolRegistry();
+    registry.setEnabled("u", "visualize", false);
+    expect(registry.disabledFor("u")).toEqual(["visualize"]);
+    expect(registry.isEnabledFor("u", "visualize")).toBe(false);
+    expect(registry.isEnabledFor("u", "query")).toBe(true);
+  });
+
+  it("should keep two registries independent, and the free helpers on the default one", () => {
+    // The opt-out store belongs to the registry: one built for a test says
+    // nothing about the process-wide one.
+    const mine = createToolRegistry();
+    mine.setEnabled("u", "query", false);
+    expect(toolRegistry.isEnabledFor("u", "query")).toBe(true);
+
+    // The REST routes still hold no registry, so their helpers write to the
+    // default one — the single answer the whole process shares.
+    const userId = "test-ports-shared-user";
     try {
-      toolRegistry.setEnabled(userId, "visualize", false);
+      setToolEnabled(userId, "visualize", false);
       expect(toolRegistry.disabledFor(userId)).toEqual(["visualize"]);
-      expect(toolRegistry.isEnabledFor(userId, "visualize")).toBe(false);
-      expect(toolRegistry.isEnabledFor(userId, "query")).toBe(true);
     } finally {
       setToolEnabled(userId, "visualize", true);
     }

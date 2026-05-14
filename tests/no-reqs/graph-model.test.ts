@@ -16,7 +16,7 @@ import {
   leafLabel,
   reasoningText,
 } from "../../src/domain/graph/graph-model";
-import { setToolEnabled } from "../../src/domain/graph/tool-registry";
+import { createToolRegistry } from "../../src/domain/graph/tool-registry";
 import { defined } from "../support/narrow";
 
 const ALL = { hasCollections: true, webSearch: true };
@@ -72,16 +72,19 @@ describe("graphModel.buildAvailableGraph — completeness", () => {
   });
 
   it("hides a tool the user disabled so the graph matches what the router can pick", () => {
-    const userId = "test-graph-user";
-    setToolEnabled(userId, "web_search", false);
-    try {
-      const g = buildAvailableGraph({ ...ALL, userId }, "en");
-      expect(g.nodes.web_search).toBeUndefined();
-      expect(g.nodes.web_search_text_response).toBeUndefined();
-      expect(g.edges).not.toContainEqual(["root", "web_search"]);
-    } finally {
-      setToolEnabled(userId, "web_search", true);
-    }
+    // The opt-outs live with the registry, so this test owns them instead of
+    // switching web_search off for every other test in the process.
+    const registry = createToolRegistry();
+    const userId = "graph-user";
+    registry.setEnabled(userId, "web_search", false);
+
+    const g = buildAvailableGraph({ ...ALL, userId }, "en", registry);
+
+    expect(g.nodes.web_search).toBeUndefined();
+    expect(g.nodes.web_search_text_response).toBeUndefined();
+    expect(g.edges).not.toContainEqual(["root", "web_search"]);
+    // …and the process-wide registry never saw it.
+    expect(buildAvailableGraph({ ...ALL, userId }, "en").nodes.web_search).toBeDefined();
   });
 });
 
