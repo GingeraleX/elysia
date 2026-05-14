@@ -12,11 +12,8 @@ import type { ClientPort, CollectionMetadataPort, TenantPort } from "../route-de
 import { toWeaviateClassName } from "../../../application/collections/collection-name-utils";
 import { logInfo } from "../../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../../http/errors";
-import {
-  denialResponse,
-  resolveCallerScope,
-  scopeDepsFor,
-} from "../../../application/tenancy/caller-scope";
+import { denialResponse } from "../../http/denial";
+import { resolveCallerScope, scopeDepsFor } from "../../../application/tenancy/caller-scope";
 import { resolveDisplayTypes } from "../../../domain/display/display-types";
 import { ingestionManager, type IngestionPort } from "./ingestion";
 import { buildImportMetadata, type EmbedderConfig } from "./metadata";

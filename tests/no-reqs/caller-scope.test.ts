@@ -10,11 +10,11 @@
 
 import { describe, it, expect } from "bun:test";
 import {
-  denialStatus,
   resolveCallerScope,
   type ScopeDeps,
   type ScopeUserRow,
 } from "../../src/application/tenancy/caller-scope";
+import { denialStatus } from "../../src/presentation/http/denial";
 import type { JWTPayload } from "../../src/presentation/middleware/tenancy";
 
 const SHOWCASE = "tenant-showcase";
@@ -87,7 +87,7 @@ describe("resolveCallerScope — unauthenticated callers", () => {
     // The named id belongs to a real member of tenant A. A guest naming it must
     // be refused outright, not quietly served tenant A.
     const result = await resolveCallerScope({ claimedUserId: "user-a" }, deps());
-    expect(result).toMatchObject({ ok: false, status: 403, denial: "tenant_mismatch" });
+    expect(result).toMatchObject({ ok: false, denial: "tenant_mismatch" });
   });
 
   it("refuses a guest naming an account even for a read", async () => {
@@ -119,7 +119,7 @@ describe("resolveCallerScope — authentication", () => {
       { authorization: "Bearer forged", claimedUserId: "user-a" },
       deps({ tokenPayload: () => null }),
     );
-    expect(result).toMatchObject({ ok: false, status: 401, denial: "unauthenticated" });
+    expect(result).toMatchObject({ ok: false, denial: "unauthenticated" });
   });
 
   it("rejects a valid token whose account no longer exists", async () => {
@@ -127,7 +127,7 @@ describe("resolveCallerScope — authentication", () => {
       { authorization: "Bearer gone" },
       deps({ tokenPayload: () => ({ userId: "deleted-user" }) }),
     );
-    expect(result).toMatchObject({ ok: false, status: 401, denial: "unauthenticated" });
+    expect(result).toMatchObject({ ok: false, denial: "unauthenticated" });
   });
 
   it("resolves the caller's own tenant", async () => {
@@ -167,7 +167,7 @@ describe("resolveCallerScope — cross-tenant attempts", () => {
       { authorization: "Bearer user-a", claimedUserId: "user-b" },
       deps(),
     );
-    expect(result).toMatchObject({ ok: false, status: 403, denial: "tenant_mismatch" });
+    expect(result).toMatchObject({ ok: false, denial: "tenant_mismatch" });
   });
 
   it("refuses a forged OWNER claim when the row says MEMBER", async () => {
@@ -176,7 +176,7 @@ describe("resolveCallerScope — cross-tenant attempts", () => {
       { authorization: "Bearer user-a", claimedUserId: "user-b" },
       deps({ tokenPayload: () => ({ userId: "user-a", role: "OWNER" }) }),
     );
-    expect(result).toMatchObject({ ok: false, status: 403, denial: "tenant_mismatch" });
+    expect(result).toMatchObject({ ok: false, denial: "tenant_mismatch" });
   });
 
   it("lets a real OWNER act on another user, in that user's tenant", async () => {
@@ -209,7 +209,7 @@ describe("resolveCallerScope — write approval", () => {
       { authorization: "Bearer user-a", action: "write" },
       deps({ users: [pending] }),
     );
-    expect(result).toMatchObject({ ok: false, status: 403, denial: "forbidden" });
+    expect(result).toMatchObject({ ok: false, denial: "forbidden" });
   });
 
   it("lets a PENDING account read", async () => {

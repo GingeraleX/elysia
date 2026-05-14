@@ -1,5 +1,4 @@
 import { extractToken, verifyToken, type JWTPayload } from "../../presentation/middleware/tenancy";
-import { STATUS_BY_CODE } from "../../presentation/http/errors";
 import type { WeaviateService } from "../../infrastructure/weaviate/service";
 import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
 
@@ -34,6 +33,10 @@ import { accounts } from "../../infrastructure/persistence/repositories/account-
  *
  * The tenant of a resolved scope is `null` when it cannot be resolved. Routes
  * must treat that as "show nothing", never as "show everything".
+ *
+ * A denial is a reason, not a status: `presentation/http/denial.ts` owns the
+ * number and the response body, so this module never decides what an HTTP
+ * answer looks like.
  */
 
 export type ScopeDenial = "unauthenticated" | "tenant_mismatch" | "forbidden";
@@ -52,8 +55,7 @@ export interface CallerScope {
   isOwner: boolean;
 }
 
-export type ScopeResult =
-  { ok: true; scope: CallerScope } | { ok: false; status: 401 | 403; denial: ScopeDenial };
+export type ScopeResult = { ok: true; scope: CallerScope } | { ok: false; denial: ScopeDenial };
 
 export interface ScopeUserRow {
   id: string;
@@ -77,12 +79,7 @@ export interface ScopeInput {
   action?: "read" | "write";
 }
 
-/** HTTP status for a denial, so every route answers the same way. */
-export function denialStatus(denial: ScopeDenial): 401 | 403 {
-  // Same table the HTTP layer uses: a denial is not a local decision.
-  return denial === "unauthenticated" ? STATUS_BY_CODE.unauthorized : STATUS_BY_CODE.forbidden;
-}
-
+/** Resolve who is calling, and why not when the answer is no. */
 export async function resolveCallerScope(input: ScopeInput, deps: ScopeDeps): Promise<ScopeResult> {
   const claimed = (input.claimedUserId ?? "").trim();
   const token = extractToken(input.authorization);
@@ -96,7 +93,7 @@ export async function resolveCallerScope(input: ScopeInput, deps: ScopeDeps): Pr
     if (claimed) {
       const namedAccount = await deps.findUser(claimed).catch(() => null);
       if (namedAccount) {
-        return { ok: false, status: 403, denial: "tenant_mismatch" };
+        return { ok: false, denial: "tenant_mismatch" };
       }
     }
     const tenantId = await deps.showcaseTenantId().catch(() => null);
@@ -116,13 +113,13 @@ export async function resolveCallerScope(input: ScopeInput, deps: ScopeDeps): Pr
 
   const payload = await deps.verify(token);
   if (!payload?.userId) {
-    return { ok: false, status: 401, denial: "unauthenticated" };
+    return { ok: false, denial: "unauthenticated" };
   }
 
   const user = await deps.findUser(payload.userId);
   if (!user) {
     // A token for an account that no longer exists authorizes nothing.
-    return { ok: false, status: 401, denial: "unauthenticated" };
+    return { ok: false, denial: "unauthenticated" };
   }
 
   const role = String(user.role ?? "").toUpperCase();
@@ -130,11 +127,11 @@ export async function resolveCallerScope(input: ScopeInput, deps: ScopeDeps): Pr
   const isOwner = role === "OWNER";
 
   if (claimed && claimed !== user.id && !isOwner) {
-    return { ok: false, status: 403, denial: "tenant_mismatch" };
+    return { ok: false, denial: "tenant_mismatch" };
   }
 
   if (input.action === "write" && status !== "APPROVED" && !isOwner) {
-    return { ok: false, status: 403, denial: "forbidden" };
+    return { ok: false, denial: "forbidden" };
   }
 
   const userId = claimed || user.id;
@@ -168,12 +165,4 @@ export function scopeDepsFor(deps: ScopeTenantPort): ScopeDeps {
     resolveTenantForUser: (id) => deps.resolveTenantForUser(id),
     showcaseTenantId: () => deps.getShowcaseTenantId(),
   };
-}
-
-/** The shape every denied route returns, so the client can branch on `error`. */
-export function denialResponse(denial: ScopeDenial, message = "Not allowed"): Response {
-  return Response.json(
-    { error: denial, message },
-    { status: denialStatus(denial), headers: { "Cache-Control": "no-store" } },
-  );
 }

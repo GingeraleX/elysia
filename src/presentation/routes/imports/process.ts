@@ -9,11 +9,8 @@ import type { DecoratedApp } from "../../../app/base";
 import type { TenantPort } from "../route-deps";
 import { logInfo } from "../../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../../http/errors";
-import {
-  denialResponse,
-  resolveCallerScope,
-  scopeDepsFor,
-} from "../../../application/tenancy/caller-scope";
+import { denialResponse } from "../../http/denial";
+import { resolveCallerScope, scopeDepsFor } from "../../../application/tenancy/caller-scope";
 
 export default function createImportProcessRoutes(app: DecoratedApp, weaviateService: TenantPort) {
   return (
