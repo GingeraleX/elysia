@@ -80,7 +80,7 @@ export async function extractPages(opts: {
         file.mime_type,
         file.filename,
         resolvedContext,
-        mode as ProcessingMode,
+        mode,
         googleApiKey,
         settingsWithStack, // ← was: tenantSettings (STACK_MODE was computed but never passed)
       );

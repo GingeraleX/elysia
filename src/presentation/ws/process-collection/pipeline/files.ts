@@ -47,7 +47,7 @@ export async function preprocessFiles(
   const expandedFiles: Array<{ filename: string; content_b64: string; mime_type: string }> = [];
   for (const rawFile of files) {
     try {
-      const expanded = await preprocessFile(rawFile, mode as "cloud" | "local");
+      const expanded = await preprocessFile(rawFile, mode);
       expandedFiles.push(...expanded);
     } catch (ppErr) {
       console.warn(

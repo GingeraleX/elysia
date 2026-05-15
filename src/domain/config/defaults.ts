@@ -9,6 +9,7 @@
  */
 
 import type { BackendConfig, FrontendConfig, Settings } from "@enviria/contracts";
+import { isProcessingMode } from "../inference/model-catalog/modes";
 
 export type { BackendConfig, FrontendConfig, Settings };
 
@@ -42,7 +43,11 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
     LOCAL_EMBED_MODEL: process.env.LOCAL_EMBED_MODEL || "Xenova/all-MiniLM-L6-v2",
     CLOUD_OCR_MODEL: process.env.CLOUD_OCR_MODEL || null, // null = use CLOUD_COMPLEX_MODEL
     LOCAL_OCR_MODEL: process.env.LOCAL_OCR_MODEL || null, // null = use LOCAL_COMPLEX_MODEL
-    PROCESSING_MODE: (process.env.PROCESSING_MODE as "cloud" | "local") || "cloud",
+    // Narrowed, not asserted: a misconfigured PROCESSING_MODE used to survive
+    // the cast and reach the provider resolution as a third, unknown mode.
+    PROCESSING_MODE: isProcessingMode(process.env.PROCESSING_MODE)
+      ? process.env.PROCESSING_MODE
+      : "cloud",
     WCD_URL: process.env.WCD_URL || process.env.WEAVIATE_URL || "",
     WCD_API_KEY: process.env.WCD_API_KEY || process.env.WEAVIATE_API_KEY || "",
     WEAVIATE_IS_LOCAL:

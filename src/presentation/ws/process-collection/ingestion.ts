@@ -209,7 +209,7 @@ export async function runFileIngestion(ctx: IngestContext): Promise<void> {
           await analyseCollection({
             weaviateService,
             collectionName: collection_name,
-            mode: mode as ProcessingMode,
+            mode,
             settings: tenantSettings,
             send: (msg: object) => {
               // Progress from analysis goes to console only — WS may already be closed

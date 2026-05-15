@@ -82,4 +82,23 @@ describe("config defaults vs the shared contract", () => {
     expect(settings.LOCAL_GPU_MEM_GB).toBe(16);
     expect(settings.LOCAL_FLASH_CTX).toBe(8192);
   });
+
+  it("should refuse a PROCESSING_MODE the build does not have", () => {
+    const saved = process.env.PROCESSING_MODE;
+    try {
+      // The cast this replaces returned the env string verbatim, so a typo
+      // became a third mode that matched no provider branch downstream.
+      process.env.PROCESSING_MODE = "hybrid";
+      expect(defaultSettings().PROCESSING_MODE).toBe("cloud");
+
+      process.env.PROCESSING_MODE = "local";
+      expect(defaultSettings().PROCESSING_MODE).toBe("local");
+
+      delete process.env.PROCESSING_MODE;
+      expect(defaultSettings().PROCESSING_MODE).toBe("cloud");
+    } finally {
+      if (saved === undefined) delete process.env.PROCESSING_MODE;
+      else process.env.PROCESSING_MODE = saved;
+    }
+  });
 });

@@ -3,6 +3,7 @@ import {
   buildBatchObjects,
   cleanSourceFilename,
   countAcceptedObjects,
+  frameProcessingMode,
   isVisionPage,
   mergeCollectionMetadata,
   pageProgressLabel,
@@ -223,6 +224,27 @@ describe("mergeCollectionMetadata", () => {
     const { metadata, recordCount } = mergeCollectionMetadata({}, ["a.pdf"], 4, now);
     expect(metadata.source_files).toEqual(["a.pdf"]);
     expect(recordCount).toBe(4);
+  });
+});
+
+describe("frameProcessingMode", () => {
+  it("keeps a mode the build has", () => {
+    expect(frameProcessingMode({ mode: "local" })).toBe("local");
+    expect(frameProcessingMode({ mode: "cloud" })).toBe("cloud");
+  });
+
+  it("falls back to cloud when the frame names nothing", () => {
+    expect(frameProcessingMode({})).toBe("cloud");
+    expect(frameProcessingMode({ mode: undefined })).toBe("cloud");
+    expect(frameProcessingMode({ mode: "" })).toBe("cloud");
+  });
+
+  it("refuses an unknown mode instead of passing it through", () => {
+    // The cast this replaces let "hybrid" reach the provider resolution, where
+    // it matched no branch; the frame now gets the documented default.
+    expect(frameProcessingMode({ mode: "hybrid" })).toBe("cloud");
+    expect(frameProcessingMode({ mode: 42 })).toBe("cloud");
+    expect(frameProcessingMode({ mode: { name: "local" } })).toBe("cloud");
   });
 });
 

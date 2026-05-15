@@ -16,11 +16,10 @@ import type {
 } from "../../routes/route-deps";
 import { detectLocale, getMessages } from "../../../domain/locales";
 import { accounts } from "../../../infrastructure/persistence/repositories/account-repository";
-import type { ProcessingMode } from "../../../domain/inference/model-registry";
 import { plog } from "../../../shared/pipeline-logger";
 import type { RuntimeState } from "../../../infrastructure/inference/runtime/runtime-state";
 import { runCollectionAnalysis } from "./analysis";
-import { parseInboundMessage } from "./frames";
+import { frameProcessingMode, parseInboundMessage } from "./frames";
 import { runFileIngestion } from "./ingestion";
 
 /** Everything the socket needs, in the same shape the registry hands over. */
@@ -83,18 +82,21 @@ export async function handleProcessCollectionMessage(
   // Keep backward compatibility with the old file ingestion caller.
   if (data?.type === "start" && Array.isArray(data?.files) && data.files.length > 0) {
     const {
-      mode = "cloud",
       collection_name: raw_collection_name,
       context = "General",
       files = [],
       user_id: ingest_user_id,
     } = data as {
-      mode?: ProcessingMode;
       collection_name?: string;
       context?: string;
       user_id?: string;
       files?: Array<{ filename: string; content_b64: string; mime_type: string }>;
     };
+
+    // The frame carries `mode` as unknown. Narrowing it is what makes the
+    // value downstream true: the previous cast let any string through, and an
+    // unknown mode fell out of every provider branch.
+    const mode = frameProcessingMode(data);
 
     await runFileIngestion({
       send,
@@ -126,7 +128,7 @@ export async function handleProcessCollectionMessage(
     weaviateService,
     collectionName: collection_name,
     userId: analysis_user_id,
-    mode: (data?.mode as ProcessingMode) || "cloud",
+    mode: frameProcessingMode(data),
     send,
   });
 }

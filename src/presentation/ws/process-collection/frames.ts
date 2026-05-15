@@ -5,6 +5,7 @@
  * handler stay a coordinator.
  */
 import type { ProcessingMode } from "../../../domain/inference/model-registry";
+import { isProcessingMode } from "../../../domain/inference/model-registry";
 import type { ExtractedRecord } from "../../../application/ingestion/ingestion-engine";
 import type { WsInbound } from "../query-handler";
 
@@ -17,6 +18,18 @@ export interface WeaviateBatchObject {
 
 /** A frame decoder that reports failure instead of throwing at the socket. */
 export type DecodedMessage = { ok: true; data: WsInbound } | { ok: false };
+
+/**
+ * The processing mode a frame asks for.
+ *
+ * `mode` arrives as unknown like every other field, and both dispatch paths
+ * need it. A frame that names nothing, or names a mode this build does not
+ * have, gets the cloud default — the answer the old cast produced for a missing
+ * field, without letting an unknown string reach the provider resolution.
+ */
+export function frameProcessingMode(data: WsInbound): ProcessingMode {
+  return isProcessingMode(data.mode) ? data.mode : "cloud";
+}
 
 /**
  * The client may send a JSON string or an already-decoded value (Bun hands
