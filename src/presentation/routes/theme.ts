@@ -1,9 +1,25 @@
 /**
  * Theme Routes — /settings/theme/*
  *
- * All data routes require a valid JWT; tenantId is extracted from the verified token.
- * The public GET /settings/theme/active endpoint returns only white-label fields for
- * unauthenticated callers (login/landing page use-case).
+ * Two audiences, two rules.
+ *
+ *   - The public paths (`GET /public/branding`, and `GET /settings/theme/active`
+ *     for a caller with no session) answer without a credential. That is the
+ *     whole point of white labelling: a visitor of any role, signed in or not,
+ *     lands on the theme the operator picked for the domain they typed.
+ *   - Everything else is tenant-scoped. Identity and role come from
+ *     `resolveCallerScope` — the verified bearer token plus the PostgreSQL row —
+ *     never from the token's own claims, and never from a `:user_id` in a path.
+ *
+ * A theme id is not a permission either: it addresses a row in a shared class,
+ * so the service refuses to mutate a row that belongs to another tenant and the
+ * answer here is "not found", the same as a name-addressed collection read.
+ *
+ * This file used to decode the token payload itself, with
+ * `Buffer.from(payload, "base64")`, and trust `tenantId` and `role` out of it.
+ * No signature was checked, so a forged token could list, rewrite or delete
+ * another tenant's branding — including the domain that decides which theme
+ * every visitor sees.
  *
  * Public (no-auth) branding endpoint:
  *   GET /public/branding   — resolves domain → white-label config
@@ -14,40 +30,93 @@ import { t } from "elysia";
 import { ThemeService, normaliseDomain } from "../../application/theme/theme-service";
 import type { ClientPort, TenantPort } from "./route-deps";
 import { STATUS_BY_CODE, SUCCESS_STATUS } from "../http/errors";
+import { denialResponse } from "../http/denial";
+import {
+  isTenantAdmin,
+  resolveCallerScope,
+  scopeDepsFor,
+  type CallerScope,
+  type ScopeResult,
+  type ScopeTenantPort,
+} from "../../application/tenancy/caller-scope";
 
-function getTenantIdFromJwt(headers: Record<string, string | undefined>): string | null {
-  const auth = headers["authorization"] ?? headers["Authorization"] ?? "";
-  const token = auth.replace(/^Bearer\s+/i, "");
-  if (!token) return null;
+/**
+ * A gate's answer: the scope to act with, or the response that refuses.
+ *
+ * The denial body and status are `presentation/http/denial.ts`'s business, so
+ * every route group answers the same way for the same reason.
+ */
+type Gate<Scoped> = { ok: true; scope: Scoped } | { ok: false; response: Response };
 
-  try {
-    const [, payloadB64] = token.split(".");
-    if (!payloadB64) return null;
-    const decoded = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
-    return decoded?.tenantId ?? null;
-  } catch {
-    return null;
-  }
+/** An administrator always resolved to a tenant; the type says so at the use site. */
+type AdminScope = CallerScope & { tenantId: string };
+
+async function resolve(
+  authorization: string | undefined,
+  service: ScopeTenantPort,
+  action: "read" | "write",
+): Promise<ScopeResult> {
+  return resolveCallerScope({ authorization, action }, scopeDepsFor(service));
 }
 
-function getRoleFromJwt(headers: Record<string, string | undefined>): string | null {
-  const auth = headers["authorization"] ?? headers["Authorization"] ?? "";
-  const token = auth.replace(/^Bearer\s+/i, "");
-  if (!token) return null;
-
-  try {
-    const [, payloadB64] = token.split(".");
-    if (!payloadB64) return null;
-    const decoded = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
-    return decoded?.role ?? null;
-  } catch {
-    return null;
-  }
+/** Any caller, guests included — what the public theming path needs. */
+async function anyCaller(
+  authorization: string | undefined,
+  service: ScopeTenantPort,
+): Promise<Gate<CallerScope>> {
+  const resolved = await resolve(authorization, service, "read");
+  return resolved.ok
+    ? { ok: true, scope: resolved.scope }
+    : { ok: false, response: denialResponse(resolved.denial) };
 }
 
-function isAdmin(headers: Record<string, string | undefined>): boolean {
-  const role = getRoleFromJwt(headers) ?? "";
-  return ["ADMIN", "OWNER", "admin", "owner"].includes(role);
+/** A signed-in caller. A guest is refused, not served a quietly empty view. */
+async function reader(
+  authorization: string | undefined,
+  service: ScopeTenantPort,
+): Promise<Gate<CallerScope>> {
+  const gate = await anyCaller(authorization, service);
+  if (!gate.ok) return gate;
+  if (gate.scope.guest) return { ok: false, response: denialResponse("unauthenticated") };
+  return gate;
+}
+
+/**
+ * An ADMIN or OWNER with a tenant to administer.
+ *
+ * `action: "write"` is what makes an unapproved account a `forbidden` rather
+ * than a silent success, and the role test reads the PostgreSQL row: a token
+ * that merely claims ADMIN authorizes nothing.
+ */
+async function administrator(
+  authorization: string | undefined,
+  service: ScopeTenantPort,
+): Promise<Gate<AdminScope>> {
+  const resolved = await resolve(authorization, service, "write");
+  if (!resolved.ok) return { ok: false, response: denialResponse(resolved.denial) };
+
+  const scope = resolved.scope;
+  if (scope.guest) return { ok: false, response: denialResponse("unauthenticated") };
+  if (!isTenantAdmin(scope)) {
+    return { ok: false, response: denialResponse("forbidden", "Admin role required") };
+  }
+  if (!scope.tenantId) {
+    return { ok: false, response: denialResponse("forbidden", "Caller has no tenant") };
+  }
+  return { ok: true, scope: { ...scope, tenantId: scope.tenantId } };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The white label of a stored theme, read without asserting the shape. */
+function whiteLabelOf(themeJson: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(themeJson);
+    return isRecord(parsed) && isRecord(parsed.whiteLabel) ? parsed.whiteLabel : {};
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -56,13 +125,7 @@ function isAdmin(headers: Record<string, string | undefined>): boolean {
  * so the frontend has one payload to merge either way.
  */
 function publicWhiteLabel(themeJson: string): Record<string, unknown> {
-  let wl: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(themeJson);
-    wl = parsed?.whiteLabel ?? {};
-  } catch {
-    // Return empty branding rather than failing the page load
-  }
+  const wl = whiteLabelOf(themeJson);
 
   return {
     brandName: wl.brandName ?? null,
@@ -147,12 +210,12 @@ export function createThemeRoutes(app: DecoratedApp, weaviateService: TenantPort
       )
 
       // ── GET /settings/theme — list all presets for tenant ──────────────────
-      .get("/settings/theme", async ({ headers, set }) => {
-        const tenantId = getTenantIdFromJwt(headers);
-        if (!tenantId) {
-          set.status = STATUS_BY_CODE.unauthorized;
-          return { success: false, error: "Unauthorized" };
-        }
+      .get("/settings/theme", async ({ headers }) => {
+        const gate = await reader(headers.authorization, weaviateService);
+        if (!gate.ok) return gate.response;
+
+        const tenantId = gate.scope.tenantId;
+        if (!tenantId) return { success: true, themes: [] };
 
         const themes = await themeService.listThemes(tenantId);
         return { success: true, themes };
@@ -160,17 +223,23 @@ export function createThemeRoutes(app: DecoratedApp, weaviateService: TenantPort
 
       // ── GET /settings/theme/active — resolve active theme ──────────────────
       .get("/settings/theme/active", async ({ headers }) => {
-        const tenantId = getTenantIdFromJwt(headers);
-        if (!tenantId) {
-          // Unauthenticated: return only public white-label fields
-          return { success: true, theme: null, public: true };
-        }
+        const gate = await anyCaller(headers.authorization, weaviateService);
+        if (!gate.ok) return gate.response;
+
+        // A guest has no tenant to resolve. The public lookup is
+        // /public/branding; this endpoint says "nothing arrived" instead of
+        // guessing, which is what the provider reads as "keep the defaults".
+        if (gate.scope.guest) return { success: true, theme: null, public: true };
+
+        const tenantId = gate.scope.tenantId;
+        if (!tenantId) return { success: true, theme: null };
 
         const record = await themeService.getActiveTheme(tenantId);
         if (!record) return { success: true, theme: null };
 
         try {
-          const theme = JSON.parse(record.theme_json);
+          const parsed: unknown = JSON.parse(record.theme_json);
+          const theme = isRecord(parsed) ? parsed : {};
           return {
             success: true,
             theme: {
@@ -190,7 +259,10 @@ export function createThemeRoutes(app: DecoratedApp, weaviateService: TenantPort
 
       // ── GET /settings/theme/css-vars — return CSS variable map ─────────────
       .get("/settings/theme/css-vars", async ({ headers }) => {
-        const tenantId = getTenantIdFromJwt(headers);
+        const gate = await reader(headers.authorization, weaviateService);
+        if (!gate.ok) return gate.response;
+
+        const tenantId = gate.scope.tenantId;
         if (!tenantId) return { success: true, vars: {} };
 
         const vars = await themeService.resolveThemeToCssVars(tenantId);
@@ -201,18 +273,18 @@ export function createThemeRoutes(app: DecoratedApp, weaviateService: TenantPort
       .post(
         "/settings/theme",
         async ({ headers, body, set }) => {
-          const tenantId = getTenantIdFromJwt(headers);
-          if (!tenantId) {
-            set.status = STATUS_BY_CODE.unauthorized;
-            return { success: false, error: "Unauthorized" };
-          }
-          if (!isAdmin(headers)) {
-            set.status = STATUS_BY_CODE.forbidden;
-            return { success: false, error: "Forbidden: ADMIN role required" };
+          const gate = await administrator(headers.authorization, weaviateService);
+          if (!gate.ok) return gate.response;
+
+          // The theme is an opaque document the backend serialises rather than
+          // reads, so it is typed `unknown` at the boundary — but it still has
+          // to be an object, or the stored row is a JSON scalar.
+          if (!isRecord(body.theme)) {
+            set.status = STATUS_BY_CODE.invalid_input;
+            return { success: false, error: "theme must be an object" };
           }
 
-          const userId = ""; // TODO: extract from JWT if needed
-          const theme = await themeService.createTheme(tenantId, userId, {
+          const theme = await themeService.createTheme(gate.scope.tenantId, gate.scope.userId, {
             name: body.name,
             is_default: body.is_default ?? false,
             theme_json: JSON.stringify(body.theme),
@@ -225,7 +297,7 @@ export function createThemeRoutes(app: DecoratedApp, weaviateService: TenantPort
           body: t.Object({
             name: t.String(),
             is_default: t.Optional(t.Boolean()),
-            theme: t.Any(),
+            theme: t.Unknown(),
           }),
         },
       )
@@ -234,21 +306,28 @@ export function createThemeRoutes(app: DecoratedApp, weaviateService: TenantPort
       .put(
         "/settings/theme/:id",
         async ({ headers, params, body, set }) => {
-          const tenantId = getTenantIdFromJwt(headers);
-          if (!tenantId) {
-            set.status = STATUS_BY_CODE.unauthorized;
-            return { success: false, error: "Unauthorized" };
-          }
-          if (!isAdmin(headers)) {
-            set.status = STATUS_BY_CODE.forbidden;
-            return { success: false, error: "Forbidden" };
+          const gate = await administrator(headers.authorization, weaviateService);
+          if (!gate.ok) return gate.response;
+
+          if (body.theme !== undefined && !isRecord(body.theme)) {
+            set.status = STATUS_BY_CODE.invalid_input;
+            return { success: false, error: "theme must be an object" };
           }
 
-          await themeService.updateTheme(params.id, tenantId, {
-            name: body.name,
-            is_default: body.is_default,
-            theme_json: body.theme ? JSON.stringify(body.theme) : undefined,
-          });
+          const updated = await themeService.updateTheme(
+            params.id,
+            gate.scope.tenantId,
+            {
+              name: body.name,
+              is_default: body.is_default,
+              theme_json: body.theme ? JSON.stringify(body.theme) : undefined,
+            },
+            gate.scope.userId,
+          );
+          if (!updated) {
+            set.status = STATUS_BY_CODE.not_found;
+            return { success: false, error: "Theme not found" };
+          }
 
           return { success: true };
         },
@@ -256,40 +335,40 @@ export function createThemeRoutes(app: DecoratedApp, weaviateService: TenantPort
           body: t.Object({
             name: t.Optional(t.String()),
             is_default: t.Optional(t.Boolean()),
-            theme: t.Optional(t.Any()),
+            theme: t.Optional(t.Unknown()),
           }),
         },
       )
 
       // ── DELETE /settings/theme/:id — delete preset [ADMIN/OWNER] ───────────
       .delete("/settings/theme/:id", async ({ headers, params, set }) => {
-        const tenantId = getTenantIdFromJwt(headers);
-        if (!tenantId) {
-          set.status = STATUS_BY_CODE.unauthorized;
-          return { success: false, error: "Unauthorized" };
-        }
-        if (!isAdmin(headers)) {
-          set.status = STATUS_BY_CODE.forbidden;
-          return { success: false, error: "Forbidden" };
+        const gate = await administrator(headers.authorization, weaviateService);
+        if (!gate.ok) return gate.response;
+
+        const deleted = await themeService.deleteTheme(params.id, gate.scope.tenantId);
+        if (!deleted) {
+          set.status = STATUS_BY_CODE.not_found;
+          return { success: false, error: "Theme not found" };
         }
 
-        await themeService.deleteTheme(params.id, tenantId);
         return { success: true };
       })
 
       // ── PUT /settings/theme/:id/default — set default [ADMIN/OWNER] ────────
       .put("/settings/theme/:id/default", async ({ headers, params, set }) => {
-        const tenantId = getTenantIdFromJwt(headers);
-        if (!tenantId) {
-          set.status = STATUS_BY_CODE.unauthorized;
-          return { success: false, error: "Unauthorized" };
-        }
-        if (!isAdmin(headers)) {
-          set.status = STATUS_BY_CODE.forbidden;
-          return { success: false, error: "Forbidden" };
+        const gate = await administrator(headers.authorization, weaviateService);
+        if (!gate.ok) return gate.response;
+
+        const promoted = await themeService.setDefaultTheme(
+          params.id,
+          gate.scope.tenantId,
+          gate.scope.userId,
+        );
+        if (!promoted) {
+          set.status = STATUS_BY_CODE.not_found;
+          return { success: false, error: "Theme not found" };
         }
 
-        await themeService.setDefaultTheme(params.id, tenantId);
         return { success: true };
       })
 
@@ -297,18 +376,12 @@ export function createThemeRoutes(app: DecoratedApp, weaviateService: TenantPort
       .put(
         "/settings/theme/whitelabel",
         async ({ headers, body, set }) => {
-          const tenantId = getTenantIdFromJwt(headers);
-          if (!tenantId) {
-            set.status = STATUS_BY_CODE.unauthorized;
-            return { success: false, error: "Unauthorized" };
-          }
-          if (!isAdmin(headers)) {
-            set.status = STATUS_BY_CODE.forbidden;
-            return { success: false, error: "Forbidden" };
-          }
+          const gate = await administrator(headers.authorization, weaviateService);
+          if (!gate.ok) return gate.response;
 
-          // Fetch active theme, merge white-label fields, and update
-          const record = await themeService.getActiveTheme(tenantId);
+          // Fetch active theme, merge white-label fields, and update. The read is
+          // tenant-filtered, so this can only ever reach the caller's own row.
+          const record = await themeService.getActiveTheme(gate.scope.tenantId);
           if (!record) {
             set.status = STATUS_BY_CODE.not_found;
             return { success: false, error: "No active theme" };
@@ -316,19 +389,25 @@ export function createThemeRoutes(app: DecoratedApp, weaviateService: TenantPort
 
           let existing: Record<string, unknown> = {};
           try {
-            existing = JSON.parse(record.theme_json);
+            const parsed: unknown = JSON.parse(record.theme_json);
+            if (isRecord(parsed)) existing = parsed;
           } catch {
-            /* ignore */
+            // A malformed row is rewritten from the patch rather than failing.
           }
 
-          const updated = {
-            ...existing,
-            whiteLabel: { ...((existing.whiteLabel as object) ?? {}), ...body },
-          };
+          const current = isRecord(existing.whiteLabel) ? existing.whiteLabel : {};
+          const updated = { ...existing, whiteLabel: { ...current, ...body } };
 
-          await themeService.updateTheme(record.uuid, tenantId, {
-            theme_json: JSON.stringify(updated),
-          });
+          const saved = await themeService.updateTheme(
+            record.uuid,
+            gate.scope.tenantId,
+            { theme_json: JSON.stringify(updated) },
+            gate.scope.userId,
+          );
+          if (!saved) {
+            set.status = STATUS_BY_CODE.not_found;
+            return { success: false, error: "Theme not found" };
+          }
 
           return { success: true };
         },

@@ -149,6 +149,17 @@ export async function resolveCallerScope(input: ScopeInput, deps: ScopeDeps): Pr
 }
 
 /**
+ * Whether this caller may administer the tenant they resolved to.
+ *
+ * `role` here is the one PostgreSQL reported, not the token's claim — the same
+ * rule the resolver above applies to everything else. OWNER is included because
+ * running a tenant's branding is part of what that role exists for.
+ */
+export function isTenantAdmin(scope: CallerScope): boolean {
+  return scope.authenticated && (scope.isOwner || scope.role === "ADMIN");
+}
+
+/**
  * The two lookups scoping needs from the data layer. Narrower than the service
  * on purpose: a route that resolves a caller does not thereby get to write
  * collections, and this is the type that says so.

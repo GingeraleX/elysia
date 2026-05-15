@@ -263,6 +263,12 @@ export const WEAVIATE_CLASSES: Record<string, ClassDefinition> = {
       { name: "name", dataType: ["text"], tokenization: "word" },
       { name: "is_default", dataType: ["boolean"] },
       {
+        name: "author_id",
+        dataType: ["text"],
+        tokenization: "field",
+        description: "User id of the OWNER/ADMIN who last wrote this theme",
+      },
+      {
         name: "theme_json",
         dataType: ["text"],
         tokenization: "word",

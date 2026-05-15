@@ -16,6 +16,8 @@ export interface TenantThemeRecord {
   tenant_id: string;
   name: string;
   is_default: boolean;
+  /** The ADMIN/OWNER who last wrote this preset, as the scope resolved them. */
+  author_id?: string | null;
   /** Full TenantTheme minus server-managed fields, serialised as JSON */
   theme_json: string;
   /** Denormalised copy of whiteLabel.primaryDomain for domain-based lookups */
@@ -45,6 +47,7 @@ function toThemeRow(row: GraphQLRow): TenantThemeRecord | null {
     tenant_id: asString(row, "tenant_id") ?? "",
     name: asString(row, "name") ?? "",
     is_default: asBoolean(row, "is_default") === true,
+    author_id: asString(row, "author_id"),
     theme_json: asString(row, "theme_json") ?? "",
     primary_domain: asString(row, "primary_domain"),
     created_at: asIsoString(row, "created_at") ?? "",
@@ -87,6 +90,18 @@ export class ThemeService {
     return (await this.weaviate.v3Client()).collections.get<Row>(CLASS);
   }
 
+  /**
+   * A stored theme, if the id names one this tenant owns.
+   *
+   * A theme id arrives from the client and addresses a row in a shared class,
+   * so it is not a permission: every mutator below goes through here first, and
+   * a foreign or unknown id is indistinguishable from a missing one.
+   */
+  private async ownedTheme(themeId: string, tenantId: string): Promise<TenantThemeRecord | null> {
+    const row = await this.getThemeById(themeId);
+    return row && row.tenant_id === tenantId ? row : null;
+  }
+
   /** Extract primaryDomain from a raw theme_json string, or return null. */
   private extractPrimaryDomain(theme_json: string): string | null {
     try {
@@ -99,6 +114,16 @@ export class ThemeService {
   }
 
   // ── Public API ─────────────────────────────────────────────────────────────
+
+  /** One stored theme by id, whatever tenant it belongs to (callers scope it). */
+  async getThemeById(themeId: string): Promise<TenantThemeRecord | null> {
+    try {
+      const object = await (await this.collection()).query.fetchObjectById(themeId);
+      return object ? toThemeRow(object.properties) : null;
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * List all themes for a tenant.
@@ -188,7 +213,7 @@ export class ThemeService {
    */
   async createTheme(
     tenantId: string,
-    _userId: string,
+    userId: string,
     payload: { name: string; is_default: boolean; theme_json: string },
   ): Promise<TenantThemeRecord> {
     // This value is both the object id handed to Weaviate and the `uuid`
@@ -208,6 +233,7 @@ export class ThemeService {
       tenant_id: tenantId,
       name: payload.name,
       is_default: payload.is_default,
+      author_id: userId,
       theme_json: payload.theme_json,
       primary_domain: primary_domain ?? "",
       created_at: now,
@@ -220,6 +246,7 @@ export class ThemeService {
       tenant_id: tenantId,
       name: payload.name,
       is_default: payload.is_default,
+      author_id: userId,
       theme_json: payload.theme_json,
       primary_domain,
       created_at: now,
@@ -234,7 +261,10 @@ export class ThemeService {
     themeId: string,
     tenantId: string,
     patch: Partial<{ name: string; is_default: boolean; theme_json: string }>,
-  ): Promise<void> {
+    authorId: string,
+  ): Promise<boolean> {
+    if (!(await this.ownedTheme(themeId, tenantId))) return false;
+
     const now = new Date().toISOString();
 
     if (patch.is_default) {
@@ -247,28 +277,33 @@ export class ThemeService {
       extraProps.primary_domain = this.extractPrimaryDomain(patch.theme_json) ?? "";
     }
 
-    const properties: Row = { ...patch, ...extraProps, updated_at: now };
+    const properties: Row = { ...patch, ...extraProps, author_id: authorId, updated_at: now };
     await (await this.collection()).data.update({ id: themeId, properties });
+    return true;
   }
 
   /**
    * Delete a theme preset.
    */
-  async deleteTheme(themeId: string, _tenantId: string): Promise<void> {
+  async deleteTheme(themeId: string, tenantId: string): Promise<boolean> {
+    if (!(await this.ownedTheme(themeId, tenantId))) return false;
     await (await this.collection()).data.deleteById(themeId);
+    return true;
   }
 
   /**
    * Mark a theme as default; unset is_default on all others for the tenant.
    */
-  async setDefaultTheme(themeId: string, tenantId: string): Promise<void> {
+  async setDefaultTheme(themeId: string, tenantId: string, authorId: string): Promise<boolean> {
+    if (!(await this.ownedTheme(themeId, tenantId))) return false;
     await this.clearDefaultThemes(tenantId, themeId);
     await (
       await this.collection()
     ).data.update({
       id: themeId,
-      properties: { is_default: true, updated_at: new Date().toISOString() },
+      properties: { is_default: true, author_id: authorId, updated_at: new Date().toISOString() },
     });
+    return true;
   }
 
   /**
