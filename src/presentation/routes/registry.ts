@@ -4,7 +4,7 @@ import type { RuntimeState } from "../../infrastructure/inference/runtime/runtim
 import { createAuthRoutes } from "./auth";
 import { createInitRoutes } from "./init";
 import { createUserConfigRoutes } from "./user-config";
-import { createPublicDiagnosticRoutes } from "./public-diagnostics";
+import { createPublicDiagnosticRoutes, type RouteCensus } from "./public-diagnostics";
 import { createQuerySocketRoutes } from "../ws/query-handler";
 import { createProcessCollectionSocketRoutes } from "../ws/process-collection/lifecycle";
 import createCollectionsReadRoutes from "./collections-read";
@@ -67,7 +67,7 @@ export const ROUTE_FACTORIES = {
   userConfig: (c: RouteFactoryContext) =>
     createUserConfigRoutes(c.app, c.weaviateService, c.runtime),
   publicDiagnostics: (c: RouteFactoryContext) =>
-    createPublicDiagnosticRoutes(c.app, c.weaviateService),
+    createPublicDiagnosticRoutes(c.app, c.weaviateService, buildRouteCensus()),
   wsProcessCollection: (c: RouteFactoryContext) =>
     createProcessCollectionSocketRoutes(c.app, c.weaviateService, c.runtime),
   wsQuery: (c: RouteFactoryContext) =>
@@ -282,6 +282,34 @@ export function mountedRoutes(app: {
   routes: ReadonlyArray<{ method: string; path: string }>;
 }): string[] {
   return [...new Set(app.routes.map((r) => `${r.method} ${r.path}`))].sort();
+}
+
+/**
+ * The advertised census of `GET /api/routes`, built from the declaration.
+ *
+ * Three consumers now share one list instead of two that disagreed: this
+ * function answers the endpoint, {@link mountedRoutes} answers the parity suite's
+ * per-group equality, and `createApp()` refuses to boot when a declared route did
+ * not mount. The endpoint's payload used to be a separate hand-written subset —
+ * about forty of the ~115 served paths, missing whole groups — so the one place
+ * an operator looks to see what exists was the least accurate description in the
+ * repository.
+ *
+ * `unregistered` is carried through rather than merged in, because those routes
+ * (the CORS preflights) are real but owned by no factory; folding them into a
+ * group would hide that.
+ */
+export function buildRouteCensus(): RouteCensus {
+  const groups = (Object.keys(ROUTE_PATHS) as RouteFactoryGroup[]).map((group) => ({
+    group,
+    routes: [...ROUTE_PATHS[group]].sort(),
+  }));
+
+  return {
+    groups,
+    unregistered: [...UNREGISTERED_ROUTES].sort(),
+    count: groups.reduce((total, entry) => total + entry.routes.length, 0),
+  };
 }
 
 /**

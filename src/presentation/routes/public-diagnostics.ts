@@ -3,19 +3,50 @@
  * hits before authenticating.
  *
  * Both are read-only and answer questions about the deployment itself: "which
- * endpoints exist" and "is the data layer answering". The route inventory in
- * `/api/routes` is hand-maintained and deliberately a *map, not a
- * specification*; `tests/no-reqs/route-parity.test.ts` drives this handler and
- * refuses to let it advertise a path that is not actually registered.
+ * endpoints exist" and "is the data layer answering".
+ *
+ * The route inventory is not maintained here. It used to be a hand-written
+ * subset of about forty paths that had drifted from the ~115 the app actually
+ * served: whole groups (theme, presets, agents, evaluation, feedback, audit,
+ * model library, runtime control) were missing, and the payload advertised
+ * `version: "1.0.0"` while the repository was at 0.9.0. The census now arrives
+ * as a parameter, built from `ROUTE_PATHS` in the registry — the same
+ * declaration the parity suite mounts each factory against and the composition
+ * root refuses to boot without, so the listing cannot drift from what is served.
  */
 import type { DecoratedApp } from "../../app/base";
 import type { ClientPort } from "./route-deps";
 import { STATUS_BY_CODE } from "../http/errors";
+import { APP_VERSION } from "../../domain/app-version";
+
+/** One registry group's routes, as `METHOD /path`. */
+export interface RouteCensusGroup {
+  readonly group: string;
+  readonly routes: readonly string[];
+}
+
+/**
+ * What the app serves, grouped the way the registry groups it.
+ *
+ * `unregistered` is enumerated rather than omitted: the CORS preflights are real
+ * routes that no factory owns, and a reader comparing the census against
+ * `app.routes` should not have to guess why two entries differ.
+ */
+export interface RouteCensus {
+  readonly groups: readonly RouteCensusGroup[];
+  readonly unregistered: readonly string[];
+  /** Total declared routes, excluding `unregistered`. */
+  readonly count: number;
+}
 
 // Chained factories cannot declare `DecoratedApp` as their return type: Elysia's
 // `Routes`/`Metadata` generics are invariant, so the chained value is not
 // assignable back to the un-chained one. Inference keeps the route literals.
-export function createPublicDiagnosticRoutes(app: DecoratedApp, weaviateService: ClientPort) {
+export function createPublicDiagnosticRoutes(
+  app: DecoratedApp,
+  weaviateService: ClientPort,
+  census: RouteCensus,
+) {
   return (
     app
       // List all registered routes
@@ -23,68 +54,18 @@ export function createPublicDiagnosticRoutes(app: DecoratedApp, weaviateService:
         return {
           success: true,
           timestamp: new Date().toISOString(),
-          routes: {
-            auth: ["POST /auth/register", "POST /auth/login"],
-            initialization: [
-              "POST /init/user/:user_id",
-              "POST /init/tree/:user_id/:conversation_id",
-            ],
-            collections: [
-              "GET /collections/:user_id/list",
-              "GET /api/collections/:user_id",
-              "POST /api/import/upload",
-              "POST /api/import/analyze",
-              "POST /api/import/confirm",
-              "POST /api/import/discard",
-            ],
-            dataImport: [
-              "POST /api/import/start",
-              "POST /api/import/analyze",
-              "GET /api/import/status/:importId",
-              "GET /api/import/supported-types",
-            ],
-            config: [
-              "GET /user/config/models",
-              "GET /user/config/:user_id/list",
-              "GET /user/config/:user_id/:config_id",
-              "GET /user/config/:user_id/:config_id/load",
-              "POST /user/config/:user_id/:config_id",
-              "POST /user/config/:user_id/new",
-              "DELETE /user/config/:user_id/:config_id",
-              "PATCH /user/config/frontend_config/:user_id",
-            ],
-            db: [
-              "GET /db/:user_id/saved_trees",
-              "GET /db/:user_id/load_tree/:conversation_id",
-              "POST /db/:user_id/save_tree/:conversation_id",
-              "DELETE /db/:user_id/delete_tree/:conversation_id",
-            ],
-            settings: [
-              "GET /settings/user/:userId",
-              "PATCH /settings/user/:userId",
-              "GET /settings/admin/:tenantId",
-              "PATCH /settings/admin/:tenantId",
-              "GET /settings/owner",
-              "PATCH /settings/owner",
-            ],
-            system: [
-              "GET /system/config",
-              "GET /system/config/:section",
-              "PATCH /system/config/:section",
-              "POST /system/config/validate",
-              "GET /system/health",
-              "GET /system/config/schema",
-            ],
-            websocket: ["WS /ws/query"],
-            diagnostic: ["GET /api/routes", "GET /api/health"],
-          },
+          version: APP_VERSION,
+          count: census.count,
+          routes: Object.fromEntries(census.groups.map((entry) => [entry.group, entry.routes])),
+          unregistered: census.unregistered,
           info: {
-            backend: "Elysia + Node.js",
+            // The process is Bun. Reporting Node.js sent an operator debugging a
+            // runtime difference to the wrong place.
+            backend: "Elysia on Bun",
             authentication: "PostgreSQL (users, sessions)",
             data_storage: "Weaviate (everything else)",
             embeddings: "Local Transformers (@huggingface/transformers)",
             multi_tenancy: "Enabled (automatic filtering)",
-            version: "1.0.0",
           },
         };
       })

@@ -7,6 +7,7 @@ import type { DecoratedApp } from "../../app/base";
 import { t } from "elysia";
 import { logInfo } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { APP_VERSION } from "../../domain/app-version";
 
 export const createSettingsRoutes = (app: DecoratedApp) => {
   // ============================================
@@ -230,7 +231,7 @@ export const createSettingsRoutes = (app: DecoratedApp) => {
         settings: {
           id: "owner-settings-global",
           systemName: "Enviria",
-          systemVersion: "1.0.0",
+          systemVersion: APP_VERSION,
           environment: "production",
           apiEndpoint: "http://localhost:3000",
           wsEndpoint: "ws://localhost:3000",

@@ -13,6 +13,7 @@ import {
 import { WeaviateService } from "../../src/infrastructure/weaviate/service";
 import { RuntimeState } from "../../src/infrastructure/inference/runtime/runtime-state";
 import { at } from "../support/narrow";
+import { APP_VERSION } from "../../src/domain/app-version";
 
 /**
  * Route parity: the App type, the declared registry, and the app that boots.
@@ -39,8 +40,9 @@ import { at } from "../support/narrow";
  *                      method+path and `app.routes` shows one entry, so the
  *                      duplicate has to be found in the source: an inline
  *                      registration of a path a factory already owns fails;
- *   5. directory     — `/api/routes` never advertises a route that is not
- *                      registered.
+ *   5. directory     — `/api/routes` advertises exactly the set the app mounts:
+ *                      nothing that is not served, and nothing served that is
+ *                      not listed.
  */
 
 type Assert<T extends true> = T;
@@ -197,6 +199,29 @@ function soloMount(group: RouteFactoryGroup): string[] {
   return mountedRoutes(solo);
 }
 
+/** What `GET /api/routes` answers, as the tests read it. */
+interface RoutesDirectory {
+  version: string;
+  count: number;
+  routes: Record<string, string[]>;
+  unregistered: string[];
+}
+
+async function routesDirectory(): Promise<RoutesDirectory> {
+  const response = await app.handle(new Request("http://local/api/routes"));
+  return (await response.json()) as RoutesDirectory;
+}
+
+/** The manifest, read independently of the module under test. */
+function manifestVersion(): string {
+  const manifest = JSON.parse(
+    readFileSync(join(import.meta.dir, "../../package.json"), "utf8"),
+  ) as {
+    version: string;
+  };
+  return manifest.version;
+}
+
 describe("route parity between App and the running app", () => {
   const groups = Object.keys(ROUTE_FACTORIES) as RouteFactoryGroup[];
 
@@ -250,16 +275,39 @@ describe("route parity between App and the running app", () => {
     expect(overlapping).toEqual([]);
   });
 
-  it("declares a route count that matches what the app mounts", () => {
-    expect(app.routes.length).toBeGreaterThanOrEqual(80);
+  it("registers exactly the declared routes plus the enumerated extras", () => {
+    // A floor (`>= 80`) passed while the endpoint advertised a third of the app.
+    // This is the partition itself: declared groups plus the reviewed extras, and
+    // nothing else — the same arithmetic the endpoint now reports.
+    const declared = new Set(Object.values(ROUTE_PATHS).flat());
+    expect(registered.size).toBe(declared.size + UNREGISTERED_ROUTES.length);
   });
 
-  it("never advertises a route in /api/routes that is not registered", async () => {
-    const response = await app.handle(new Request("http://local/api/routes"));
-    const body = (await response.json()) as { routes: Record<string, string[]> };
-    const advertised = Object.values(body.routes).flat();
-    expect(advertised.length).toBeGreaterThan(0);
-    expect(advertised.filter((entry) => !registered.has(entry))).toEqual([]);
+  it("advertises exactly the routes it serves, with no phantom and no omission", async () => {
+    // The listing used to be hand-maintained beside the registry: about forty of
+    // the ~115 served paths, with whole groups missing, and no test compared the
+    // two directions in earnest. The census is derived from ROUTE_PATHS now, and
+    // this assertion is what keeps it equal to the running app.
+    const body = await routesDirectory();
+    const advertised = new Set(Object.values(body.routes).flat());
+    const served = new Set([...registered].filter((route) => !route.startsWith("OPTIONS ")));
+
+    // No phantom: everything advertised is served.
+    expect([...advertised].filter((route) => !registered.has(route)).sort()).toEqual([]);
+    // No undercount: everything served is advertised.
+    expect([...served].filter((route) => !advertised.has(route)).sort()).toEqual([]);
+    // The reported total is the number of entries, not a second estimate.
+    expect(body.count).toBe(advertised.size);
+    expect(body.unregistered).toEqual([...UNREGISTERED_ROUTES].sort());
+  });
+
+  it("reports the version the manifest declares", async () => {
+    // `APP_VERSION` is package.json's version, so this fails the moment a route
+    // starts answering a literal again — the payload said "1.0.0" through five
+    // minor releases because nothing compared it to anything.
+    const body = await routesDirectory();
+    expect(body.version).toBe(APP_VERSION);
+    expect(body.version).toBe(manifestVersion());
   });
 
   it("keeps the presets root on its trailing slash", () => {
