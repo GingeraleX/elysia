@@ -21,11 +21,7 @@ import {
 import { logInfo } from "../../../shared/pipeline-logger";
 import { STACK_MODES, isStackMode } from "../../../infrastructure/inference/runtime/runtime-state";
 import type { RuntimeState } from "../../../infrastructure/inference/runtime/runtime-state";
-import {
-  probeSsh,
-  spawnStackRestart,
-} from "../../../infrastructure/inference/runtime/process-supervisor";
-import { ingestionActive } from "../../../infrastructure/inference/slot-state";
+import type { RuntimeControlPort } from "./runtime-control-port";
 import { providerHost } from "./provider-host";
 
 /**
@@ -52,7 +48,11 @@ const STACK_MODE_BODY = t.Object({
   force: t.Optional(t.Boolean()),
 });
 
-export const createApiRuntimeRoutes = (app: DecoratedApp, runtime: RuntimeState) => {
+export const createApiRuntimeRoutes = (
+  app: DecoratedApp,
+  runtime: RuntimeState,
+  control: RuntimeControlPort,
+) => {
   // GET /api/custom/mode-status
   const modeStatus = app.get("/api/custom/mode-status", () => {
     // The values the backend actually resolves for a tenant. Advertising a port
@@ -205,7 +205,7 @@ export const createApiRuntimeRoutes = (app: DecoratedApp, runtime: RuntimeState)
       }
 
       // ── Ingestion lock — block stack restarts while ingestion is running ──
-      if (ingestionActive) {
+      if (control.ingestionActive()) {
         set.status = STATUS_BY_CODE.conflict;
         return {
           success: false,
@@ -338,7 +338,7 @@ export const createApiRuntimeRoutes = (app: DecoratedApp, runtime: RuntimeState)
       try {
         // SSH or local script; the supervisor owns the command building and the
         // detached/unref'd launch, so this route only decides and reports.
-        spawnStackRestart(mode, modelEnvOverrides);
+        control.spawnStackRestart(mode, modelEnvOverrides);
         runtime.setStackMode(mode);
         return {
           success: true,
@@ -400,7 +400,7 @@ export const createApiRuntimeRoutes = (app: DecoratedApp, runtime: RuntimeState)
     }
 
     // 2. Test SSH connectivity (fire-and-forget echo test, 3-second timeout)
-    const sshProbe = await probeSsh(sshAgentsCmd);
+    const sshProbe = await control.probeSsh(sshAgentsCmd);
     const sshReachable = sshProbe.reachable;
     const sshError = sshProbe.error;
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, mock } from "bun:test";
 import { createBase } from "../../src/app/base";
 import { RuntimeState } from "../../src/infrastructure/inference/runtime/runtime-state";
+import { inertRuntimeControl } from "../support/runtime-control";
 import { weaviateDouble } from "./support/weaviate-double";
 import { fetchStub } from "./support/fetch-stub";
 import createImportStartRoutes from "../../src/presentation/routes/imports/start";
@@ -55,10 +56,11 @@ function app() {
   createCollectionsReadRoutes(base, service());
   createCollectionsMetadataRoutes(base, service());
   // Cloud mode so `apply-model-config` answers its own 400 before it can spawn
-  // anything: this suite must not touch the GPU stack.
+  // anything: this suite must not touch the GPU stack, and the inert port makes
+  // that structural rather than a property of the current mode.
   const runtime = new RuntimeState();
   runtime.setProcessingMode("cloud");
-  return createApiModelRoutes(base, runtime);
+  return createApiModelRoutes(base, runtime, inertRuntimeControl());
 }
 
 const post = (path: string, body: unknown) =>

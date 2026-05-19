@@ -24,8 +24,7 @@ import type {
   RuntimeState,
   SlotKey,
 } from "../../../infrastructure/inference/runtime/runtime-state";
-import { spawnSlotSwap } from "../../../infrastructure/inference/runtime/process-supervisor";
-import { applyModelConfig } from "../../../infrastructure/inference/runtime/model-runtime";
+import type { RuntimeControlPort } from "./runtime-control-port";
 
 const SWAP_SLOT_BODY = t.Object({
   model: t.Optional(t.String()),
@@ -60,7 +59,11 @@ const APPLY_MODEL_CONFIG_BODY = t.Object({
   ocr_ctx: t.Optional(t.Number()),
 });
 
-export const createApiModelRoutes = (app: DecoratedApp, runtime: RuntimeState) => {
+export const createApiModelRoutes = (
+  app: DecoratedApp,
+  runtime: RuntimeState,
+  control: RuntimeControlPort,
+) => {
   // GET /api/custom/model-status
   // Probes local inference via temp_router /v1/models (works over SSH tunnel).
   // Cloud mode: returns configured model names immediately (always "ready").
@@ -352,7 +355,7 @@ export const createApiModelRoutes = (app: DecoratedApp, runtime: RuntimeState) =
 
       try {
         // swap_slot.sh <port> <gguf> [mmproj] [aliases] [ctx] [batch] [extra_flags]
-        const outcome = spawnSlotSwap({
+        const outcome = control.spawnSlotSwap({
           port: spec.port,
           gguf: spec.gguf,
           mmproj: spec.mmproj ?? "",
@@ -472,7 +475,7 @@ export const createApiModelRoutes = (app: DecoratedApp, runtime: RuntimeState) =
         brain_ctx,
         ocr_ctx,
       } = body;
-      const swaps = await applyModelConfig(runtime, {
+      const swaps = await control.applyModelConfig(runtime, {
         flash,
         brain,
         ocr,

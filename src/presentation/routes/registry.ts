@@ -34,6 +34,7 @@ import createImportStatusRoutes from "./imports/status";
 import createImportProcessRoutes from "./imports/process";
 import createImportSupportedTypesRoutes from "./imports/supported-types";
 import createToolsRoutes from "./tools";
+import { productionRuntimeControl, type RuntimeControlPort } from "./api/runtime-control-port";
 
 /**
  * The route factories this app mounts, in mount order.
@@ -59,6 +60,13 @@ export interface RouteFactoryContext {
   runtime: RuntimeState;
   /** Turn knobs the query socket inherits; unset in production. */
   chatTurn?: CreateAppDeps["chatTurn"];
+  /**
+   * The inference runtime's effects (restart the stack, swap a slot, probe SSH,
+   * read the ingestion lock). Unset in production, where the registry binds
+   * {@link productionRuntimeControl}; a test supplies a recording double instead
+   * of replacing the supervisor module.
+   */
+  runtimeControl?: RuntimeControlPort;
 }
 
 export const ROUTE_FACTORIES = {
@@ -95,8 +103,10 @@ export const ROUTE_FACTORIES = {
   utilDebug: (c: RouteFactoryContext) => createUtilDebugRoutes(c.app),
   tools: (c: RouteFactoryContext) => createToolsRoutes(c.app),
   diagnostics: (c: RouteFactoryContext) => createDiagnosticsRoutes(c.app, c.weaviateService),
-  apiRuntime: (c: RouteFactoryContext) => createApiRuntimeRoutes(c.app, c.runtime),
-  apiModels: (c: RouteFactoryContext) => createApiModelRoutes(c.app, c.runtime),
+  apiRuntime: (c: RouteFactoryContext) =>
+    createApiRuntimeRoutes(c.app, c.runtime, c.runtimeControl ?? productionRuntimeControl()),
+  apiModels: (c: RouteFactoryContext) =>
+    createApiModelRoutes(c.app, c.runtime, c.runtimeControl ?? productionRuntimeControl()),
   apiDeployment: (c: RouteFactoryContext) =>
     createApiDeploymentRoutes(c.app, c.weaviateService, c.runtime),
   treeConfig: (c: RouteFactoryContext) => createTreeConfigRoutes(c.app, c.weaviateService),
