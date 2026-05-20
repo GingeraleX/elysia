@@ -1,5 +1,5 @@
 import type { AgentDecision } from "../../agents/agent-service";
-import type { EnvRecord } from "../../../domain/brain/brain-service";
+import type { EnvRecord } from "../../../domain/brain/environment-context";
 import { buildConversationMessages } from "./conversation-messages";
 import type { ModelEndpoint } from "../../../domain/inference/model-registry";
 import { getMaxOutputTokens } from "../../../domain/inference/model-registry";

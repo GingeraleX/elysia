@@ -1,7 +1,7 @@
 import type { AgentDecision } from "../../agents/agent-service";
 import type { ToolName } from "../../../domain/graph/tool-registry";
-import type { EnvRecord } from "../../../domain/brain/brain-service";
-import { buildSystemMessage, type AgentPersona } from "../../../domain/brain/brain-service";
+import type { EnvRecord } from "../../../domain/brain/environment-context";
+import { buildSystemMessage, type AgentPersona } from "../../../domain/brain/system-message";
 import {
   buildWebSearchContext,
   searchWeb,

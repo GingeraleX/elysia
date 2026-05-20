@@ -1,9 +1,6 @@
 import { peekTreeConfig } from "../../presentation/routes/tree-config";
-import {
-  buildSystemMessage,
-  type AgentPersona,
-  type EnvRecord,
-} from "../../domain/brain/brain-service";
+import { buildSystemMessage, type AgentPersona } from "../../domain/brain/system-message";
+import type { EnvRecord } from "../../domain/brain/environment-context";
 import { sanitizeTitle } from "./conversation-title";
 import {
   resolveModelEndpoint,
