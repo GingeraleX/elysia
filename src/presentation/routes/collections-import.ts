@@ -1,10 +1,10 @@
 /**
  * The four-stage import wizard: upload → analyze → confirm / discard.
  *
- * Staged files live under `/tmp/enviria-uploads/<tenant>/<uploadId>`, which is
- * why this module owns the temp directory and the field-display heuristic the
- * analysis stage applies to a preview: both are properties of a file that has
- * not become a collection yet.
+ * Staged files live under `/tmp/enviria-uploads/<tenant>/<uploadId>`, parsed by
+ * `collections-import/staged-file.ts`, and the preview's field types are guessed
+ * by `collections-import/field-display-types.ts` — both are properties of a file
+ * that has not become a collection yet, and both are now outside the handlers.
  *
  * These four routes were part of `collections.ts` — sixteen routes over four
  * concerns — and none of them resolves a caller scope, because the upload
@@ -27,227 +27,8 @@ import fs from "fs";
 import path from "path";
 import { logInfo } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
-
-// Ensure temp directory exists
-const tempDir = "/tmp/enviria-uploads";
-if (!fs.existsSync(tempDir)) {
-  fs.mkdirSync(tempDir, { recursive: true });
-}
-
-/**
- * The one file a staged upload directory holds, parsed by extension.
- *
- * Both the analyze and the confirm stage used to inline this, and both read
- * `files[0]` without checking it: an empty upload directory produced
- * `path.join(uploadPath, undefined)` and an unhelpful read error. The CSV branch
- * also left a short row's missing columns `undefined`; they are empty strings
- * here, which is what the record schema expects.
- */
-function readStagedUpload(uploadPath: string): {
-  fields: string[];
-  records: Record<string, unknown>[];
-} {
-  const [fileName] = fs.readdirSync(uploadPath);
-  if (!fileName) throw new Error(`Upload directory ${uploadPath} contains no files`);
-
-  const fileContent = fs.readFileSync(path.join(uploadPath, fileName), "utf-8");
-
-  if (fileName.endsWith(".json")) {
-    const data = JSON.parse(fileContent);
-    const records: Record<string, unknown>[] = Array.isArray(data) ? data : [data];
-    const [firstRow] = records;
-    return { fields: firstRow ? Object.keys(firstRow) : [], records };
-  }
-
-  if (fileName.endsWith(".csv")) {
-    const [header, ...rows] = fileContent.trim().split("\n");
-    const fields = (header ?? "").split(",").map((field) => field.trim());
-    const records = rows.map((line) => {
-      const values = line.split(",");
-      const row: Record<string, unknown> = {};
-      fields.forEach((field, i) => {
-        row[field] = values[i] ?? "";
-      });
-      return row;
-    });
-    return { fields, records };
-  }
-
-  return { fields: ["content"], records: [{ content: fileContent }] };
-}
-
-/**
- * Detect a display type for each field using field-name keywords + sample-value heuristics.
- * Falls back to "text" for unrecognised fields.
- * All decisions are case-insensitive and pure (no I/O, unit-testable).
- */
-function detectFieldDisplayTypes(
-  fields: string[],
-  sampleRecords: Record<string, unknown>[],
-): Record<string, string> {
-  const result: Record<string, string> = {};
-
-  for (const field of fields) {
-    const lower = field.toLowerCase();
-    // Split on underscores, hyphens, spaces and dots so compound names like
-    // "image_url", "source-link", "created at" are matched segment-by-segment.
-    // This avoids the \b word-boundary limitation where `_` is a \w character.
-    const segments = lower.split(/[_\-\s.]+/).filter(Boolean);
-    const hasSeg = (keywords: string[]) => segments.some((s) => keywords.includes(s));
-
-    // Collect sample values for this field (up to 10 non-null)
-    const sampleValues = sampleRecords
-      .map((r) => r[field])
-      .filter((v) => v != null && v !== "")
-      .slice(0, 10)
-      .map(String);
-
-    // ── Image (segment or full-name match)
-    if (
-      hasSeg([
-        "image",
-        "img",
-        "photo",
-        "picture",
-        "thumbnail",
-        "avatar",
-        "banner",
-        "cover",
-        "portrait",
-      ])
-    ) {
-      result[field] = "image";
-      continue;
-    }
-
-    // ── URL / link
-    if (hasSeg(["url", "href", "link", "website", "webpage", "source", "uri"])) {
-      result[field] = "link";
-      continue;
-    }
-
-    // ── Person / contact
-    if (
-      hasSeg([
-        "email",
-        "phone",
-        "mobile",
-        "tel",
-        "contact",
-        "address",
-        "nombre",
-        "person",
-        "user",
-        "customer",
-        "client",
-        "employee",
-        "staff",
-        "member",
-      ])
-    ) {
-      result[field] = "person";
-      continue;
-    }
-
-    // ── Event / temporal
-    if (
-      hasSeg(["date", "time", "timestamp", "start", "end", "deadline", "schedule", "due"]) ||
-      lower === "created_at" ||
-      lower === "updated_at"
-    ) {
-      result[field] = "event";
-      continue;
-    }
-
-    // ── Product
-    if (
-      hasSeg([
-        "product",
-        "item",
-        "sku",
-        "barcode",
-        "catalog",
-        "price",
-        "cost",
-        "amount",
-        "euro",
-        "usd",
-        "gbp",
-        "currency",
-        "revenue",
-        "total",
-        "salary",
-        "budget",
-      ])
-    ) {
-      result[field] = "product";
-      continue;
-    }
-
-    // ── Document
-    if (
-      hasSeg([
-        "document",
-        "doc",
-        "file",
-        "attachment",
-        "pdf",
-        "article",
-        "wiki",
-        "page",
-        "chapter",
-        "section",
-        "report",
-      ])
-    ) {
-      result[field] = "document";
-      continue;
-    }
-
-    // ── Numeric → chart_bar (detect from sample values if no keyword match)
-    const allNumeric = sampleValues.length > 0 && sampleValues.every((v) => !isNaN(Number(v)));
-    if (
-      allNumeric ||
-      hasSeg([
-        "count",
-        "qty",
-        "quantity",
-        "score",
-        "rating",
-        "rank",
-        "index",
-        "num",
-        "number",
-        "percentage",
-        "percent",
-        "avg",
-        "average",
-        "sum",
-        "volume",
-      ])
-    ) {
-      result[field] = "chart_bar";
-      continue;
-    }
-
-    // ── Image URL detected from value samples
-    if (sampleValues.some((v) => /^https?:\/\/.+\.(png|jpe?g|gif|webp|svg|bmp)/i.test(v))) {
-      result[field] = "image";
-      continue;
-    }
-
-    // ── URL detected from value samples
-    if (sampleValues.some((v) => /^https?:\/\//i.test(v))) {
-      result[field] = "link";
-      continue;
-    }
-
-    // ── Default
-    result[field] = "text";
-  }
-
-  return result;
-}
+import { detectFieldDisplayTypes } from "./collections-import/field-display-types";
+import { readStagedUpload, tempDir } from "./collections-import/staged-file";
 
 export default function createCollectionsImportRoutes(
   app: DecoratedApp,
@@ -395,61 +176,45 @@ export default function createCollectionsImportRoutes(
               analysisId = `analysis-${upload_id}`;
               analysisCollectionId = upload_id;
 
-              // ── Run LLM-powered analysis on the staged data ───────────────────
-              // Temporarily store uploaded records under a virtual collection name so
-              // analyseCollection can fetch them; fall back to heuristic on error.
-              try {
-                const fieldDisplayTypes = detectFieldDisplayTypes(fields, parsedData);
-                // Build field stats inline for the upload case (no Weaviate collection yet)
-                const fieldMeta = fields.map((f) => ({ name: f, type: "text" as const }));
-
-                // Store heuristic analysis first so stage 3 (confirm) can proceed even if LLM fails
+              // ── Store the heuristic preview ────────────────────────────────────
+              // Written once and attempted twice: the second call is the retry the
+              // old code expressed as a literal copy of the first block, twenty
+              // lines below an empty catch. Same requests, same response, one place
+              // to change when the preview gains a field.
+              const storePreview = async (
+                previewFields: string[],
+                previewRecords: Record<string, unknown>[],
+              ) => {
+                const fieldDisplayTypes = detectFieldDisplayTypes(previewFields, previewRecords);
                 await weaviateService.storeAnalysis({
                   id: analysisId,
                   collection_id: analysisCollectionId,
                   tenant_id,
-                  field_metadata: fieldMeta,
-                  summary: `Collection preview: ${parsedData.length} records with ${fields.length} fields.`,
-                  sample_records: parsedData.slice(0, 5),
-                  field_count: fields.length,
+                  // Build field stats inline for the upload case (no Weaviate collection yet)
+                  field_metadata: previewFields.map((f) => ({ name: f, type: "text" as const })),
+                  summary: `Collection preview: ${previewRecords.length} records with ${previewFields.length} fields.`,
+                  sample_records: previewRecords.slice(0, 5),
+                  field_count: previewFields.length,
                   field_display_types: fieldDisplayTypes,
                 });
-
                 return {
                   success: true,
                   upload_id: upload_id ?? null,
                   collection_name: analysisCollectionId,
-                  record_count: parsedData.length,
-                  field_count: fields.length,
-                  fields,
+                  record_count: previewRecords.length,
+                  field_count: previewFields.length,
+                  fields: previewFields,
                   field_display_types: fieldDisplayTypes,
-                  sample_records: parsedData.slice(0, 5),
+                  sample_records: previewRecords.slice(0, 5),
                 };
-              } catch {
-                // Should not reach here — fall through to heuristic path below
-              }
-
-              const fieldDisplayTypes = detectFieldDisplayTypes(fields, parsedData);
-              await weaviateService.storeAnalysis({
-                id: analysisId,
-                collection_id: analysisCollectionId,
-                tenant_id,
-                field_metadata: fields.map((f) => ({ name: f, type: "text" as const })),
-                summary: `Collection preview: ${parsedData.length} records with ${fields.length} fields.`,
-                sample_records: parsedData.slice(0, 5),
-                field_count: fields.length,
-                field_display_types: fieldDisplayTypes,
-              });
-              return {
-                success: true,
-                upload_id: upload_id ?? null,
-                collection_name: analysisCollectionId,
-                record_count: parsedData.length,
-                field_count: fields.length,
-                fields,
-                field_display_types: fieldDisplayTypes,
-                sample_records: parsedData.slice(0, 5),
               };
+
+              try {
+                return await storePreview(fields, parsedData);
+              } catch {
+                // One retry, then the outer catch reports the failure.
+              }
+              return await storePreview(fields, parsedData);
             } else if (collection_name) {
               // ── Case B: re-analyze an existing Weaviate collection (from Data Dashboard)
               // Delete stale analysis first
