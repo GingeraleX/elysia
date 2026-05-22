@@ -14,33 +14,17 @@
  * can see where the state comes from in its signature.
  */
 import { existsSync, readFileSync } from "fs";
+import type { SlotKey, StackMode } from "@enviria/contracts";
 import type { ProcessingMode } from "../../../domain/inference/model-registry";
 import { resolveSwapModel } from "../../../domain/inference/model-registry";
 import { logInfo } from "../../../shared/pipeline-logger";
 
-/** Which GPU stack `start_agents.sh` was last asked to bring up. */
-export const STACK_MODES = [
-  "conversation",
-  "ingestion",
-  "ingestion-full",
-  "ocr-solo",
-  "big_brain",
-  "flash",
-] as const;
-
-export type StackMode = (typeof STACK_MODES)[number];
-
 /**
- * Runtime narrowing for a stack mode crossing a boundary. The route validates
- * the body with TypeBox, but the enum is checked here so a rejection carries
- * the endpoint's own `{ success: false, error }` body instead of a generic 422.
+ * The stack vocabulary is the contract's: the client's mode list, its decode of
+ * a reported mode and this backend's accepted modes are one tuple, so a new mode
+ * cannot reach one side alone.
  */
-export function isStackMode(value: unknown): value is StackMode {
-  return typeof value === "string" && STACK_MODES.some((mode) => mode === value);
-}
-
-/** The three llama-server slots, each with a fixed port. */
-export type SlotKey = "flash" | "brain" | "ocr";
+export { STACK_MODES, isStackMode, type SlotKey, type StackMode } from "@enviria/contracts";
 
 /** What `/api/custom/mode-status` and `/api/custom/stack-mode` report. */
 export interface RuntimeSnapshot {

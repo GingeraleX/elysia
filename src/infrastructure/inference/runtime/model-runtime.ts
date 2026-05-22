@@ -21,17 +21,15 @@ import {
   stackControlConfig,
   writeEnvLocal,
 } from "./process-supervisor";
+import type { SlotSwapResult } from "@enviria/contracts";
 import type { RuntimeState, SlotKey } from "./runtime-state";
 
 /** Slot → physical port. Fixed: the slot decides the port, not the catalog. */
 const SLOT_PORT: Record<SlotKey, number> = { flash: 8082, brain: 8081, ocr: 8083 };
 
 /** What one slot did when asked to swap. */
-export interface SlotSwapResult {
-  slot: SlotKey;
-  spawned: boolean;
-  message: string;
-}
+/** The swap report is the contract's: the client decodes the same shape. */
+export type { SlotSwapResult } from "@enviria/contracts";
 
 export interface ApplyModelConfigOptions {
   /** Gemini alias or catalog key, e.g. "gemini-1.5-flash-8b". */
