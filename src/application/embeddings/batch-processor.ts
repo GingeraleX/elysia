@@ -3,14 +3,14 @@
  * Handles embedding batching with retry logic
  */
 
-import type { EmbeddedObject, ModelProvider, RetryOptions } from "./types";
+import type { EmbeddedObject, EmbeddingRetryOptions, ModelProvider } from "./types";
 import { logInfo } from "../../shared/pipeline-logger";
 
 export class BatchProcessor {
   constructor(
     private provider: ModelProvider,
     private batchSize: number = 32,
-    private retries: RetryOptions = { maxAttempts: 3, baseDelayMs: 300 },
+    private retries: EmbeddingRetryOptions = { maxAttempts: 3, baseDelayMs: 300 },
   ) {}
 
   async embedObjects(pending: EmbeddedObject[]): Promise<EmbeddedObject[]> {

@@ -57,7 +57,14 @@ export interface ModelProvider {
   dimension(): number;
 }
 
-export interface RetryOptions {
+/**
+ * How the embedder retries a failed batch.
+ *
+ * Distinct from `infrastructure/weaviate/retry.ts`'s `RetryOptions`, which takes
+ * a sleep hook and a logger because it retries client calls rather than batches;
+ * the two shared a name and nothing else.
+ */
+export interface EmbeddingRetryOptions {
   maxAttempts: number;
   baseDelayMs: number;
 }

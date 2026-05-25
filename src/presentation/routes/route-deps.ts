@@ -110,8 +110,16 @@ export type CollectionLifecyclePort = Pick<
 export type UnclaimedCollectionMethods =
   "findCollectionMetadata" | "semanticSearch" | "createDocument";
 
-/** Feedback rows attached to an answer. */
-export type FeedbackPort = Pick<
+/**
+ * Feedback rows attached to an answer.
+ *
+ * Named `FeedbackRoutesPort` because `infrastructure/weaviate/feedback.ts` also
+ * exports a `FeedbackPort` — the four capabilities that store needs from its
+ * neighbours. They are opposite ends of the same feature (what a route may call
+ * out to, what a store must be given), and one name for both invited a reader to
+ * assume they were the same port.
+ */
+export type FeedbackRoutesPort = Pick<
   WeaviateService,
   "saveFeedback" | "deleteFeedback" | "getFeedbackMetadata" | "listFeedback"
 >;

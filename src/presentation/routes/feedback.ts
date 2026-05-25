@@ -6,7 +6,7 @@ import { unavailable } from "../../domain/errors";
 import { fail } from "../http/errors";
 import { t } from "elysia";
 import type { DecoratedApp } from "../../app/base";
-import type { FeedbackPort, TenantPort } from "./route-deps";
+import type { FeedbackRoutesPort, TenantPort } from "./route-deps";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { denialResponse } from "../http/denial";
 import { resolveCallerScope, scopeDepsFor } from "../../application/tenancy/caller-scope";
@@ -33,7 +33,7 @@ const FEEDBACK_CLEAR_BODY = t.Object({
 
 export default function createFeedbackRoutes(
   app: DecoratedApp,
-  weaviateService: FeedbackPort & TenantPort,
+  weaviateService: FeedbackRoutesPort & TenantPort,
 ) {
   return (
     app
