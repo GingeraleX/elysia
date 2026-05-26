@@ -8,7 +8,14 @@
 // Used by POST /api/custom/swap-slot-model for runtime hot-swap on any slot.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type SlotType = "flash" | "brain" | "ocr";
+import type { SlotKey } from "@enviria/contracts";
+
+/**
+ * The slot union is the contract's `SlotKey`; this is the name the catalog and
+ * the planner have always used for it. One declaration, so a fourth slot cannot
+ * exist for the catalog and not for the client that renders it.
+ */
+export type SlotType = SlotKey;
 
 /**
  * Runtime type for local inference servers.

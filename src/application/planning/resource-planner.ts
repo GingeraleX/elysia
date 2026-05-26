@@ -10,6 +10,7 @@
  *   - ModelMemoryBar.tsx           (UI live preview via plan-stack API)
  */
 
+import type { PlanResult, Remediation, SlotPlan } from "@enviria/contracts";
 import {
   resolveSwapModel,
   type SlotModelSpec,
@@ -25,45 +26,14 @@ export interface SlotInput {
   ctx?: number;
 }
 
-export interface SlotResult {
-  slot: SlotType;
-  model: string;
-  label: string;
-  weightGb: number;
-  kvGb: number;
-  totalGb: number;
-  ctx: number;
-  runtime: string;
-  defaultTemp: number;
-}
-
-export interface Remediation {
-  /** What to do: "reduce_ctx" | "unload_slot" */
-  action: "reduce_ctx" | "unload_slot";
-  /** Which slot to act on */
-  slot: SlotType;
-  /** For reduce_ctx: the new recommended context size */
-  newCtx?: number;
-  /** How much VRAM (GB) this remediation frees */
-  savingsGb: number;
-  /** Human-readable message (verbose) */
-  message: string;
-  /** Concise UI label — e.g. "Brain ctx 128K → 64K  saves 0.9 GB" */
-  shortLabel: string;
-}
-
-export interface PlanResult {
-  fits: boolean;
-  gpuGb: number;
-  safetyPct: number;
-  budgetGb: number;
-  usedGb: number;
-  kvGb: number;
-  totalGb: number;
-  freeGb: number;
-  perSlot: SlotResult[];
-  remediations: Remediation[];
-}
+/**
+ * The plan's shape is the contract's: the memory bar renders the same fields, and
+ * the two declarations had already drifted (the client's remediation took a
+ * `string` slot and an optional label).
+ */
+export type { PlanResult, Remediation, SlotPlan } from "@enviria/contracts";
+/** The planner's own name for one slot's share of the budget. */
+export type { SlotPlan as SlotResult } from "@enviria/contracts";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -105,7 +75,7 @@ export function plan(opts: {
   const { gpuGb, safetyPct = DEFAULT_SAFETY_MARGIN_PCT } = opts;
   const budgetGb = gpuGb * (1 - safetyPct / 100);
 
-  const perSlot: SlotResult[] = [];
+  const perSlot: SlotPlan[] = [];
   const slotInputs: Array<{ slotType: SlotType; input: SlotInput }> = [];
 
   if (opts.flash?.model) slotInputs.push({ slotType: "flash", input: opts.flash });
