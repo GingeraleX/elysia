@@ -1,10 +1,16 @@
 /**
- * Shared locale types for backend i18n.
- * Add new supported locales to the Locale union and ensure
- * a matching file exists in this folder (e.g. `fr.ts`).
+ * Shared message types for backend i18n.
+ *
+ * `Locale` is the contract's tuple, shared with the frontend: adding a language
+ * to `@enviria/contracts/locale` is now a compile error here (the `translations`
+ * map is a `Record<Locale, Messages>`) *and* in the client's own message map,
+ * where before the two unions were independent and could drift.
+ *
+ * To add a language: add the code to the contract tuple, create `<lang>.ts` here,
+ * and register it in `index.ts`.
  */
 
-export type Locale = "en" | "it" | "de" | "fr" | "es" | "pt" | "ja" | "nl" | "sv" | "zh";
+export type { Locale } from "@enviria/contracts/locale";
 
 export interface Messages {
   auth: {
