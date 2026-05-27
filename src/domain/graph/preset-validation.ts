@@ -16,7 +16,7 @@
 import type { Locale } from "../locales";
 import { getMessage } from "../locales";
 import { buildAvailableGraph } from "./graph-model";
-import type { GraphNode } from "@enviria/contracts";
+import type { GraphNode, PresetGraph } from "@enviria/contracts";
 
 /** The reserved id of the synthesised preset. Never a stored row. */
 export const CANONICAL_PRESET_ID = "canonical";
@@ -27,11 +27,13 @@ export const PRESET_SCHEMA_VERSION = 1;
 /** A graph larger than this is a mistake, not a configuration. */
 export const MAX_PRESET_NODES = 200;
 
-/** The structural half of a graph — what a preset stores. */
-export interface PresetGraph {
-  nodes: Record<string, GraphNode>;
-  edges: [string, string][];
-}
+/**
+ * The structural half of a graph — what a preset stores.
+ *
+ * The shape is `GraphPayload` from the contract (the canvas renders the same
+ * graph); the name stays because a preset is the *stored*, validated form of it.
+ */
+export type { PresetGraph } from "@enviria/contracts";
 
 /**
  * Why a graph was rejected. Codes are the contract: the editor localizes them,
