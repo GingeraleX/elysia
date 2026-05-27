@@ -21,15 +21,55 @@
  */
 import Elysia from "elysia";
 import { jwt } from "@elysiajs/jwt";
-import { cors } from "@elysiajs/cors";
+import { cors, type CORSConfig } from "@elysiajs/cors";
 import { parseEnv } from "@enviria/contracts";
 import type { WeaviateService } from "../infrastructure/weaviate/service";
 import type { RuntimeState } from "../infrastructure/inference/runtime/runtime-state";
 import type { ChatTurnDeps } from "../application/chat/chat-turn";
 
+/**
+ * CORS, stated rather than defaulted.
+ *
+ * The app is served from its own origin and calls this backend directly, so
+ * every signed-in request is a cross-origin one the browser preflights. The
+ * plugin's defaults are wrong for that in three separate ways, each of which
+ * silently blocks the call in the browser while curl against the same URL
+ * succeeds:
+ *
+ *   - `credentials` defaults to false, but the Eden client is built with
+ *     `credentials: "include"`, so the browser demands
+ *     `Access-Control-Allow-Credentials: true` on the preflight AND on the
+ *     response. The token travels in `Authorization`, not a cookie, yet the
+ *     fetch *mode* is what the browser checks — so this was the blocker for
+ *     every authenticated call.
+ *   - `allowedHeaders` / `methods` default to echoing what the preflight asked
+ *     for. A server whose allow-list is whatever the caller names cannot be
+ *     reviewed, and a preflight that omits the hint gets granted nothing.
+ *     The list below is every header the frontend actually sets:
+ *     `authorization` (the token), `content-type` (JSON writes),
+ *     `cache-control` + `pragma` (the no-store reads of tenant config) and
+ *     `accept-language` (the selected locale). Anything a new client
+ *     introduces in a header has to be added here, or the browser blocks the
+ *     call while curl against the same URL still works.
+ *   - `maxAge` defaults to 5 seconds, so nearly every request paid for a fresh
+ *     preflight round trip.
+ *
+ * `origin: true` reflects the caller instead of naming hosts: an operator's
+ * theme is served from their own domain, so there is no fixed list to check
+ * against. Reflection is only safe because nothing here authenticates with
+ * cookies — keep it that way, or pin the origins.
+ */
+const CORS_OPTIONS: CORSConfig = {
+  origin: true,
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["authorization", "content-type", "cache-control", "pragma", "accept-language"],
+  maxAge: 600,
+};
+
 /** cors + jwt, on a fresh instance: the lineage every route factory extends. */
 export function createBase(jwtSecret: string) {
-  return new Elysia().use(cors()).use(
+  return new Elysia().use(cors(CORS_OPTIONS)).use(
     jwt({
       name: "jwt",
       secret: jwtSecret,
