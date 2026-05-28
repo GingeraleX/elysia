@@ -22,7 +22,16 @@ import type { CORSConfig } from "@elysiajs/cors";
  */
 export type CorsOrigin = CORSConfig["origin"];
 
-export function corsOriginFrom(raw: string | undefined): CorsOrigin {
+/**
+ * The subset `corsOriginFrom` actually produces. Kept separate from the
+ * plugin-facing `CorsOrigin` so a caller that has already resolved the list
+ * can iterate or membership-test it without re-narrowing the whole union.
+ * Every value here is still assignable to `CorsOrigin`, which is what
+ * `createBase` hands to `cors()`.
+ */
+export type ResolvedCorsOrigin = true | string[];
+
+export function corsOriginFrom(raw: string | undefined): ResolvedCorsOrigin {
   const entries = (raw ?? "")
     .split(",")
     .map((entry) => entry.trim().toLowerCase().replace(/\/+$/, ""))
