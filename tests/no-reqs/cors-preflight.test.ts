@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
 import { createApp } from "../../src/app/app";
 
 /**
@@ -18,7 +18,17 @@ import { createApp } from "../../src/app/app";
  */
 
 const ORIGIN = "https://app.example.test";
+
+// `ALLOWED_ORIGINS` is honoured now, so the ambient `.env` (which names the
+// developer's dev origins) would decide this suite's outcome. State the origin
+// it calls from instead, and put the environment back afterwards.
+const ambientOrigins = process.env.ALLOWED_ORIGINS;
+process.env.ALLOWED_ORIGINS = ORIGIN;
 const app = createApp();
+afterAll(() => {
+  if (ambientOrigins === undefined) delete process.env.ALLOWED_ORIGINS;
+  else process.env.ALLOWED_ORIGINS = ambientOrigins;
+});
 
 function preflight(path: string, request: { method?: string; headers?: string } = {}) {
   const headers = new Headers({ origin: ORIGIN });

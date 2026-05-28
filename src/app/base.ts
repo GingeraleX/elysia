@@ -22,6 +22,7 @@
 import Elysia from "elysia";
 import { jwt } from "@elysiajs/jwt";
 import { cors, type CORSConfig } from "@elysiajs/cors";
+import { corsOriginFrom, type CorsOrigin } from "./cors-origins";
 import { parseEnv } from "@enviria/contracts";
 import type { WeaviateService } from "../infrastructure/weaviate/service";
 import type { RuntimeState } from "../infrastructure/inference/runtime/runtime-state";
@@ -54,22 +55,33 @@ import type { ChatTurnDeps } from "../application/chat/chat-turn";
  *   - `maxAge` defaults to 5 seconds, so nearly every request paid for a fresh
  *     preflight round trip.
  *
- * `origin: true` reflects the caller instead of naming hosts: an operator's
- * theme is served from their own domain, so there is no fixed list to check
- * against. Reflection is only safe because nothing here authenticates with
- * cookies — keep it that way, or pin the origins.
+ * Which origins may read a response is the one thing `ALLOWED_ORIGINS` decides,
+ * through `corsOriginFrom`: `*` (the contract default, and what every compose
+ * file ships) reflects the caller, a list is an exact allow-list, and an empty
+ * value allows nobody. A host outside that list still gets a normal response —
+ * CORS is a browser rule, and a server-to-server caller sends no `Origin` — but
+ * the browser is never told it may read it.
  */
-const CORS_OPTIONS: CORSConfig = {
-  origin: true,
+const CORS_OPTIONS: Omit<CORSConfig, "origin"> = {
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["authorization", "content-type", "cache-control", "pragma", "accept-language"],
   maxAge: 600,
 };
 
+/**
+ * The origins a browser may call from, from `ALLOWED_ORIGINS`.
+ *
+ * Read per app, in the composition root, for the same reason the secret is: a
+ * malformed environment must surface at boot rather than on somebody's request.
+ */
+export function resolveCorsOrigin(): CorsOrigin {
+  return corsOriginFrom(parseEnv().ALLOWED_ORIGINS);
+}
+
 /** cors + jwt, on a fresh instance: the lineage every route factory extends. */
-export function createBase(jwtSecret: string) {
-  return new Elysia().use(cors(CORS_OPTIONS)).use(
+export function createBase(jwtSecret: string, origin: CorsOrigin = resolveCorsOrigin()) {
+  return new Elysia().use(cors({ ...CORS_OPTIONS, origin })).use(
     jwt({
       name: "jwt",
       secret: jwtSecret,
