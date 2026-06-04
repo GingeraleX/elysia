@@ -3,7 +3,10 @@ import type { WeaviateService } from "../../infrastructure/weaviate/service";
 import type { RuntimeState } from "../../infrastructure/inference/runtime/runtime-state";
 import { createAuthRoutes } from "./auth";
 import { createInitRoutes } from "./init";
-import { createUserConfigRoutes } from "./user-config";
+import { createGuestCollectionsRoutes } from "./user-config/guest-collections";
+import { createConfigCatalogRoutes } from "./user-config/config-catalog";
+import { createUserConfigReadRoutes } from "./user-config/read";
+import { createUserConfigWriteRoutes } from "./user-config/write";
 import { createPublicDiagnosticRoutes, type RouteCensus } from "./public-diagnostics";
 import { createQuerySocketRoutes } from "../ws/query-handler";
 import { createProcessCollectionSocketRoutes } from "../ws/process-collection/lifecycle";
@@ -72,8 +75,13 @@ export interface RouteFactoryContext {
 export const ROUTE_FACTORIES = {
   auth: (c: RouteFactoryContext) => createAuthRoutes(c.app, c.weaviateService),
   init: (c: RouteFactoryContext) => createInitRoutes(c.app, c.weaviateService),
-  userConfig: (c: RouteFactoryContext) =>
-    createUserConfigRoutes(c.app, c.weaviateService, c.runtime),
+  guestCollections: (c: RouteFactoryContext) =>
+    createGuestCollectionsRoutes(c.app, c.weaviateService),
+  configCatalog: (c: RouteFactoryContext) => createConfigCatalogRoutes(c.app),
+  userConfigRead: (c: RouteFactoryContext) =>
+    createUserConfigReadRoutes(c.app, c.weaviateService, c.runtime),
+  userConfigWrite: (c: RouteFactoryContext) =>
+    createUserConfigWriteRoutes(c.app, c.weaviateService, c.runtime),
   publicDiagnostics: (c: RouteFactoryContext) =>
     createPublicDiagnosticRoutes(c.app, c.weaviateService, buildRouteCensus()),
   wsProcessCollection: (c: RouteFactoryContext) =>
@@ -134,14 +142,16 @@ export type RouteFactoryGroup = keyof typeof ROUTE_FACTORIES;
 export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
   auth: ["POST /auth/login", "POST /auth/register"],
   init: ["POST /init/tree/:user_id/:conversation_id", "POST /init/user/:user_id"],
-  userConfig: [
-    "DELETE /user/config/:user_id/:config_id",
-    "GET /guest/collections",
-    "GET /user/config/models",
+  guestCollections: ["GET /guest/collections"],
+  configCatalog: ["GET /user/config/models"],
+  userConfigRead: [
     "GET /user/config/:user_id",
     "GET /user/config/:user_id/:config_id",
     "GET /user/config/:user_id/:config_id/load",
     "GET /user/config/:user_id/list",
+  ],
+  userConfigWrite: [
+    "DELETE /user/config/:user_id/:config_id",
     "PATCH /user/config/frontend_config/:user_id",
     "POST /user/config/:user_id/:config_id",
     "POST /user/config/:user_id/new",

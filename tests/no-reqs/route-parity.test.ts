@@ -104,7 +104,16 @@ type _V3 = Assert<
 type _T16 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["auth"]> ? false : true>;
 type _T17 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["init"]> ? false : true>;
 type _T18 = Assert<
-  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["userConfig"]> ? false : true
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["guestCollections"]> ? false : true
+>;
+type _UC1 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["configCatalog"]> ? false : true
+>;
+type _UC2 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["userConfigRead"]> ? false : true
+>;
+type _UC3 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["userConfigWrite"]> ? false : true
 >;
 type _T19 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["publicDiagnostics"]> ? false : true
@@ -167,6 +176,48 @@ type _DeleteParam = Assert<":collection_name" extends DeleteSegments ? true : fa
 
 type DefaultConfigVerbs = keyof App["~Routes"]["api"]["default_config"];
 type _DefaultConfigPost = Assert<"post" extends DefaultConfigVerbs ? true : false>;
+
+/**
+ * The user-config split's four groups, path by path against the type Eden
+ * reads. The route literals have to survive each factory's chain AND reach
+ * the intersection: `~Routes` is a tree keyed by segment then verb, so
+ * asserting a nested key here fails when a group's chained return type
+ * loses one handler. Not a tautology — the shape is written by hand here,
+ * the type is derived from `ROUTE_FACTORIES`.
+ */
+type GuestCollectionsVerbs = keyof App["~Routes"]["guest"]["collections"];
+type _GuestCollectionsGet = Assert<"get" extends GuestCollectionsVerbs ? true : false>;
+
+type ConfigCatalogVerbs = keyof App["~Routes"]["user"]["config"]["models"];
+type _ConfigCatalogGet = Assert<"get" extends ConfigCatalogVerbs ? true : false>;
+
+/**
+ * Both verbs of the `:config_id` path come from different groups now —
+ * the two GETs from `userConfigRead`, the POST and DELETE from
+ * `userConfigWrite` — so a single arm going missing shrinks this key
+ * type and the assert fires.
+ */
+type ConfigIdVerbs = keyof App["~Routes"]["user"]["config"][":user_id"][":config_id"];
+type _ConfigIdGet = Assert<"get" extends ConfigIdVerbs ? true : false>;
+type _ConfigIdPost = Assert<"post" extends ConfigIdVerbs ? true : false>;
+type _ConfigIdDelete = Assert<"delete" extends ConfigIdVerbs ? true : false>;
+
+/**
+ * The two remaining read-side shapes: `/list` on the user branch and the
+ * `/load` alias under `:config_id`. Both are `get` only; a verb that
+ * leaks onto either would fail the equality in solo-mount, and losing
+ * the segment here fails the shape test.
+ */
+type ConfigListVerbs = keyof App["~Routes"]["user"]["config"][":user_id"]["list"];
+type _ConfigListGet = Assert<"get" extends ConfigListVerbs ? true : false>;
+type ConfigLoadVerbs = keyof App["~Routes"]["user"]["config"][":user_id"][":config_id"]["load"];
+type _ConfigLoadGet = Assert<"get" extends ConfigLoadVerbs ? true : false>;
+
+/** The `/new` POST and the frontend-config PATCH keep their own segments. */
+type ConfigNewVerbs = keyof App["~Routes"]["user"]["config"][":user_id"]["new"];
+type _ConfigNewPost = Assert<"post" extends ConfigNewVerbs ? true : false>;
+type FrontendConfigVerbs = keyof App["~Routes"]["user"]["config"]["frontend_config"][":user_id"];
+type _FrontendConfigPatch = Assert<"patch" extends FrontendConfigVerbs ? true : false>;
 
 /** The boot smoke's source of truth: what a real app object carries. */
 const app = createApp();
