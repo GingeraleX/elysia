@@ -20,7 +20,7 @@
     "@elysiajs/cors": "1.4.3",
     "@elysiajs/jwt": "1.4.2",
     "@enviria/contracts": "workspace:*",
-    "@google/genai": "2.32.0",
+    "@google/genai": "3.0.0",
     "@huggingface/transformers": "4.3.2",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
