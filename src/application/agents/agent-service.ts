@@ -23,18 +23,23 @@
  * the agent can route to the internet on its own — there is no per-message
  * opt-in, exactly like tree.add_tool() in the reference implementation.
  *
+ * This module is the ORCHESTRATOR only. The three concerns that had accreted
+ * around it live in their own modules and are called, not re-implemented
+ * (proven by `agents-wiring.test.ts`):
+ *   `routing-prompt.ts`  — assembles the prompt from the catalog
+ *   `decision-parser.ts` — reads a tool name back out of an untidy answer
+ *   `vocabulary.ts`      — the degraded-routing word heuristics
+ *
  * Phase 3 GAP-7 fix from plan_chat.md
  */
 
 import type { ModelEndpoint } from "../../domain/inference/model-registry";
-import {
-  toolRegistry,
-  type ToolName,
-  type ToolRegistry,
-  type ToolSpec,
-} from "../../domain/graph/tool-registry";
+import { toolRegistry, type ToolName, type ToolRegistry } from "../../domain/graph/tool-registry";
 import { decideByKeyword } from "./keyword-rules";
 import type { AgentDecision } from "./agent-decision";
+import { buildRoutingPrompt } from "./routing-prompt";
+import { extractTool, parseDecision } from "./decision-parser";
+import { looksExternal, looksInternal } from "./vocabulary";
 
 // Re-exports kept so existing import sites (`route-stage.ts`,
 // `system-message.ts`, and the agent tests) do not need a coordinated
@@ -43,103 +48,8 @@ import type { AgentDecision } from "./agent-decision";
 export type { AgentDecision };
 export { decideByKeyword, keywordRuleIds, registerKeywordRule } from "./keyword-rules";
 export type { KeywordRule } from "./keyword-rules";
+export { buildRoutingPrompt } from "./routing-prompt";
 export type { ToolName };
-
-/**
- * Build the routing prompt from the catalog it is handed.
- *
- * Every tool-dependent sentence — the offered list, the "unavailable because
- * no collections" note, and the documents-vs-internet policy — is derived from
- * the specs rather than written per tool id. A new registry row therefore
- * reaches the model without editing this function; the default catalog
- * reproduces the previous wording byte for byte, which is what the default
- * catalog test pins.
- */
-export function buildRoutingPrompt(input: {
-  userQuery: string;
-  hasCollections: boolean;
-  conversationHistory: string;
-  availableTools: readonly string[];
-  /** The full catalog, so tools that exist but are not offered can be named. */
-  specs?: readonly ToolSpec[];
-}): { system: string; user: string } {
-  const {
-    userQuery,
-    hasCollections,
-    conversationHistory,
-    availableTools,
-    specs = toolRegistry.specs,
-  } = input;
-
-  const offered = availableTools
-    .map((id) => specs.find((spec) => spec.id === id))
-    .filter((spec): spec is ToolSpec => spec !== undefined);
-
-  const quoted = (list: readonly ToolSpec[]) => list.map((spec) => `"${spec.id}"`).join("/");
-  const listOf = (list: readonly ToolSpec[]) => {
-    const ids = list.map((spec) => `"${spec.id}"`);
-    if (ids.length <= 1) return ids.join("");
-    return `${ids.slice(0, -1).join(", ")} and ${ids[ids.length - 1]}`;
-  };
-  const ofCategory = (category: ToolSpec["category"]) =>
-    offered.filter((spec) => spec.category === category);
-
-  const toolList = offered.map((spec) => `- "${spec.id}": ${spec.description}`).join("\n");
-
-  // A dependency the deployment does not satisfy is stated once, naming every
-  // tool it removes — including tools added after this code was written.
-  const unavailable = specs.filter((spec) => spec.requiresCollections && !hasCollections);
-  const unavailableNote =
-    unavailable.length > 0
-      ? `\n\nNOTE: ${listOf(unavailable)} are UNAVAILABLE because no knowledge base collections are selected by the user.`
-      : "";
-
-  // Catalog order is the routing order: the first collection-backed tool is the
-  // default document path, the rest are the alternatives a request can name.
-  const documentTools = offered.filter((spec) => spec.requiresCollections);
-  const [primaryDocument, ...alternativeDocuments] = documentTools;
-  const web = ofCategory("web");
-  const lines: string[] = [];
-  if (primaryDocument) {
-    const alternatives =
-      alternativeDocuments.length > 0 ? ` (or ${quoted(alternativeDocuments)})` : "";
-    lines.push(
-      `- The user's own documents, records, customers, orders, products or reports → "${primaryDocument.id}"${alternatives}.`,
-    );
-  }
-  if (web.length > 0) {
-    lines.push(`- Anything outside those documents, or that changes over time → ${quoted(web)}.`);
-  }
-  const responses = ofCategory("response");
-  if (responses.length > 0) {
-    lines.push(`- Conversation, greetings, capability questions → ${quoted(responses)}.`);
-  }
-  if (web.length > 0) {
-    lines.push(
-      "- If the question could be answered either way, prefer the documents unless it is clearly about the outside world.",
-    );
-  }
-
-  const policyNote =
-    web.length > 0 ? `\n\nROUTING POLICY (documents vs internet):\n${lines.join("\n")}` : "";
-
-  const historySection = conversationHistory
-    ? `\n\nRecent conversation:\n${conversationHistory}`
-    : "";
-
-  return {
-    system: `You are a routing agent for an AI assistant. Your ONLY job is to select the best tool for the user's request.
-
-Available tools:
-${toolList}${unavailableNote}${policyNote}
-
-Respond with ONLY valid JSON in this exact format:
-{"tool": "<tool_name>", "reasoning": "<one sentence why>"}
-
-Do not add any other text before or after the JSON.`,
-    user: `${historySection}\n\nUser message: "${userQuery}"\n\nWhich tool should handle this?`,
-  };
-}
 
 /**
  * Regex fast paths for the knowledge-base tools live in `keyword-rules.ts`.
@@ -148,114 +58,6 @@ Do not add any other text before or after the JSON.`,
  * request, which is how "find/summarise/price…" questions landed in Search
  * Documents even when the answer lived on the web.
  */
-
-/**
- * Parse the routing answer.
- *
- * Reasoning models sometimes wrap the object in prose or a code fence, and a
- * truncated sample leaves the closing brace missing. One unparsable answer used
- * to drop the whole turn onto the keyword fallback — i.e. straight back into
- * "Search Documents" — so salvage the first complete {...} block instead.
- */
-function parseDecision(raw: string): { tool?: string; reasoning?: string } | null {
-  const cleaned = raw
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-
-  const candidates = [cleaned];
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  if (start >= 0 && end > start) candidates.push(cleaned.slice(start, end + 1));
-
-  for (const candidate of candidates) {
-    try {
-      const parsed = JSON.parse(candidate) as { tool?: string; reasoning?: string };
-      if (parsed && typeof parsed === "object") return parsed;
-    } catch {
-      /* try the next candidate */
-    }
-  }
-  return null;
-}
-
-/**
- * Recover the tool name when the answer is not parseable JSON.
- *
- * A gateway that routes "auto" to whatever model is free sometimes answers in
- * prose ("I would use query because…") or with a JSON object cut short. The
- * tool name is still in there, so read it from the structured-looking part
- * before giving up on the answer.
- */
-function extractTool(raw: string, allowed: ToolName[]): ToolName | null {
-  const parsed = parseDecision(raw);
-  if (parsed?.tool && allowed.includes(parsed.tool as ToolName)) return parsed.tool as ToolName;
-
-  // {"tool": "query" …} or tool=query, including truncated objects.
-  const labelled = raw.match(/["']?tool["']?\s*[:=]\s*["']?([a-z_]+)/i)?.[1];
-  if (labelled && allowed.includes(labelled as ToolName)) return labelled as ToolName;
-
-  // Distinctive names (underscored) survive even in plain prose, so take the
-  // first one mentioned. "query" is NOT scanned loose: it is an ordinary English
-  // word and would match the explanation, not the decision.
-  let earliest: { at: number; tool: ToolName } | null = null;
-  for (const tool of allowed) {
-    if (!tool.includes("_")) continue;
-    const at = raw.toLowerCase().indexOf(tool);
-    if (at >= 0 && (!earliest || at < earliest.at)) earliest = { at, tool };
-  }
-  if (earliest) return earliest.tool;
-
-  // A bare one-word answer.
-  const bare = raw
-    .trim()
-    .replace(/[.\s"'`]/g, "")
-    .toLowerCase();
-  if (allowed.includes(bare as ToolName)) return bare as ToolName;
-
-  return null;
-}
-
-/**
- * Degraded-routing hint: ONLY consulted when the decision agent is unavailable.
- * Deliberately narrow — with a working model this never runs, and a wrong guess
- * here is worse than the documents default.
- */
-function looksExternal(q: string): boolean {
-  // Internal-data wording wins: "quanti ordini ieri?" is about their records
-  // even though it carries a date, and the web cannot answer it.
-  const internal =
-    /\b(my|our|nostr[oi]|mie[io]|mio|mia|company|azienda|cliente|clienti|order|orders|ordine|ordini|invoice|fattura|fatture|report|document|documento|documenti|quanti|quante|how many)\b/i;
-  if (internal.test(q)) return false;
-  return /\b(news|notizie|latest|breaking|today|oggi|yesterday|ieri|current|attuale|who won|chi ha vinto|weather|meteo|bitcoin|crypto|ethereum|stock price|exchange rate)\b/i.test(
-    q,
-  );
-}
-
-/**
- * Vocabulary of the user's own business data.
- *
- * A question like "what are the pricing differences between the Business plan
- * and the On-Premise plan?" is about the tenant's documents — the collection is
- * even called Business — but the decision agent reads "Business plan" as a
- * public product and sent the turn to the internet, answering with a
- * competitor's SaaS pricing. When the wording is clearly about offers, prices,
- * contracts, clients, tickets or documents, the documents win and the model is
- * not asked.
- */
-const INTERNAL_TERMS =
-  /\b(pricing|price list|listino|prezzi|price|plan|plans|piano|piani|offerta|offering|contract|contratto|invoice|fattura|fatture|order|ordine|ordini|client|cliente|clienti|customer|prodotto|prodotti|product|products|licen[cs]e|licenza|maintenance|manutenzione|canone|sla|ticket|support|supporto|document|documento|documenti|report|procedur|policy|tenant|feature|funzionalità|module|modulo)\b/i;
-
-/** Requests shaped like chart/table/count work belong to the analysis tools. */
-const ANALYSIS_TERMS =
-  /\b(plot|chart|graph|visuali[sz]e?|grafico|dashboard|table|tabella|list|elenco|elenca|count|conta|quanti|quante|how many|average|media|sum|totale|breakdown|distribution|distribuzione|trend|compare|confronta)\b/i;
-
-function looksInternal(q: string): boolean {
-  // "plot the price trend" is a chart request, not a lookup — leave those to
-  // the decision agent so visualize/aggregate/retrieve_structured stay reachable.
-  return INTERNAL_TERMS.test(q) && !looksExternal(q) && !ANALYSIS_TERMS.test(q);
-}
 
 /**
  * Deployment capability passed by the caller: web_search is registered when a
