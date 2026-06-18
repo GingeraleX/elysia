@@ -10,12 +10,13 @@ node_modules/
 # and reproducible installs need the lockfile in the repo.
 
 # Environment Variables (CRITICAL - NEVER COMMIT!)
+# Catch-all plus explicit re-inclusion of the *.example templates. The old list
+# named variants one by one, so .env.development and .env.docker were still
+# committable when the 2026-11 secret audit checked them.
 .env
-.env.local
-.env.*.local
-.env.production
-.env.test
+.env.*
 !.env.example
+!.env.*.example
 !.env.sample
 
 # Build & Output
@@ -90,3 +91,33 @@ venv/
 *.tar.gz
 *.tgz
 **/*.trace
+
+# ── Safety net ────────────────────────────────────────────────────────────────
+# Key material, credential stores and database dumps are never source. Backend
+# held none of these patterns before the 2026-11 secret audit, so an SSH key or a
+# pg_dump dropped anywhere in this tree was committable.
+# Escape hatch when one genuinely has to be committed: git add -f.
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+id_ed25519-sk*
+.netrc
+.pgpass
+*.kdbx
+*.jks
+*.keystore
+dump.sql
+*.dump
+*.sql.gz
+*.sqlite
+*.sqlite3
+# Runtime data — the tenant vector store and its backups stay on the host.
+weaviate_data/
+postgres_data/
+backups/

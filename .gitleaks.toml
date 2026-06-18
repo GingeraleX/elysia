@@ -1,0 +1,148 @@
+# Secret scanning configuration. Extends the upstream ruleset and narrows it only where
+# this repository intentionally ships non-secret material.
+# Docs: https://github.com/gitleaks/gitleaks#configuration
+#
+# This file is intentionally byte-identical in all three repositories (root, backend,
+# frontend). backend/ and frontend/ are separate GitHub repos with their own CI, so
+# they cannot read this copy at scan time; the "Assert gitleaks configs have not
+# drifted" step in .github/workflows/ci.yml fails the build if they diverge.
+#
+# ── Why these two rules exist ─────────────────────────────────────────────────
+# The default upstream ruleset, trufflehog3 and TruffleHog v2 all failed to detect
+# a real 32-character PostgreSQL password committed in docs/ history. The upstream
+# URL rule caps the credential segment (`[^/\s:@]{3,20}`), so any well-generated
+# secret is structurally invisible: measured against that pattern, a 20-char
+# password matches and a 21-char one does not. The cap is backwards — it catches
+# weak credentials and blinds the gate to strong ones. The rule below removes the
+# upper bound.
+#
+# ── Severity ──────────────────────────────────────────────────────────────────
+# gitleaks has no severity filter, so nothing here can drop findings by rank. The
+# equivalent trap lives in the other scanners: trufflehog3's password-in-URL rule is
+# severity LOW, and raising its floor with `-s MEDIUM` deletes it silently (trufflehog3's
+# own default is LOW — leave it there). TruffleHog v2 and trufflehog3 also have no
+# equivalent of gitleaks' `regexTarget = "secret"`: they match against the whole line,
+# so a key name like DB_PASSWORD satisfies a `db`+`_`+`password` placeholder pattern
+# and every real finding is suppressed. That is why the URL rule below keeps the
+# credential in its own capture group.
+
+[extend]
+useDefault = true
+
+# ── Rule 1: credentials embedded in a connection URL, any length ──────────────
+[[rules]]
+id = "url-embedded-credential"
+description = "Credential embedded directly in a connection URL (scheme://user:secret@host)"
+# Group 1 is the secret. No upper bound on its length.
+regex = '''(?i)\b(?:[a-z][a-z0-9+.\-]{2,15})://[^\s"'/@:]{1,80}:([^\s"'/@:]{8,})@'''
+secretGroup = 1
+keywords = ["://"]
+  [rules.allowlist]
+  description = "Interpolation, placeholder words, and documentation exemplars"
+  # Target the captured secret, not the whole match. Judged against the whole match,
+  # a placeholder pattern such as `db`+`_`+`password` is satisfied by the KEY NAME on
+  # any line that carries one, and real findings disappear. See rule 2's allowlist.
+  regexTarget = "secret"
+  regexes = [
+    # ${VAR}, ${VAR:-default}, $VAR, {{ var }} — never a literal secret
+    '''\$\{?[A-Za-z_]''',
+    '''\{\{.+?\}\}''',
+    # the placeholder vocabulary this repository actually ships
+    '''(?i)change[_-]?me''',
+    '''(?i)(replace|insert|fill)[_-]?(me|in|here)''',
+    '''(?i)your[_-]?(api[_-]?)?(key|secret|password|token|passwd)''',
+    '''(?i)^(?:user|admin|root|db|database|app|svc|service|test|demo|guest|build|prod|dev)?[:_-]?(?:pass(?:word|wd)?|pwd|secret|token|changeme|placeholder|example|dummy|sample)''',
+    # masked / redacted / all-same-character values
+    '''(?i)(redacted|masked|notareal|fake)''',
+    '''^[x.*_\-]+$''',
+    # angle-bracket templates: <PASSWORD>, <db_password>
+    '''^<[^>]+>$''',
+  ]
+
+# ── Rule 2: a config key holding a database credential as a literal ───────────
+# Independent of Rule 1 so that a bare `DB_PASSWORD=` still trips when no `://` is
+# present anywhere. RE2 has no lookahead or lookbehind, so the boundaries are built
+# from consumed characters instead:
+#   • the leading `(?:^|[\s"'=,])` consumes the delimiter and deliberately omits `$`
+#     and `{`, so a `${VAR}` interpolation is never mistaken for a key;
+#   • the value class excludes `:` `/` parens and braces, which is what stops this
+#     rule from re-matching a URL that Rule 1 already owns;
+#   • the terminator accepts a quote, comma, bracket, whitespace or end of line.
+# Separators between the words of a key name are optional, so `db_password` and
+# `dbPassword` both match. Every one of these details is pinned by the positive and
+# negative fixtures, because each was a real defect in an earlier draft of this file.
+[[rules]]
+id = "database-url-credential"
+description = "Database connection key assigned a literal credential"
+# One capture group only (secretGroup = 1); every other group is non-capturing.
+# The leading `(?:^|[\s"'=,])` consumes the delimiter instead of using a
+# lookbehind (RE2 has none) and deliberately omits `$` and `{`, so a `${VAR}`
+# interpolation is never read as a key. Separators are optional so camelCase
+# (`dbPassword`, `postgresPassword`) matches, and the terminator accepts a
+# trailing comma or bracket. Every one of these details is pinned by the
+# positive/negative harness, because each was a real defect before it was caught.
+regex = '''(?i)(?:^|[\s"'=,])(?:database[_-]?url|shadow[_-]?database[_-]?url|db[_-]?password|postgres(?:ql)?[_-]?password|pg[_-]?password)["']?\s*[:=]\s*["']?([^:/\s"',;(){}\[\]]{8,})["']?(?:[\s,;#)\]]|$)'''
+secretGroup = 1
+keywords = ["database_url", "databaseurl", "shadow_database_url", "db_password", "dbpassword", "postgres_password", "postgrespassword", "pg_password"]
+  [rules.allowlist]
+  description = "Interpolation, placeholder words, and documentation exemplars"
+  # regexTarget MUST be `secret`: with the default `match`, the pattern below that
+  # allows for a `db`/`user` prefix followed by `password` is satisfied by the key
+  # name itself, so `DB_PASSWORD=<real secret>` matches, is judged a placeholder and
+  # is silently suppressed. That was reproduced, not theorised.
+  regexTarget = "secret"
+  regexes = [
+    # value begins with $ or ( : shell substitution, ${VAR}, ${VAR:-default}
+    '''^[$?({]''',
+    # a code-level reference to configuration, not a literal credential
+    '''(?i)^process\.env''',
+    '''(?i)^(?:os\.environ|os\.getenv|getenv|env\[|std::env)''',
+    # an ALL_CAPS identifier is a variable reference, not a credential
+    '''^[A-Z][A-Z0-9_]*$''',
+    '''\{.+?\}''',
+    '''\{\{.+?\}\}''',
+    '''(?i)change[_-]?me''',
+    '''(?i)(replace|insert|fill)[_-]?(me|in|here)''',
+    '''(?i)your[_-]?''',
+    '''(?i)^(?:user|postgres|db|test|demo)?[:_-]?(?:pass(?:word|wd)?|pwd|secret)''',
+    '''(?i)(redacted|masked|notareal|fake)''',
+    '''^[x.*_\-<]+$''',
+  ]
+
+# ── Global allowlists ─────────────────────────────────────────────────────────
+[[allowlists]]
+description = "Tracked environment templates and the CI job that needs a valid JWT shape"
+paths = [
+  '''^\.env\.example$''',
+  '''^\.env\.production\.example$''',
+  '''^docker/\.env\.[a-z.]+example$''',
+  '''^local-ai/\.env\.local\.example$''',
+  '''^\.github/workflows/ci\.yml$''',
+]
+# NOTE: `^docker/\.env\.docker$` was removed from this list. It named a real (not
+# `*.example`) environment file — the exact path that carried a committed
+# credential. Keeping a live env file exempt from the scanner suppresses the
+# finding instead of fixing it. Environment templates are matched above by the
+# explicit `*.example` paths, which is the only class that should be exempt.
+
+[[allowlists]]
+description = "The repository's own redaction fixtures: synthetic credentials that exist solely to be detected by the secret-scanner tests"
+paths = [
+  '''(^|/)tests?/.*(raw[-_]?audit|secret|redact).*\.(ts|js|py)$''',
+]
+
+[[allowlists]]
+description = "Dependency lockfiles and generated output — integrity hashes are not secrets"
+paths = [
+  '''(^|/)bun\.lock$''',
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)yarn\.lock$''',
+]
+
+[[allowlists]]
+description = "Vendored build artifacts from the upstream Python/Next reference tree (minified bundles whose identifier collisions trip generic rules)"
+paths = [
+  '''(^|/)elysia/api/static/''',
+  '''(^|/)src/elysia/api/static/''',
+  '''(^|/)search/search_index\.json$''',
+]
