@@ -121,3 +121,8 @@ dump.sql
 weaviate_data/
 postgres_data/
 backups/
+# What ingestion stages before chunking: the tenant's own uploaded documents.
+# UPLOAD_DIR defaults to this, and docs/configuration.md promises it is
+# gitignored — the rule has to live here too, because this tree is published
+# standalone and the monorepo's copy of the rule does not apply to it.
+uploads/
