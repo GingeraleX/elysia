@@ -1,0 +1,145 @@
+/**
+ * graphModel.test.ts — canonical flow-view graph, built from ToolRegistry.
+ *
+ * Offline (no Weaviate/Postgres/model): the graph is a pure projection of the
+ * deployment's registered tools + the locale resources, so completeness, leaf
+ * convention, branch/root flags, authored metadata and localization are all
+ * assertable without a running stack.
+ */
+
+import { describe, it, expect } from "bun:test";
+import {
+  buildAvailableGraph,
+  leafNodeId,
+  rootLabel,
+  toolNodeLabel,
+  leafLabel,
+  reasoningText,
+} from "../../src/domain/graph/graph-model";
+import { createToolRegistry } from "../../src/domain/graph/tool-registry";
+import { defined } from "../support/narrow";
+
+const ALL = { hasCollections: true, webSearch: true };
+
+describe("graphModel.leafNodeId", () => {
+  it("text_response is its own leaf", () => {
+    expect(leafNodeId("text_response")).toBe("text_response");
+  });
+  it("retrieval tools split into <tool>_text_response", () => {
+    expect(leafNodeId("query")).toBe("query_text_response");
+    expect(leafNodeId("aggregate")).toBe("aggregate_text_response");
+    expect(leafNodeId("web_search")).toBe("web_search_text_response");
+  });
+});
+
+describe("graphModel.buildAvailableGraph — completeness", () => {
+  it("builds root + every tool + a leaf per retrieval tool when all are available", () => {
+    const g = buildAvailableGraph(ALL, "en");
+    // root + 6 tools + 5 leaves (every tool except text_response, which is its own leaf)
+    expect(Object.keys(g.nodes)).toHaveLength(12);
+    expect(g.nodes.root).toBeDefined();
+    for (const tool of [
+      "text_response",
+      "query",
+      "aggregate",
+      "visualize",
+      "retrieve_structured",
+      "web_search",
+    ]) {
+      expect(g.nodes[tool]).toBeDefined();
+    }
+    for (const tool of ["query", "aggregate", "visualize", "retrieve_structured", "web_search"]) {
+      expect(g.nodes[`${tool}_text_response`]).toBeDefined();
+    }
+    // 6 root→tool edges + 5 tool→leaf edges
+    expect(g.edges).toHaveLength(11);
+    expect(g.edges).toContainEqual(["root", "query"]);
+    expect(g.edges).toContainEqual(["query", "query_text_response"]);
+  });
+
+  it("offers only text_response with no collections and no web search", () => {
+    const g = buildAvailableGraph({ hasCollections: false, webSearch: false }, "en");
+    expect(Object.keys(g.nodes).sort()).toEqual(["root", "text_response"]);
+    expect(g.edges).toEqual([["root", "text_response"]]);
+  });
+
+  it("drops web_search when SearXNG is unavailable but keeps the knowledge tools", () => {
+    const g = buildAvailableGraph({ hasCollections: true, webSearch: false }, "en");
+    expect(g.nodes.web_search).toBeUndefined();
+    expect(g.nodes.query).toBeDefined();
+    // root + 5 tools + 4 leaves
+    expect(Object.keys(g.nodes)).toHaveLength(10);
+  });
+
+  it("hides a tool the user disabled so the graph matches what the router can pick", () => {
+    // The opt-outs live with the registry, so this test owns them instead of
+    // switching web_search off for every other test in the process.
+    const registry = createToolRegistry();
+    const userId = "graph-user";
+    registry.setEnabled(userId, "web_search", false);
+
+    const g = buildAvailableGraph({ ...ALL, userId }, "en", registry);
+
+    expect(g.nodes.web_search).toBeUndefined();
+    expect(g.nodes.web_search_text_response).toBeUndefined();
+    expect(g.edges).not.toContainEqual(["root", "web_search"]);
+    // …and the process-wide registry never saw it.
+    expect(buildAvailableGraph({ ...ALL, userId }, "en").nodes.web_search).toBeDefined();
+  });
+});
+
+describe("graphModel.buildAvailableGraph — authored metadata & flags", () => {
+  it("marks the root as root + branch, and never bakes reasoning into a node", () => {
+    const g = buildAvailableGraph(ALL, "en");
+    expect(defined(g.nodes.root).is_root).toBe(true);
+    expect(defined(g.nodes.root).is_branch).toBe(true);
+    expect(defined(g.nodes.root).description).toBeNull();
+    // No node carries a `reasoning` field — that lives on traversal edges only.
+    for (const node of Object.values(g.nodes)) {
+      expect("reasoning" in node).toBe(false);
+    }
+  });
+
+  it("gives tool nodes the authored docstring and leaves a null description", () => {
+    const g = buildAvailableGraph(ALL, "en");
+    expect(defined(g.nodes.query).is_branch).toBe(true);
+    expect(defined(g.nodes.query).is_root).toBe(false);
+    expect(typeof defined(g.nodes.query).description).toBe("string");
+    expect((defined(g.nodes.query).description ?? "").length).toBeGreaterThan(20);
+    // text_response answers on itself → not a branch
+    expect(defined(g.nodes.text_response).is_branch).toBe(false);
+    const leaf = g.nodes.query_text_response;
+    expect(defined(leaf).is_branch).toBe(false);
+    expect(defined(leaf).is_root).toBe(false);
+    expect(defined(leaf).description).toBeNull();
+  });
+});
+
+describe("graphModel — localization", () => {
+  it("resolves node labels per locale, never hardcoded English", () => {
+    expect(rootLabel("en")).toBe("Root");
+    expect(rootLabel("it")).toBe("Radice");
+    expect(toolNodeLabel("query", "en")).toBe("Search Documents");
+    expect(toolNodeLabel("query", "it")).toBe("Cerca documenti");
+    expect(leafLabel("aggregate", "en")).toBe("Aggregate answer");
+    expect(leafLabel("aggregate", "it")).toBe("Aggrega risposta");
+  });
+
+  it("builds an Italian graph with Italian node names", () => {
+    const g = buildAvailableGraph(ALL, "it");
+    expect(defined(g.nodes.root).name).toBe("Radice");
+    expect(defined(g.nodes.text_response).name).toBe("Risposta testuale");
+    expect(defined(g.nodes.web_search).name).toBe("Ricerca web");
+    expect(defined(g.nodes.query_text_response).name).toBe("Cerca documenti risposta");
+  });
+
+  it("resolves router reasoning keys to localized text", () => {
+    expect(reasoningText("identityGreeting", "en")).toBe(
+      "Identity or greeting — no retrieval needed.",
+    );
+    expect(reasoningText("identityGreeting", "it")).toBe(
+      "Identità o saluto — nessun recupero necessario.",
+    );
+    expect(reasoningText("aggregateKeyword", "en")).toBe("Aggregation keyword detected.");
+  });
+});

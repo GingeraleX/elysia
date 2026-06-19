@@ -3,12 +3,15 @@
 This directory contains **three MCP (Model Context Protocol) servers** that supercharge Cursor AI with comprehensive context about your application:
 
 ## 🔍 MCP #1: Database Inspector (`weaviate-inspector.py`)
+
 Real-time access to inspect your Weaviate database, enabling accurate code generation with exact field names and live data structure.
 
 ## 🔬 MCP #2: Vector Debugging Toolkit (`weaviate-inspector.py`)
+
 Direct insight into your RAG pipeline: embeddings, chunking, and similarity search. Debug why queries return certain results in real-time.
 
 ## 🧠 MCP #3: Repository Brain (`repo-brain.py`)
+
 Complete codebase awareness. Search across all files (even closed ones), find function signatures, track imports, and get cross-file context.
 
 ## Installation
@@ -21,11 +24,13 @@ pip install -r requirements.txt
 ```
 
 Or install manually:
+
 ```bash
 pip install fastapi uvicorn weaviate-client pydantic sentence-transformers openai numpy
 ```
 
 Dependencies include:
+
 - `fastapi` + `uvicorn` - Web server
 - `weaviate-client` - Weaviate database client
 - `pydantic` - Request/response validation
@@ -46,7 +51,7 @@ MCP_PORT=3001
 WEAVIATE_API_KEY=your_api_key_if_needed
 OPENAI_API_KEY=your_openai_key_for_embeddings
 
-# Note: If OPENAI_API_KEY is not set, the server will use 
+# Note: If OPENAI_API_KEY is not set, the server will use
 # sentence-transformers for local embedding generation
 ```
 
@@ -58,6 +63,7 @@ python weaviate-inspector.py
 ```
 
 Or run in background:
+
 ```bash
 # Windows
 start /B python weaviate-inspector.py
@@ -111,51 +117,67 @@ Create `.vscode/settings.json` in workspace root:
 Once configured, use `@db` prefix in Cursor chat:
 
 ### List All Classes
+
 ```
 @db list all classes
 ```
+
 **Result:** Returns all Weaviate class names (TenantConfig, Collection, Document, etc.)
 
 ### Get Class Schema
+
 ```
 @db show me the schema for TenantConfig
 ```
+
 **Result:** Returns all properties with their data types and descriptions
 
 ### Get Specific Object
+
 ```
 @db get the Collection object with id 'abc-123'
 ```
+
 **Result:** Returns the full object with all properties
 
 ### Get Object with Tenant Validation
+
 ```
 @db get Collection 'abc-123' for tenant 'tenant-456'
 ```
+
 **Result:** Returns object if tenant matches, error if mismatch
 
 ### Query Objects by Tenant
+
 ```
 @db query Collections for tenant 'tenant-123'
 ```
+
 **Result:** Returns up to 10 Collections for that tenant
 
 ### Query with Specific Properties
+
 ```
 @db query Documents for tenant 'tenant-123' with properties 'filename,content'
 ```
+
 **Result:** Returns only specified properties
 
 ### Get Class Statistics
+
 ```
 @db stats for Documents in tenant 'tenant-123'
 ```
+
 **Result:** Returns count of documents for that tenant
 
 ### Get Tenant Summary
+
 ```
 @db summary for tenant 'tenant-123'
 ```
+
 **Result:** Returns object counts for all classes for that tenant
 
 ## API Endpoints
@@ -173,15 +195,18 @@ The MCP server exposes these endpoints:
 ## Benefits
 
 ### 1. Zero Hallucinations
+
 Cursor sees exact field names from your live Weaviate schema, eliminating guesswork.
 
 **Before:**
+
 ```python
 # Cursor might hallucinate field names
 results = client.query.get("Collection", ["name", "desc", "items"])  # ❌ Wrong fields
 ```
 
 **After:**
+
 ```
 You: @db show schema for Collection
 Cursor sees: name, description, document_count, embedding_model, chunk_size...
@@ -191,6 +216,7 @@ results = client.query.get("Collection", ["name", "description", "document_count
 ```
 
 ### 2. Live Data Inspection
+
 Check actual data without leaving Cursor.
 
 ```
@@ -199,6 +225,7 @@ Result: Shows full config with model_provider, agent_style, etc.
 ```
 
 ### 3. Tenant Validation
+
 Verify tenant isolation is working correctly.
 
 ```
@@ -207,11 +234,12 @@ Result: Shows only documents for that tenant
 ```
 
 ### 4. Quick Debugging
+
 Inspect data structure during development.
 
 ```
 You: @db summary for tenant 'tenant-123'
-Result: 
+Result:
 {
   "TenantConfig": 2,
   "Collection": 5,
@@ -224,12 +252,15 @@ Result:
 ## Vector Debugging Toolkit Usage (MCP #2)
 
 ### Chunk Text
+
 ```
 @vector chunk this text: "Your long document text here that needs to be split into smaller chunks for processing..."
 ```
+
 **Result:** Returns chunks with metadata (index, start/end positions, length)
 
 **Custom chunking:**
+
 ```
 POST /vector/chunk
 {
@@ -240,12 +271,15 @@ POST /vector/chunk
 ```
 
 ### Get Text Embedding
+
 ```
 @vector get embedding for "sample query text"
 ```
+
 **Result:** Returns embedding vector (384 or 1536 dimensions depending on model)
 
 **With specific model:**
+
 ```
 POST /vector/embed
 {
@@ -257,12 +291,15 @@ POST /vector/embed
 ```
 
 ### Find Similar Documents (Killer Feature!)
+
 ```
 @vector for tenant 't-123', find 3 documents in 'Document' class similar to "quarterly financial report"
 ```
+
 **Result:** Returns top 3 most similar documents with similarity scores
 
 **API format:**
+
 ```
 POST /vector/similar
 {
@@ -275,16 +312,21 @@ POST /vector/similar
 ```
 
 ### Chunk and Embed (Full Pipeline Test)
+
 ```
 @vector chunk and embed this text: "Test how my document will be processed before storage..."
 ```
+
 **Result:** Shows how text is chunked and each chunk embedded
 
 ### Debug Complete Retrieval Pipeline
+
 ```
 @vector debug retrieval for query "sales report Q4" in tenant "t-123" class "Document"
 ```
+
 **Result:** Complete debug info including:
+
 - Query embedding details
 - Search parameters
 - All matching documents with similarity scores
@@ -293,6 +335,7 @@ POST /vector/similar
 ## API Endpoints (Complete Reference)
 
 ### Database Inspection (MCP #1)
+
 - `GET /` - Health check
 - `GET /classes` - List all Weaviate classes
 - `GET /schema/{class_name}` - Get schema for specific class
@@ -302,6 +345,7 @@ POST /vector/similar
 - `GET /tenant/{tenant_id}/summary` - Get tenant data summary
 
 ### Vector Debugging (MCP #2)
+
 - `POST /vector/chunk` - Chunk text with overlap
 - `POST /vector/embed` - Get embedding for text
 - `POST /vector/similar` - Find similar documents (semantic search)
@@ -313,15 +357,18 @@ POST /vector/similar
 ### MCP #1: Database Inspection
 
 #### 1. Zero Hallucinations
+
 Cursor sees exact field names from your live Weaviate schema.
 
 **Before:**
+
 ```python
 # Cursor might hallucinate field names
 results = client.query.get("Collection", ["name", "desc", "items"])  # ❌ Wrong
 ```
 
 **After:**
+
 ```
 You: @db show schema for Collection
 Cursor: Shows exact fields: name, description, document_count, embedding_model...
@@ -331,12 +378,14 @@ results = client.query.get("Collection", ["name", "description", "document_count
 ```
 
 #### 2. Live Data Inspection
+
 ```
 @db get TenantConfig 'config-123' for tenant 'tenant-456'
 → Shows full config with all actual values
 ```
 
 #### 3. Tenant Validation
+
 ```
 @db query Documents for tenant 'test-tenant'
 → Verifies tenant isolation is working
@@ -345,6 +394,7 @@ results = client.query.get("Collection", ["name", "description", "document_count
 ### MCP #2: Vector Debugging
 
 #### 1. Debug Irrelevant Results
+
 ```
 @vector debug retrieval for query "sales report" in tenant "t-123"
 → See exactly why certain documents are being returned
@@ -353,6 +403,7 @@ results = client.query.get("Collection", ["name", "description", "document_count
 ```
 
 #### 2. Test Chunking Strategy
+
 ```
 @vector chunk this text: "[long document]"
 → See how text is split before storage
@@ -361,6 +412,7 @@ results = client.query.get("Collection", ["name", "description", "document_count
 ```
 
 #### 3. Compare Embedding Models
+
 ```
 # Test with OpenAI
 POST /vector/embed {"text": "test", "model": "text-embedding-3-small"}
@@ -372,6 +424,7 @@ POST /vector/embed {"text": "test", "model": "sentence-transformers/all-MiniLM-L
 ```
 
 #### 4. Validate RAG Pipeline
+
 ```
 @vector chunk and embed this text: "[sample document]"
 → Test the complete ingestion pipeline
@@ -446,22 +499,29 @@ Compare results:
 ### Scenario: Adding a new feature to query user's collections
 
 1. **Check schema:**
+
    ```
    @db show schema for Collection
    ```
+
    Cursor now knows exact fields: `name`, `description`, `document_count`, `tenant_id`, etc.
 
 2. **Inspect sample data:**
+
    ```
    @db query Collections for tenant 'your-test-tenant' limit 1
    ```
+
    Cursor sees actual data structure.
 
 3. **Generate code:**
+
    ```
    Write a Python function to query all collections for a tenant and return their names and document counts
    ```
+
    Cursor generates:
+
    ```python
    def get_tenant_collections(client, tenant_id: str):
        results = (
@@ -483,21 +543,25 @@ Compare results:
 ## Troubleshooting
 
 ### MCP Server Won't Start
+
 - Check Python version (3.8+)
 - Verify all dependencies installed: `pip install -r requirements.txt`
 - Check port 3001 is not in use: `netstat -an | findstr 3001`
 
 ### Cursor Can't Connect
+
 - Ensure MCP server is running
 - Check Cursor settings JSON is correct
 - Restart Cursor after configuration changes
 
 ### Weaviate Connection Errors
+
 - Verify Weaviate is running: `docker ps`
 - Check WEAVIATE_URL is correct
 - Test connection: `curl http://localhost:8080/v1/schema`
 
 ### No Data Returned
+
 - Verify tenant_id is correct
 - Check objects exist: `@db summary for tenant 'your-tenant-id'`
 - Ensure tenant_id property exists in schema
@@ -512,6 +576,7 @@ Compare results:
 ## Advanced Usage
 
 ### Custom Queries
+
 The MCP server can be extended with custom endpoints. Add to `weaviate-inspector.py`:
 
 ```python
@@ -522,8 +587,9 @@ async def my_custom_query(tenant_id: str):
 ```
 
 ### Integration with CI/CD
+
 Start MCP server in test environments for AI-assisted test generation.
 
 ### Team Sharing
-Share the same MCP configuration across team via workspace settings.
 
+Share the same MCP configuration across team via workspace settings.

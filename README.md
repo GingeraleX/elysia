@@ -35,17 +35,17 @@ variable is documented in [`../docs/configuration.md`](../docs/configuration.md)
 
 ## Scripts
 
-| Script                  | Command                                                     |
-| ----------------------- | ----------------------------------------------------------- |
-| `bun run dev`           | watch-mode dev server (`src/index.ts`)                       |
-| `bun run build`         | bundle to `dist/` (native deps kept external)                |
-| `bun run start`         | run `src/index.ts`                                           |
-| `bun run typecheck`     | `tsc --noEmit`                                               |
-| `bun run lint`          | `eslint src tests --ext .ts --max-warnings=0`                |
-| `bun run lint:fix`      | ESLint with `--fix`                                          |
-| `bun test`              | unit tests (`tests/no_reqs` need no external services)       |
-| `bun run test:coverage` | coverage report                                              |
-| `bun run test:security` | `bun test --grep 'CRITICAL'` (tenant-isolation / auth tests) |
+| Script                  | Command                                                       |
+| ----------------------- | ------------------------------------------------------------- |
+| `bun run dev`           | watch-mode dev server (`src/index.ts`)                        |
+| `bun run build`         | bundle to `dist/` (native deps kept external)                 |
+| `bun run start`         | run `src/index.ts`                                            |
+| `bun run typecheck`     | `tsc --noEmit`                                                |
+| `bun run lint`          | `eslint src tests --max-warnings=0` (flat config, no `--ext`) |
+| `bun run lint:fix`      | ESLint with `--fix`                                           |
+| `bun test`              | unit tests (`tests/no-reqs` need no external services)        |
+| `bun run test:coverage` | coverage report                                               |
+| `bun run test:security` | `bun test --grep 'CRITICAL'` (tenant-isolation / auth tests)  |
 
 Lint runs with `--max-warnings=0`: zero errors **and** zero warnings, with no
 per-directory rule overrides or legacy-error budget.
@@ -54,30 +54,42 @@ per-directory rule overrides or legacy-error budget.
 
 ```
 src/
-  index.ts        ElysiaJS app — route + WebSocket wiring and server bootstrap only
-  routes/         thin HTTP handlers (collections, data-import, settings, theme,
-                  tools, admin-users, model-catalog, system-config, tree-config,
-                  feedback, diagnostics, db, api, util)
-  services/       domain logic — AgentService, ingestion/, brain/, EmbeddingService,
-                  ToolRegistry, ResourcePlanner, turnGraph, themeService, config,
-                  prisma (the single PrismaClient), PipelineLogger
-  weaviate/       WeaviateService (src/weaviate/service.ts) + schema definitions
-  embeddings/     embedding providers
-  middleware/     auth + tenancy middleware; tenancy MUST wrap every data route
-  config/         runtime configuration and defaults
-  locales/        i18n resources for system / reasoning trace text
-  audit/          AuditLogger — structured event logging
+  index.ts        entry point the package scripts and images invoke
+  app/            composition root: base.ts (cors + jwt), app.ts (createApp + `App`),
+                  server.ts (bootstrap), index.ts (the stable import surface)
+  domain/         pure: no framework, no I/O
+    config/       Settings, BackendConfig, FrontendConfig and their defaults
+    locales/      i18n resources for system / reasoning trace text
+    brain/        persona prompt and its context formatter
+    graph/        graph-model, preset-validation, tool-registry
+    display/      display payload types and sample payloads
+    inference/    model catalogs, model registry and label resolvers
+    errors.ts     ErrorCode, AppError and constructors — no HTTP status anywhere
+  application/    orchestration; depends on ports, never on a concrete adapter
+    chat/         chat-turn, its port, pipeline/{resolve,route,tool,answer,title,persist}
+    ingestion/    the local extractor, chunkers, handlers, manager and router
+    presets/ collections/ agents/ tenancy/ theme/ planning/ embeddings/
+  infrastructure/ adapters
+    weaviate/     WeaviateService + per-aggregate repositories behind WeaviateQueryPort
+    persistence/  the single PrismaClient plus account/quota repositories
+    inference/    process supervisor, model runtime, slot state
+    embeddings/   provider adapters; observability/ the audit logger; web-search/ searxng
+  presentation/   HTTP and socket delivery
+    http/         STATUS_BY_CODE, toHttp/fail (the error → status table), json-object
+    routes/       thin HTTP handlers; auth lives in routes/auth.ts
+    ws/           query + process-collection sockets; middleware/ tenancy, super-admin
+  shared/         pipeline-logger.ts — cross-cutting, deliberately not a fifth layer
 prisma/
   schema.prisma   AUTH ONLY: User + Session (PostgreSQL)
-migrations/       Prisma migrations
+  migrations/     Prisma migrations
 mcp-server/       MCP helpers (repo-brain, weaviate-inspector)
 tests/
-  no_reqs/        run with no external services
-  requires_env/   need a live Weaviate + PostgreSQL
+  no-reqs/        run with no external services
+  requires-env/   need a live Weaviate + PostgreSQL
 ```
 
 **Thin routes, fat services.** Every input is validated with Elysia `t.*`. There is
-exactly one `PrismaClient`, imported from `src/services/prisma.ts`.
+exactly one `PrismaClient`, imported from `src/infrastructure/persistence/prisma.ts`.
 
 ## Tenancy invariants
 
@@ -92,8 +104,8 @@ These are correctness and security rules, not style preferences:
 
 ## Tests
 
-`bun:test`, TypeScript, co-located as `*.test.ts`. `tests/no_reqs/` runs without
-services; `tests/requires_env/` needs a live Weaviate and PostgreSQL. Mock the Prisma
+`bun:test`, TypeScript, co-located as `*.test.ts`. `tests/no-reqs/` runs without
+services; `tests/requires-env/` needs a live Weaviate and PostgreSQL. Mock the Prisma
 singleton and the Weaviate client — unit tests never touch real infrastructure. Security
 tests are named `it("🔒 CRITICAL: …")`. Every new route or service needs a happy path,
 unauthenticated (401), tenant isolation (403/404), role authorization, input validation

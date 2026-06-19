@@ -3,6 +3,7 @@
 Thank you for taking the time to contribute to Elysia!
 
 > And if you like the project, but just don’t have time to contribute, that’s fine. There are other easy ways to support the project and show your appreciation, which we would also be very happy about:
+>
 > - Star the project
 > - Tweet/post on social media about it
 > - Tell your friends about it!
@@ -12,8 +13,8 @@ Thank you for taking the time to contribute to Elysia!
 - [Reporting Bugs](#reporting-bugs)
 - [Suggesting Enhancements](#suggesting-enhancements)
 - [Guidelines for Pull Requests](#guidelines-for-pull-requests)
-    - [Branch Structure](#branch-structure)
-    - [Naming Scheme](#naming-scheme)
+  - [Branch Structure](#branch-structure)
+  - [Naming Scheme](#naming-scheme)
 
 ## Reporting Bugs
 
@@ -25,11 +26,11 @@ A good bug report shouldn’t leave others needing to chase you up for more info
 - Determine if your bug is really a bug and not an error on your side e.g. using incompatible environment components/versions (Make sure that you have read [the documentation](https://weaviate.github.io/elysia/)).
 - To see if other users have experienced (and potentially already solved) the same issue you are having, check if there is not already a bug report existing for your bug or error in the bug tracker.
 - Collect information about the bug:
-    - Stack trace (Traceback) if applicable, or terminal output
-    - OS, Platform and Version (Windows, Linux, macOS, x86, ARM)
-    - Python version
-    - Possibly your input and the output
-    - Can you reliably reproduce the issue? And can you also reproduce it with older versions?
+  - Stack trace (Traceback) if applicable, or terminal output
+  - OS, Platform and Version (Windows, Linux, macOS, x86, ARM)
+  - Python version
+  - Possibly your input and the output
+  - Can you reliably reproduce the issue? And can you also reproduce it with older versions?
 - For Elysia specifically, which revolves around using LLMs for tasks. Make sure that your issue is not an 'LLM issue' - is it an LLM making a mistake, calling the wrong tool? Does the problem persist when trying different LLMs? Can you try with larger LLMs that are less likely to make mistakes?
 
 ## Suggesting Enhancements
@@ -49,7 +50,7 @@ For your suggestion:
 - Provide a step-by-step description of the suggested enhancement in as many details as possible.
 - Describe the current behavior and explain which behavior you expected to see instead and why. At this point you can also tell which alternatives do not work for you.
 - You may want to include screenshots or screen recordings which help you demonstrate the steps or point out the part which the suggestion is related to.
-- Explain why this enhancement would be useful to most Elysia users. 
+- Explain why this enhancement would be useful to most Elysia users.
 
 ## Guidelines for Pull Requests
 
@@ -60,7 +61,6 @@ Elysia uses [black](https://github.com/psf/black) for formatting Python code.
 The `main` and `dev` branches will be used in active development of Elysia and will be contributing towards the next release. Pull requests that involve new features should be made to the `main` branch. Smaller improvements such as bugfixes should be made to a current release branch, prefixed with `release/`
 
 When a new version of Elysia is released, the release tag will be created from `main` and a new branch called `release/vY.Z.x` will be created for bug fixes or chores. The `release/vY.Z.x` branch serves as the snapshot of the earlier version for fixes.
-
 
 > **Example**
 >
@@ -91,21 +91,24 @@ Examples:
 ## Testing
 
 To run the tests, you need to install the dev extra of Elysia, via
+
 ```bash
 pip install "elysia-ai[dev]"
 ```
+
 or from the source
+
 ```bash
 pip install ".[dev]"
 ```
 
 Due to the nature of Elysia's development being heavily involved with LLMs and Weaviate collections, tests are split into two categories:
 
-- `no_reqs`, which have no requirements and deal with the base functionality of Elysia
-- `requires_env`, which require several API keys in your environment
+- `no-reqs`, which have no requirements and deal with the base functionality of Elysia
+- `requires-env`, which require several API keys in your environment
 
-The `requires_env` directory of tests require access to a Weaviate cluster as well as an OpenAI API key and an OpenRouter API key. There is no guarantee that running the tests in `requires_env` will be cheap - there will be a lot of LLM calls in these tests. It is not required for you to pass all of the tests in `requires_env`. Any serious contributions can be tested by the Elysia team fully without requirements for you to pay for running the tests.
+The `requires-env` directory of tests require access to a Weaviate cluster as well as an OpenAI API key and an OpenRouter API key. There is no guarantee that running the tests in `requires-env` will be cheap - there will be a lot of LLM calls in these tests. It is not required for you to pass all of the tests in `requires-env`. Any serious contributions can be tested by the Elysia team fully without requirements for you to pay for running the tests.
 
-But you should be expected that if your contributions contain changes to the codebase, at least all of the tests in the `no_reqs` directory pass successfully.
+But you should be expected that if your contributions contain changes to the codebase, at least all of the tests in the `no-reqs` directory pass successfully.
 
 Any questions please send an email to me at danny@weaviate.io!

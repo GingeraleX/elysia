@@ -1,0 +1,83 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# This repository is a git submodule of the Enviria monorepo and is also a
+# standalone GitHub repository, so it needs its own copy of the secret gate: a
+# rule fixed in the parent repository does not run here when a PR targets this
+# one directly. `.gitleaks.toml` is kept byte-identical to the root copy, and the
+# parent's CI fails if the two diverge.
+jobs:
+  secrets:
+    name: Secrets — diff scan, full history, tracked env files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan the changes for committed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          config-path: .gitleaks.toml
+
+      - name: Reject committed .env files
+        run: |
+          # Anything named .env* is a violation unless it is explicitly a template.
+          # An enumerated allow-list of *secret* names is what let docker/.env.docker
+          # be committed in the first place, so the check is inverted.
+          FOUND=$(git ls-files | grep -E '(^|/)\.env' | grep -vE '(^|/)\.env[^/]*\.(example|sample)$' || true)
+          if [ -n "$FOUND" ]; then
+            echo "::error::Committed environment file:"
+            echo "$FOUND"
+            exit 1
+          fi
+          echo "No committed .env files"
+
+      # ── Full-history scan ────────────────────────────────────────────────────
+      # gitleaks-action above only inspects the commits in the diff, so a credential
+      # merged long ago stays hidden forever and every future PR looks clean.
+      # `--log-opts=--all` walks every commit reachable from every ref, which is the
+      # only way to catch a value that was added, deleted at HEAD, and left in history.
+      - name: Full-history secret scan (all refs)
+        continue-on-error: true # PROMOTION: remove this line once historical findings are purged
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          set -eu
+          curl -sSLo /tmp/gl.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gl.tgz" | sha256sum -c -
+          tar -xzf /tmp/gl.tgz -C /tmp gitleaks
+          /tmp/gitleaks version
+          git config --global --add safe.directory "$PWD"
+          # --redact keeps the discovered value out of the job log; findings are
+          # reported by rule id, path and commit, which is all a triager needs.
+          # Exit nonzero on a finding so that deleting continue-on-error above is
+          # genuinely the only step left needed to make this a hard gate.
+          if /tmp/gitleaks detect --source . --config .gitleaks.toml \
+               --log-opts=--all --redact --no-banner; then
+            echo "No historical findings"
+          else
+            echo "::warning title=Full-history scan found secrets::Historical findings are listed above."
+            echo "Non-blocking until they are purged from history; then delete"
+            echo "continue-on-error above and this step will fail the build."
+            exit 1
+          fi

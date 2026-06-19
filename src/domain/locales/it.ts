@@ -1,0 +1,147 @@
+import type { Messages } from "./types";
+
+const it: Messages = {
+  auth: {
+    emailPasswordRequired: "Email e password sono obbligatori",
+    passwordTooShort: "La password deve contenere almeno 6 caratteri",
+    passwordMustContainLettersAndNumbers: "La password deve contenere sia lettere che numeri",
+    userAlreadyExists: "Esiste già un utente con questa email",
+    registrationSuccessful: "Utente registrato con successo",
+    registrationFailed: "Registrazione fallita. Riprova.",
+    invalidEmailOrPassword: "Email o password non validi",
+    loginFailed: "Accesso fallito. Riprova.",
+    userHasNoTenants: "L'utente non ha tenant associati",
+    registrationPending:
+      "Account creato. Un super-admin deve approvarlo prima che tu possa accedere.",
+    accountPending: "Questo account è in attesa di approvazione da parte di un super-admin.",
+    accountRejected:
+      "Questo account non è stato approvato. Contatta l'amministratore se ritieni che sia un errore.",
+  },
+  validation: {
+    missingRequiredFields: "Campi obbligatori mancanti",
+    missingTenantId: "tenant_id mancante",
+    missingUserId: "user_id mancante",
+    missingCollectionName: "collection_name mancante",
+    invalidJson: "JSON non valido",
+  },
+  tenant: {
+    couldNotResolve:
+      "Impossibile risolvere il tuo tenant. Assicurati che il tuo account sia completamente inizializzato e riprova.",
+  },
+  apiKeys: {
+    geminiRequired:
+      "La modalità Cloud richiede una chiave API Gemini. Aggiungi gemini_api_key in Impostazioni → Chiavi API, o passa alla modalità Locale.",
+    cloudKeysRequired:
+      "La modalità Cloud richiede queste chiavi API: {keys}. Aggiungile in Impostazioni → Chiavi API, o passa alla modalità Locale.",
+  },
+  ocr: {
+    visionModelNotRunning:
+      "⚠ Il modello vision (slot OCR) non è in esecuzione. La qualità dell'estrazione di immagini/PDF sarà ridotta. Passa alla modalità Ingest o Brain nelle Impostazioni per risultati migliori.",
+  },
+  collections: {
+    collectionNameRequired: "collection_name è obbligatorio",
+  },
+  chat: {
+    /** Shown in the trace when a requested preset was rejected and canonical ran. */
+    presetUnavailable: "Quel preset non è disponibile — uso il grafo predefinito.",
+    statusThinking: "Sto pensando…",
+    statusWritingResponse: "Sto scrivendo la risposta…",
+    statusAggregating: "Aggregazione dati…",
+    statusVisualizing: "Visualizzazione…",
+    statusRetrieving: "Recupero dati…",
+    statusQuerying: "Interrogazione…",
+    statusSearchingWeb: "Ricerca sul web…",
+    userIdQueryRequired: "user_id e query sono obbligatori",
+    missingApiKey:
+      "Nessuna API key configurata per il provider **{provider}**.\n\nVai in **Impostazioni → Configurazione AI** per aggiungere la tua API key, poi riprova.",
+    searchFailed: '⚠ Ricerca fallita nella collezione "{collection}": {error}',
+    reasoningAggregated: "Aggregati {records} record.",
+    reasoningVisualized: "Visualizzati {records} record da {collections} collezioni.",
+    reasoningRetrievedAs: "Recuperati {records} record come {type}.",
+    reasoningRetrieved: "Recuperati {records} record da {collections} collezioni.",
+    reasoningWebSearched: "Ricerca sul web per “{query}”: {results} risultati.",
+    reasoningWebNone: "Ricerca sul web per “{query}”: nessun risultato.",
+    webSearchFailed: "⚠ Ricerca web non riuscita: {error}",
+    suggestionInsights: "Quali sono gli insight principali di {collections}?",
+    suggestionSummarize: "Puoi riassumere i dati più importanti?",
+    suggestionTrends: "Quali trend riesci a identificare in questo dataset?",
+    suggestionHelp: "Come puoi aiutarmi?",
+    suggestionOverview: "Puoi mostrarmi una panoramica dei dati disponibili?",
+    suggestionAnalysis: "Che tipo di analisi puoi eseguire?",
+    respondInLanguage: "Rispondi in {language}.",
+    guestLimitReached:
+      "Hai esaurito i {limit} messaggi guest di oggi. Si azzera alle {resets} (UTC). Crea un account per continuare.",
+    guestIngestionBlocked:
+      "L'importazione di documenti richiede un account approvato. Puoi comunque chattare come guest.",
+    modelTimedOut: "Il modello non ha risposto in tempo. Riprova.",
+    streamCutShort:
+      "Il modello ha smesso di rispondere in tempo, quindi questa risposta potrebbe essere incompleta.",
+  },
+  graph: {
+    root: "Radice",
+    answerSuffix: "risposta",
+    tools: {
+      text_response: "Risposta testuale",
+      query: "Cerca documenti",
+      aggregate: "Aggrega",
+      visualize: "Visualizza",
+      retrieve_structured: "Recupero strutturato",
+      web_search: "Ricerca web",
+    },
+    reasoning: {
+      aggregateKeyword: "Parola chiave di aggregazione rilevata.",
+      visualizeKeyword: "Parola chiave di visualizzazione rilevata.",
+      tableRequest: "Richiesta di tabella/elenco rilevata.",
+      ticketRetrieval: "Recupero ticket/issue rilevato.",
+      productRetrieval: "Recupero prodotto/ecommerce rilevato.",
+      documentRetrieval: "Recupero documento rilevato.",
+      threadRetrieval: "Recupero thread/conversazione rilevato.",
+      messageRetrieval: "Recupero di un singolo messaggio rilevato.",
+      noCollections: "Nessuna collezione selezionata — risposta diretta.",
+      identityGreeting: "Identità o saluto — nessun recupero necessario.",
+      conversationalMeta: "Richiesta conversazionale o meta — nessun recupero necessario.",
+      explicitWeb: "Richiesta esplicita di ricerca su internet.",
+      internalBusinessData: "Domanda sui dati aziendali — ricerca nella knowledge base.",
+      recoveredNonJson: "Recuperato da una risposta di routing non JSON.",
+      fallbackDocuments:
+        "Fallback — modello di routing non disponibile; ricerca nella knowledge base.",
+      fallbackDefault: "Fallback — modello di routing non disponibile.",
+    },
+  },
+  audit: {
+    signInRequired: "L'audit grezzo è disponibile solo per account autenticati e approvati.",
+    notApproved: "L'audit grezzo è disponibile solo per account approvati.",
+    noTenant: "Questo account non è associato a un tenant.",
+    tenantMismatch: "Accesso negato — l'audit grezzo è limitato al tuo tenant.",
+    disabled: "L'audit grezzo è disattivato per questo tenant.",
+    expired:
+      "Nessun audit grezzo disponibile per questo turno. Gli audit grezzi scadono 30 minuti dopo il turno.",
+  },
+  presets: {
+    canonicalName: "Predefinito (tutti gli strumenti)",
+    signInRequired: "Accedi per usare i preset.",
+    notApproved: "Il tuo account è in attesa di approvazione.",
+    tenantMismatch: "Accesso negato — quel preset appartiene a un altro tenant.",
+    roleRequired: "Solo un OWNER o un ADMIN del tenant può modificare i preset.",
+    defaultOnly: "Gli ospiti possono usare solo il preset predefinito del tenant.",
+    notFound: "Preset non trovato.",
+    invalid: "Il grafo del preset non è valido.",
+    nameRequired: "Il nome del preset è obbligatorio.",
+    readOnly: "Il preset canonico non può essere modificato.",
+  },
+  users: {
+    ownerOnly: "Accesso negato — questo endpoint richiede il ruolo OWNER.",
+    userNotFound: "Utente non trovato.",
+    invalidRole: "Ruolo non valido. Ruoli consentiti: USER, ADMIN, OWNER.",
+    ownerAllowlistOnly:
+      "Il ruolo OWNER può essere assegnato solo agli account in allowlist super-admin (OWNER_EMAILS).",
+    superAdminRoleFixed:
+      "Questo account è in allowlist super-admin: il ruolo OWNER non può essere modificato.",
+    selfRoleChange: "Non puoi modificare il tuo stesso ruolo.",
+    roleUpdated: "Ruolo aggiornato.",
+    statusUpdated: "Stato dell'account aggiornato.",
+    invalidStatus: "Stato non valido. Usa APPROVED, PENDING o REJECTED.",
+  },
+};
+
+export default it;
