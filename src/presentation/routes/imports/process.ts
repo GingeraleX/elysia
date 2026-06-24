@@ -7,7 +7,7 @@
  */
 import type { DecoratedApp } from "../../../app/base";
 import type { TenantPort } from "../route-deps";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logError } from "../../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../../http/errors";
 import { denialResponse } from "../../http/denial";
 import { resolveCallerScope, scopeDepsFor } from "../../../application/tenancy/caller-scope";
@@ -35,7 +35,7 @@ export default function createImportProcessRoutes(app: DecoratedApp, weaviateSer
           const tenantId = scoped.scope.tenantId;
           if (!tenantId) {
             // An unresolvable scope refuses rather than falling back to the path id.
-            console.error(`❌ Caller ${scoped.scope.userId || "(anonymous)"} has no tenant`);
+            logError(`❌ Caller ${scoped.scope.userId || "(anonymous)"} has no tenant`);
             return denialResponse("forbidden", "Caller has no tenant");
           }
 
@@ -45,7 +45,7 @@ export default function createImportProcessRoutes(app: DecoratedApp, weaviateSer
 
           return { success: true };
         } catch (error) {
-          console.error("[process-collection] Error:", error);
+          logError("[process-collection] Error:", error);
           set.status = STATUS_BY_CODE.internal;
           return { success: false, error: "Internal server error" };
         }

@@ -4,7 +4,7 @@
  */
 
 import type { EmbeddingHandler, RawChunk } from "../types";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logError } from "../../../shared/pipeline-logger";
 
 export class JsonHandler implements EmbeddingHandler {
   supports(mime: string): boolean {
@@ -53,7 +53,7 @@ export class JsonHandler implements EmbeddingHandler {
       return chunks;
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
-      console.error(`❌ JSON processing error: ${errorMsg}`);
+      logError(`❌ JSON processing error: ${errorMsg}`);
       throw new Error(`Failed to process JSON: ${errorMsg}`, { cause: error });
     }
   }

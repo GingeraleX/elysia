@@ -5,6 +5,7 @@
 
 import type { EmbeddingHandler, RawChunk } from "../types";
 import { PdfChunker } from "../chunkers/pdf-chunker";
+import { logError } from "../../../shared/pipeline-logger";
 
 export class PdfHandler implements EmbeddingHandler {
   private chunker = new PdfChunker();
@@ -37,7 +38,7 @@ export class PdfHandler implements EmbeddingHandler {
       const { text } = await parser.getText();
       return this.chunker.chunk(text);
     } catch (error) {
-      console.error("❌ PDF parsing error:", error);
+      logError("❌ PDF parsing error:", error);
       throw new Error(
         `Failed to parse PDF: ${error instanceof Error ? error.message : "unknown error"}`,
         { cause: error },

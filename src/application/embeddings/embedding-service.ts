@@ -5,7 +5,7 @@
 
 import { pipeline } from "@huggingface/transformers";
 import type { FeatureExtractionPipeline } from "@huggingface/transformers";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logError } from "../../shared/pipeline-logger";
 
 export interface EmbeddingResult {
   text: string;
@@ -81,7 +81,7 @@ export class EmbeddingService {
             // element to a number without asserting a concrete buffer type.
             return Array.from(result.data, (value) => Number(value));
           } catch (error) {
-            console.error(`Error embedding text: ${error}`);
+            logError(`Error embedding text: ${error}`);
             return new Array(this.getDimension()).fill(0);
           }
         }),
@@ -105,7 +105,7 @@ export class EmbeddingService {
       this.extractor = await pipeline("feature-extraction", this.MODEL);
       logInfo(`✅ Model loaded successfully`);
     } catch (error) {
-      console.error(`❌ Failed to load model:`, error);
+      logError(`❌ Failed to load model:`, error);
       throw error;
     } finally {
       this.isInitializing = false;

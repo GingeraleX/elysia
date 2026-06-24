@@ -8,7 +8,7 @@
  */
 
 import { Filters } from "weaviate-client";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn } from "../../shared/pipeline-logger";
 import { oldestFirst, toCollectionRow } from "./collection-row-fields";
 import type { Row } from "./collection-row-fields";
 import type { CollectionRow } from "./service";
@@ -133,7 +133,7 @@ export class CollectionRegistry {
         });
       }
     } catch (error) {
-      console.warn(
+      logWarn(
         `Failed to update collection record count: ${error instanceof Error ? error.message : "Unknown error"}`,
       );
     }
@@ -159,7 +159,7 @@ export class CollectionRegistry {
         });
       }
     } catch (error) {
-      console.warn(
+      logWarn(
         `Failed to update collection status: ${error instanceof Error ? error.message : error}`,
       );
     }
@@ -222,7 +222,7 @@ export class CollectionRegistry {
                   },
                 })
                 .catch((e: unknown) =>
-                  console.warn(
+                  logWarn(
                     `[getTenantCollections] Failed to patch record_count for ${dataClassName}:`,
                     e,
                   ),
@@ -278,7 +278,7 @@ export class CollectionRegistry {
 
       const row = objects[0];
       if (!row) {
-        console.warn(
+        logWarn(
           `[WeaviateService] updateCollectionMetadataJson: no Collection found for "${collectionName}"`,
         );
         return;

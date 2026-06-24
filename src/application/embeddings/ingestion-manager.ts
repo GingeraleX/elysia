@@ -29,7 +29,7 @@ import {
   getBestModelForRole,
   getModelProvider,
 } from "../../infrastructure/embeddings/providers/model-registry";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logError } from "../../shared/pipeline-logger";
 
 /** The one capability the manager needs from the MIME router. */
 export type FileRouter = Pick<EmbeddingRouter, "resolve">;
@@ -182,7 +182,7 @@ export class IngestionManager {
           summary.byType[sourceType].files += 1;
           summary.byType[sourceType].chunks += embedded.length;
         } catch (error) {
-          console.error(`❌ Failed to process ${file.name}:`, error);
+          logError(`❌ Failed to process ${file.name}:`, error);
           await this.audit.logError(
             "file_processing",
             userContext.userId,
@@ -219,7 +219,7 @@ export class IngestionManager {
         embeddedObjects: allEmbeddedObjects,
       };
     } catch (error) {
-      console.error("❌ Ingestion failed:", error);
+      logError("❌ Ingestion failed:", error);
       await this.audit.logError(
         "ingestion",
         userContext.userId,

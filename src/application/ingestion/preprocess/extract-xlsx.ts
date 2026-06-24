@@ -7,7 +7,7 @@
  * workbook has no non-empty sheets the raw file is returned unchanged
  * so ingestion still produces a page rather than an empty list.
  */
-import { plog, fmtBytes, b64Bytes } from "../../../shared/pipeline-logger";
+import { plog, fmtBytes, b64Bytes, logWarn } from "../../../shared/pipeline-logger";
 import type { RawFilePayload } from "./types";
 
 export async function extractXlsx(file: RawFilePayload): Promise<RawFilePayload[]> {
@@ -37,7 +37,7 @@ export async function extractXlsx(file: RawFilePayload): Promise<RawFilePayload[
     });
     return results.length > 0 ? results : [file];
   } catch (e: unknown) {
-    console.warn(
+    logWarn(
       `[FilePreprocessor] XLSX extraction failed for ${file.filename}: ${(e as Error).message} — sending raw`,
     );
     plog(

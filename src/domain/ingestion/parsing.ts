@@ -6,7 +6,7 @@
  * environment or touches a store, which is what makes it testable without a
  * model call.
  */
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn } from "../../shared/pipeline-logger";
 import type { ExtractedRecord } from "./record";
 
 // ─────────────────────────────────────────────────
@@ -103,7 +103,7 @@ export function parseExtractionJson(text: string): ExtractedRecord[] {
   const salvaged: ExtractedRecord[] = [];
   for (const chunk of scanObjects(body)) salvaged.push(...recordsFromJson(chunk));
   if (salvaged.length === 0 && body) {
-    console.warn("[IngestionEngine] JSON parse failed — no complete object in response");
+    logWarn("[IngestionEngine] JSON parse failed — no complete object in response");
   }
   return salvaged;
 }

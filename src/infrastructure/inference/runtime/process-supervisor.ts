@@ -20,7 +20,7 @@
  */
 import { spawn, type ChildProcess } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../../shared/pipeline-logger";
 import { resolveEnvLocalPath } from "./runtime-state";
 
 /** Where the control plane lives, from the environment, normalised. */
@@ -93,9 +93,9 @@ export async function callRouterControl(
       signal: AbortSignal.timeout(5000),
     });
     if (res.ok) return (await res.json()) as Record<string, unknown>;
-    console.error(`⚠️  Router control API returned ${res.status} for ${path} — falling through`);
+    logError(`⚠️  Router control API returned ${res.status} for ${path} — falling through`);
   } catch (e) {
-    console.error(`⚠️  Router control API unreachable for ${path} — falling through:`, String(e));
+    logError(`⚠️  Router control API unreachable for ${path} — falling through:`, String(e));
   }
   return null;
 }
@@ -153,7 +153,7 @@ export function spawnStackRestart(
   // Catch async spawn errors (ENOENT, EACCES) — the response has already been
   // sent, so this is for ops rather than for the caller.
   child.on("error", (err: Error) => {
-    console.error(`❌ Stack restart spawn error (pid=${child.pid}):`, err.message);
+    logError(`❌ Stack restart spawn error (pid=${child.pid}):`, err.message);
   });
   child.unref();
 
@@ -323,7 +323,7 @@ export async function writeEnvLocal(vars: Record<string, string>): Promise<void>
     return;
   }
 
-  console.warn(
+  logWarn(
     "⚠️  writeEnvLocal: no AGENTS_ENV_FILE / AGENTS_SCRIPT / SSH_AGENTS_CMD configured — env.local not updated",
   );
 }

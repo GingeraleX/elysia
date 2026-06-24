@@ -13,7 +13,7 @@
  * "which GGUF is loaded" is the answer that decides whether the *next* save
  * needs to swap anything.
  */
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../../shared/pipeline-logger";
 import { MODEL_SWAP_CATALOG, resolveSwapModel } from "../../../domain/inference/model-registry";
 import {
   callRouterControl,
@@ -193,7 +193,7 @@ export async function applyModelConfig(
         message: `Swapping ${key} → ${label} (port ${targetPort}). Poll /api/custom/model-status for readiness.`,
       });
     } catch (err) {
-      console.error(`❌  applyModelConfig spawn failed for ${key}:`, err);
+      logError(`❌  applyModelConfig spawn failed for ${key}:`, err);
       results.push({ slot: key, spawned: false, message: `Spawn failed: ${String(err)}` });
     }
   }
@@ -201,7 +201,7 @@ export async function applyModelConfig(
   // Persist every changed model variable in one write.
   if (Object.keys(envUpdates).length > 0) {
     writeEnvLocal(envUpdates).catch((e) =>
-      console.warn("⚠️  writeEnvLocal failed (non-fatal):", String(e)),
+      logWarn("⚠️  writeEnvLocal failed (non-fatal):", String(e)),
     );
   }
 

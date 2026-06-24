@@ -21,7 +21,7 @@
 import type { DecoratedApp } from "../../../app/base";
 import type { TenantPort } from "../route-deps";
 import { detectLocale, getMessages } from "../../../domain/locales";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../../shared/pipeline-logger";
 
 /** A stored Collection row as returned by WeaviateService.getTenantCollections. */
 interface CollectionListRow {
@@ -84,7 +84,7 @@ export function createGuestCollectionsRoutes(app: DecoratedApp, weaviateService:
 
           const showcaseTenantId = await weaviateService.getShowcaseTenantId();
           if (!showcaseTenantId) {
-            console.warn("⚠️  Guest collections requested but no showcase tenant exists");
+            logWarn("⚠️  Guest collections requested but no showcase tenant exists");
             return { success: true, collections: [], message: msg.auth.userHasNoTenants };
           }
 
@@ -101,7 +101,7 @@ export function createGuestCollectionsRoutes(app: DecoratedApp, weaviateService:
         } catch (error) {
           const message =
             error instanceof Error ? error.message : "Error fetching guest collections";
-          console.error("❌ Error fetching guest collections:", message);
+          logError("❌ Error fetching guest collections:", message);
           return { success: false, error: message, collections: [] };
         }
       })
