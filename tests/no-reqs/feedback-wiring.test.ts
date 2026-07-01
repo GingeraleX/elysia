@@ -1,7 +1,7 @@
 /**
  * The feedback store is a module now, and this is the test that says so.
  *
- * `feedback.test.ts` drives the four methods through WeaviateService, so it
+ * `feedback.test.ts` drives the store's methods through WeaviateService, so it
  * would stay green if the class quietly re-implemented them inline. This file
  * replaces the store with a spy: every method must be reached, and the class
  * must hand it the five collaborators it needs rather than reaching for them
@@ -30,6 +30,9 @@ void mock.module("../../src/infrastructure/weaviate/feedback", () => ({
     }
     async deleteFeedback(params: { query_id: string }) {
       calls.push(`delete:${params.query_id}`);
+    }
+    async deleteFeedbackForConversation(userId: string, conversationId: string) {
+      calls.push(`delete-all:${userId}:${conversationId}`);
     }
     async getFeedbackMetadata(userId: string) {
       calls.push(`metadata:${userId}`);
@@ -60,10 +63,11 @@ describe("WeaviateService feedback", () => {
       feedback: 1,
     });
     await service.deleteFeedback({ user_id: "u1", conversation_id: "c1", query_id: "q2" });
+    await service.deleteFeedbackForConversation("u1", "c1");
     await service.getFeedbackMetadata("u1");
     await service.listFeedback({ tenant_id: "t1" });
 
-    expect(calls).toEqual(["save:q1", "delete:q2", "metadata:u1", "list:t1"]);
+    expect(calls).toEqual(["save:q1", "delete:q2", "delete-all:u1:c1", "metadata:u1", "list:t1"]);
     expect(typeof handed?.v3).toBe("function");
     expect(typeof handed?.retry).toBe("function");
     expect(typeof handed?.resolveTenantForUser).toBe("function");

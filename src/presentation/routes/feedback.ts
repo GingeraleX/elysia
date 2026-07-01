@@ -2,17 +2,24 @@
  * Feedback Routes
  * Mirrors: elysia/api/routes/feedback.py
  */
-import { unavailable } from "../../domain/errors";
+import { conflict, forbidden, notFound, unavailable, type AppError } from "../../domain/errors";
 import { fail } from "../http/errors";
 import { t } from "elysia";
 import type { DecoratedApp } from "../../app/base";
 import type { FeedbackRoutesPort, TenantPort } from "./route-deps";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { denialResponse } from "../http/denial";
-import { resolveCallerScope, scopeDepsFor } from "../../application/tenancy/caller-scope";
+import {
+  resolveCallerScope,
+  resolveAdminScope,
+  scopeDepsFor,
+} from "../../application/tenancy/caller-scope";
 import { isSuperAdminEmail } from "../middleware/super-admin";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logError } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { recordFeedback } from "../../application/feedback/record";
+import { replayTurn, type ReplayRefusal } from "../../application/feedback/replay";
+import type { TurnRunner } from "../../application/chat/chat-turn-port";
 
 /**
  * A vote names a user, but the scope decides whether that user is the caller;
@@ -31,9 +38,49 @@ const FEEDBACK_CLEAR_BODY = t.Object({
   query_id: t.String({ minLength: 1 }),
 });
 
+/**
+ * The turn to re-run.
+ *
+ * The same three keys as a vote, plus the interface language: the re-run
+ * answers in the reader's language, and a turn is told the language it must
+ * answer in rather than guessing it.
+ */
+const FEEDBACK_RERUN_BODY = t.Object({
+  user_id: t.String({ minLength: 1 }),
+  conversation_id: t.String({ minLength: 1 }),
+  query_id: t.String({ minLength: 1 }),
+  locale: t.Optional(t.String()),
+});
+
+/**
+ * What the feedback routes need beyond the data layer.
+ *
+ * The re-run drives a real turn, and the route has no business knowing how a
+ * turn is put together: it asks for one to be run and reads the answer.
+ */
+export interface FeedbackRoutesDeps {
+  /** Runs a turn on the re-run's behalf. */
+  runTurn: TurnRunner;
+}
+
+/**
+ * Why a re-run was refused, as the error it raises.
+ *
+ * A table rather than a switch in the handler: the refusal is a decision the
+ * application already made, and the route only says what it means over HTTP.
+ */
+const REPLAY_REFUSALS: Record<ReplayRefusal, () => AppError> = {
+  "not-found": () => notFound("No rating was cast on that turn"),
+  forbidden: () => forbidden("That turn belongs to another tenant"),
+  "conversation-gone": () => notFound("That conversation was deleted"),
+  "no-history": () => conflict("That rating kept no history, so there is nothing to re-run"),
+  "not-completed": () => unavailable("The re-run did not reach an answer"),
+};
+
 export default function createFeedbackRoutes(
   app: DecoratedApp,
   weaviateService: FeedbackRoutesPort & TenantPort,
+  deps: FeedbackRoutesDeps,
 ) {
   return (
     app
@@ -53,16 +100,22 @@ export default function createFeedbackRoutes(
               `\n👍 ADD FEEDBACK: user=${scoped.scope.userId} conv=${conversation_id} query=${query_id}`,
             );
 
-            await weaviateService.saveFeedback({
-              user_id: scoped.scope.userId,
-              conversation_id,
-              query_id,
+            // The rating is kept with the turn it was cast on: the question, the
+            // answer and the trace. A rating on its own cannot be acted on, and
+            // cannot be replayed.
+            await recordFeedback({
+              userId: scoped.scope.userId,
+              conversationId: conversation_id,
+              queryId: query_id,
               feedback,
+              tenantId: scoped.scope.tenantId,
+              transcript: weaviateService,
+              votes: weaviateService,
             });
             return { error: "" };
           } catch (error) {
             const message = error instanceof Error ? error.message : "Failed to add feedback";
-            console.error("❌ Error adding feedback:", message);
+            logError("❌ Error adding feedback:", message);
             const mapped = fail(unavailable(message, error), set);
             return { error: mapped.message };
           }
@@ -92,12 +145,68 @@ export default function createFeedbackRoutes(
             return { error: "" };
           } catch (error) {
             const message = error instanceof Error ? error.message : "Failed to remove feedback";
-            console.error("❌ Error removing feedback:", message);
+            logError("❌ Error removing feedback:", message);
             const mapped = fail(unavailable(message, error), set);
             return { error: mapped.message };
           }
         },
         { body: FEEDBACK_CLEAR_BODY },
+      )
+
+      /**
+       * Re-run a rated turn, with the rating applied.
+       *
+       * On demand and tenant-scoped, as the ADR says: the caller is scoped
+       * like every other write, and the vote's own tenant decides whether it
+       * may be replayed at all. Nothing re-runs a turn by itself — this route
+       * is the whole of the "on demand".
+       *
+       * The re-run is a **second** turn: the answer the reader already saw is
+       * not rewritten, and the new turn says in its trace which turn it
+       * re-runs and with what rating.
+       */
+      .post(
+        "/feedback/rerun",
+        async ({ body, headers, set }) => {
+          try {
+            const { user_id, conversation_id, query_id, locale = "" } = body;
+            const scoped = await resolveCallerScope(
+              { authorization: headers.authorization, claimedUserId: user_id, action: "write" },
+              scopeDepsFor(weaviateService),
+            );
+            if (!scoped.ok) return denialResponse(scoped.denial);
+
+            const outcome = await replayTurn({
+              userId: scoped.scope.userId,
+              conversationId: conversation_id,
+              queryId: query_id,
+              tenantId: scoped.scope.tenantId ?? "",
+              locale,
+              votes: weaviateService,
+              conversations: weaviateService,
+              runTurn: deps.runTurn,
+            });
+
+            if (!outcome.ok) {
+              logInfo(
+                `\n🔁 RERUN FEEDBACK REFUSED: user=${scoped.scope.userId} conv=${conversation_id} query=${query_id} reason=${outcome.reason}`,
+              );
+              const mapped = fail(REPLAY_REFUSALS[outcome.reason](), set);
+              return { error: mapped.message };
+            }
+
+            logInfo(
+              `\n🔁 RERUN FEEDBACK: user=${scoped.scope.userId} conv=${conversation_id} query=${query_id} tenant=${scoped.scope.tenantId ?? ""} new_query=${outcome.queryId}`,
+            );
+            return { error: "", query_id: outcome.queryId, answer: outcome.answer };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "Failed to re-run the turn";
+            logError("❌ Error re-running the turn:", message);
+            const mapped = fail(unavailable(message, error), set);
+            return { error: mapped.message };
+          }
+        },
+        { body: FEEDBACK_RERUN_BODY },
       )
 
       /**
@@ -162,7 +271,7 @@ export default function createFeedbackRoutes(
           return { properties, items, total_feedback: total, error: "" };
         } catch (error) {
           const message = error instanceof Error ? error.message : "Failed to list feedback";
-          console.error("❌ Error listing feedback:", message);
+          logError("❌ Error listing feedback:", message);
           set.status = STATUS_BY_CODE.internal;
           return { properties: {}, items: [], total_feedback: 0, error: message };
         }
@@ -178,7 +287,28 @@ export default function createFeedbackRoutes(
         } catch (error) {
           const message =
             error instanceof Error ? error.message : "Failed to get feedback metadata";
-          console.error("❌ Error getting feedback metadata:", message);
+          logError("❌ Error getting feedback metadata:", message);
+          const mapped = fail(unavailable(message, error), set);
+          return { error: mapped.message };
+        }
+      })
+
+      // The admin evaluation summary: every vote cast by the space's members,
+      // aggregated for the chart. Tenant-scoped and gated to tenant admins.
+      .get("/admin/feedback/summary", async ({ headers, set }) => {
+        try {
+          const scoped = await resolveAdminScope(
+            { authorization: headers.authorization, action: "read" },
+            scopeDepsFor(weaviateService),
+          );
+          if (!scoped.ok) return denialResponse(scoped.denial);
+
+          const metadata = await weaviateService.getFeedbackMetadataByTenant(scoped.scope.tenantId);
+          return { error: "", ...metadata };
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : "Failed to get tenant feedback summary";
+          logError("❌ Error getting tenant feedback summary:", message);
           const mapped = fail(unavailable(message, error), set);
           return { error: mapped.message };
         }
