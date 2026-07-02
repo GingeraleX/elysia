@@ -6,9 +6,14 @@
 import { t } from "elysia";
 import type { DecoratedApp } from "../../../app/base";
 import { detectLocale, getMessages } from "../../../domain/locales";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logError } from "../../../shared/pipeline-logger";
 import type { ConfigPort, ConversationPort, TenantPort } from "../route-deps";
-import { LOCALE_NATIVE_NAMES, callLLM, loadSettingsForUser } from "./llm";
+import { callLLM, loadSettingsForUser } from "./llm";
+import { parseQuestionList } from "../../../application/llm/question-list";
+import {
+  digestTableFences,
+  followUpSystemPrompt,
+} from "../../../application/chat/follow-up-context";
 
 export default function createUtilFollowUpRoutes(
   app: DecoratedApp,
@@ -28,7 +33,6 @@ export default function createUtilFollowUpRoutes(
           // unlike chat answers which follow the language of the question.
           const resolvedLocale = detectLocale(locale);
           const wsMsg = getMessages(resolvedLocale);
-          const languageInstruction = ` ${wsMsg.chat.respondInLanguage.replace("{language}", LOCALE_NATIVE_NAMES[resolvedLocale])}`;
 
           try {
             // Load user settings for correct model/endpoint resolution (guests
@@ -44,7 +48,7 @@ export default function createUtilFollowUpRoutes(
                 historyText = recent
                   .map((t: { role?: string; type?: string; content?: string; text?: string }) => {
                     const role = t?.role ?? t?.type ?? "user";
-                    const content = t?.content ?? t?.text ?? "";
+                    const content = digestTableFences(t?.content ?? t?.text ?? "");
                     return `${role}: ${content}`;
                   })
                   .filter(Boolean)
@@ -58,12 +62,7 @@ export default function createUtilFollowUpRoutes(
               ? `\nThe user has these knowledge base collections available: ${collection_names}.`
               : "";
 
-            const systemPrompt =
-              "You are a helpful assistant. Based on the conversation and available data sources below, " +
-              "suggest exactly 3 concise follow-up questions the user might ask next. " +
-              "Make the questions specific and useful for a business data assistant. " +
-              "Return ONLY a numbered list (1. ... 2. ... 3. ...), no extra text." +
-              languageInstruction;
+            const systemPrompt = followUpSystemPrompt(resolvedLocale);
 
             // /no_think: prevents Qwen3 thinking chain from consuming all tokens.
             const userPrompt = historyText
@@ -83,11 +82,9 @@ export default function createUtilFollowUpRoutes(
               `[follow_up_suggestions] raw output (${raw.length} chars): ${raw.slice(0, 300)}`,
             );
 
-            const suggestions = raw
-              .split(/\n/)
-              .map((line) => line.replace(/^\d+[.)]\s*/, "").trim())
-              .filter((s) => s.length > 5)
-              .slice(0, 3);
+            // Only real questions: a model that reasons before answering must not
+            // have its preamble served to the reader as a suggestion.
+            const suggestions = parseQuestionList(raw).slice(0, 3);
 
             logInfo(`[follow_up_suggestions] parsed ${suggestions.length} suggestions`);
 
@@ -111,7 +108,7 @@ export default function createUtilFollowUpRoutes(
             return { suggestions, error: "" };
           } catch (err) {
             const msg = (err as Error)?.message || String(err);
-            console.error("[follow_up_suggestions] LLM call failed:", msg);
+            logError("[follow_up_suggestions] LLM call failed:", msg);
             // Return generic fallback instead of empty so UI always shows suggestions
             return {
               suggestions: [
