@@ -20,6 +20,7 @@ export const webSearchTool: ToolHandler = async ({
   query,
   locale: uiLocale,
   messages: wsMsg,
+  signal,
 }) => {
   // SearXNG is called from here, never from the browser: the instance is gated
   // by Basic auth and its credential must not leave the server.
@@ -33,7 +34,10 @@ export const webSearchTool: ToolHandler = async ({
   });
 
   const searchTs = Date.now();
-  const outcome = await searchWeb(query, { locale: uiLocale });
+  const outcome = await searchWeb(query, {
+    locale: uiLocale,
+    ...(signal ? { signal } : {}),
+  });
   const webResults = outcome.results;
   const webSearchError = outcome.error;
   plog(

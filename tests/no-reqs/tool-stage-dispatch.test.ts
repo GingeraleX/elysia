@@ -11,12 +11,17 @@
  * These cases are characterisation, not design. Every expectation describes
  * what the handler already did when this file was written, so the dispatch
  * table can be moved behind a port (Phase 4) with something to be wrong
- * against, and a future "small cleanup" that drops the 50-row page or the
- * table fallback fails here first.
+ * against, and a future "small cleanup" that drops the table fallback or the
+ * degradation path fails here first.
+ *
+ * The aggregate handler is the exception: it was rewritten to ask the database
+ * for the numbers (R9), and its cases describe the path that replaced the
+ * page of fifty records.
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { runChatTurn } from "../../src/application/chat/chat-turn";
 import type { ChatTurnService } from "../../src/application/chat/chat-turn-port";
+import type { CollectionAggregateRequest } from "../../src/infrastructure/weaviate/collection-aggregate";
 import { defined } from "../support/narrow";
 import {
   frameRecorder,
@@ -57,10 +62,10 @@ afterEach(() => {
 
 /**
  * One turn against a collection called Docs. `overrides` replaces any part of
- * the nine-method data port, which is how each tool's retrieval is observed.
+ * the data port, which is how each tool's retrieval is observed.
  */
 async function runTurn(query: string, overrides: Partial<ChatTurnService> = {}) {
-  const { service } = makeService({
+  const { service, calls } = makeService({
     getTenantCollections: async () => DOCS,
     ...overrides,
   });
@@ -86,6 +91,7 @@ async function runTurn(query: string, overrides: Partial<ChatTurnService> = {}) 
     rec.frames.filter((frame) => frame.type === type).map(payloadOf);
   return {
     rec,
+    calls,
     edges: framesOf("edge"),
     results: framesOf("result"),
     statuses: framesOf("status"),
@@ -129,23 +135,26 @@ function stubWebFetch(options: { status?: number; results?: Record<string, unkno
 }
 
 describe("aggregate", () => {
-  it("should page 50 rows per collection and cap the table at that page", async () => {
-    const pages: PageRequest[] = [];
-    // 60 rows: the sample is capped for display while every fetched row still
-    // feeds the model, so the two numbers are observably different.
-    const items = Array.from({ length: 60 }, (_, i) => ({ month: `M${i}`, price: i }));
+  it("should ask the database for the numbers and show them, not a page of records", async () => {
+    const aggregates: CollectionAggregateRequest[] = [];
     restore = stubModel(["Sixty rows."], { tool: "aggregate" }).restore;
 
-    const { edges, results } = await runTurn("how many rows are there per month?", {
-      getPaginatedCollectionData: async (opts) => {
-        pages.push(opts);
-        return { properties: {}, items };
+    const { edges, results, calls } = await runTurn("how many rows are there per month?", {
+      aggregateCollection: async (request) => {
+        aggregates.push(request);
+        return {
+          groups: [
+            { group: "M1", count: 30, metrics: [{ metric: "COUNT", value: 30 }] },
+            { group: "M2", count: 30, metrics: [{ metric: "COUNT", value: 30 }] },
+          ],
+        };
       },
     });
 
-    // A summary turn needs a wider sample than a RAG turn: 50 rows, one request.
-    expect(pages.map((page) => page.collection_name)).toEqual(["Docs"]);
-    expect(pages.map((page) => page.page_size)).toEqual([50]);
+    // No page of records is fetched any more: the numbers come from the
+    // database, computed over every record that matched.
+    expect(calls.paginated).toEqual([]);
+    expect(aggregates.map((request) => request.collection_name)).toEqual(["Docs"]);
 
     const table = defined(
       results.find((result) => result.type === "table"),
@@ -156,9 +165,11 @@ describe("aggregate", () => {
       return_type: "aggregation",
       output_type: "original",
     });
-    expect(Array.isArray(table.objects) ? table.objects.length : 0).toBe(50);
+    // One row per group the database returned — the rows are the statistics,
+    // not the records behind them.
+    expect(Array.isArray(table.objects) ? table.objects.length : 0).toBe(2);
 
-    // The hop reports every fetched record, not just the displayed ones.
+    // The hop reports every record the aggregation saw, not a sample.
     const hop = defined(
       edges.find((edge) => edge.from === "aggregate"),
       "aggregate → leaf hop",
@@ -172,7 +183,7 @@ describe("aggregate", () => {
     restore = stubModel(["I could not read the records."], { tool: "aggregate" }).restore;
 
     const { results, edges, rec } = await runTurn("how many rows are there?", {
-      getPaginatedCollectionData: async () => {
+      aggregateCollection: async () => {
         throw new Error("weaviate down");
       },
     });
