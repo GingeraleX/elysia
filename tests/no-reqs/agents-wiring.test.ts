@@ -117,10 +117,10 @@ describe("agent-service delegates to the extracted modules", () => {
     answerWith('{"tool": "query", "reasoning": "records"}');
     const external = delegating(vocabulary, "looksExternal");
 
-    // hasCollections:false keeps the internal-business fast path — which calls
-    // looksInternal, and looksInternal itself consults looksExternal — out of
-    // the picture, so a non-zero count here can only mean the fallback ran.
-    await decideIntent("who won the championship yesterday", false, "", EP, { webSearch: true });
+    // The question carries no internal wording, so the internal-business fast
+    // path short-circuits before it consults the vocabulary; and a model that
+    // answers keeps the degraded branch — the only other caller — out of reach.
+    await decideIntent("who won the championship yesterday", true, "", EP, { webSearch: true });
 
     expect(external.mock.calls.length).toBe(0);
   });
@@ -131,14 +131,14 @@ describe("agent-service delegates to the extracted modules", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     restores.push(warn);
 
-    const d = await decideIntent("who won the championship yesterday", false, "", EP, {
+    const d = await decideIntent("who won the championship yesterday", true, "", EP, {
       webSearch: true,
     });
 
     expect(external.mock.calls.length).toBe(1);
     expect(d.fallback).toBe(true);
     expect(d.tool).toBe("web_search");
-    expect(d.reasoningKey).toBe("fallbackDefault");
+    expect(d.reasoningKey).toBe("fallbackDocuments");
   });
 });
 

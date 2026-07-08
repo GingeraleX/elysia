@@ -34,12 +34,26 @@
  */
 
 import type { ModelEndpoint } from "../../domain/inference/model-registry";
-import { toolRegistry, type ToolName, type ToolRegistry } from "../../domain/graph/tool-registry";
-import { decideByKeyword } from "./keyword-rules";
+import {
+  availableToolNames,
+  toolRegistry,
+  type ToolName,
+  type ToolRegistry,
+} from "../../domain/graph/tool-registry";
+import { decideByKeyword, displayHintFor } from "./keyword-rules";
+import { classifyFollowUp } from "../../domain/conversation/follow-up";
+import { vocabularyFor } from "../../domain/conversation/vocabulary";
+import type { Locale } from "../../domain/locales/types";
 import type { AgentDecision } from "./agent-decision";
 import { buildRoutingPrompt } from "./routing-prompt";
 import { extractTool, parseDecision } from "./decision-parser";
 import { looksExternal, looksInternal } from "./vocabulary";
+import { callModel, ModelCallError } from "../llm/call-model";
+import { answerField, answerMessage } from "../llm/model-answer";
+import type { ThinkingState, TraceRecorder } from "../../domain/trace";
+import { chainFromMessage } from "../trace/thinking-chain";
+import { summarizeThinking } from "../trace/cot-summary";
+import { logWarn } from "../../shared/pipeline-logger";
 
 // Re-exports kept so existing import sites (`route-stage.ts`,
 // `system-message.ts`, and the agent tests) do not need a coordinated
@@ -64,6 +78,13 @@ export type { ToolName };
  * SearXNG instance is configured. Nothing in the UI toggles it.
  */
 export interface DecisionOptions {
+  erp?: boolean;
+  /**
+   * Whether this deployment has SearXNG. Nothing in the UI toggles it.
+   *
+   * It is a capability, not a decision: the tool is only *offered* when the
+   * request also has collections to answer from (see `decideIntent`).
+   */
   webSearch?: boolean;
   /** Per-user opt-outs (POST /tools/:user_id/remove); empty for most callers. */
   userId?: string;
@@ -81,6 +102,76 @@ export interface DecisionOptions {
    * candidate list and the prompt come from the same source.
    */
   registry?: ToolRegistry;
+  /**
+   * Where the routing call is recorded.
+   *
+   * Absent: the call is not recorded. The recorder is a port, so the router
+   * does not know whether the turn is being traced.
+   */
+  recorder?: TraceRecorder;
+  /**
+   * The language the question was asked in.
+   *
+   * A follow-up is recognised by its own language's markers: "impaginali" points
+   * back at the previous answer in Italian and means nothing in English. Absent
+   * means English, the same default the locale resolver uses.
+   */
+  locale?: Locale;
+  /**
+   * Whether the conversation holds an earlier turn.
+   *
+   * Not read off the routing context: that context also carries what the walk
+   * found and what went wrong, so a first turn recovering from a failed tool
+   * would look like a conversation with something to recall.
+   */
+  hasPriorTurns?: boolean;
+  /**
+   * Capture the router's own thinking.
+   *
+   * Present means "on": the router's chain is read out of its answer,
+   * summarised by the cheap model named here, and carried on the decision so
+   * the route step can show it. Absent means the chain is not captured and no
+   * extra call is made.
+   *
+   * Off by default: it costs a model call per turn, and the chain can hold the
+   * tenant's own documents.
+   */
+  thinking?: {
+    /** The cheap model that writes the summary. */
+    summaryEndpoint: ModelEndpoint;
+  };
+  /**
+   * The turn's cancellation signal.
+   *
+   * The routing call is the longest wait before any answer exists, so a stop
+   * that only landed at the next hop boundary waited out its whole deadline.
+   * Handing the signal to the call ends it when the reader presses stop.
+   */
+  signal?: AbortSignal;
+}
+
+/**
+ * How a failed routing call reads in the log line.
+ *
+ * A refusal is named by its status — that is what the reader needs to know
+ * whether the model was down or the request was wrong.
+ */
+function describeRoutingFailure(err: unknown): string {
+  if (err instanceof ModelCallError) {
+    if (err.failure === "refused") return `HTTP ${err.status}`;
+    return err.message || "request failed";
+  }
+  return (err instanceof Error ? err.message : "") || "request failed";
+}
+
+/**
+ * True when the request was aborted rather than refused.
+ *
+ * A timeout is not worth a second attempt: the same slow model would be slow
+ * again, and the turn would be delayed twice over.
+ */
+function isAbortedCall(err: unknown): boolean {
+  return err instanceof ModelCallError && err.aborted;
 }
 
 /**
@@ -88,7 +179,7 @@ export interface DecisionOptions {
  * Uses the BASE (fast/cheap) model — decision is a trivial task.
  * Times out in 12s to avoid blocking the main query flow.
  * On failure it falls back to a tool that can still answer: "query" when the
- * user has collections, otherwise web_search (or text_response without web).
+ * user has collections, otherwise text_response.
  */
 export async function decideIntent(
   userQuery: string,
@@ -97,19 +188,26 @@ export async function decideIntent(
   ep: ModelEndpoint,
   opts: DecisionOptions = {},
 ): Promise<AgentDecision> {
-  const webSearch = opts.webSearch === true;
+  // The web tool completes a knowledge base: it answers what the tenant's own
+  // documents do not. A tenant with no collections has no documents to be
+  // outside of, so offering it there sent the turn to the internet — which
+  // answered questions about data the tenant does not have and left the
+  // follow-up suggestions nothing to work with.
+  //
+  // With the tool withheld, the empty tenant lands on the rule that already
+  // says what to do without data: answer in prose ("noCollections").
+  const webSearch = opts.webSearch === true && hasCollections;
   const registry = opts.registry ?? toolRegistry;
   // Candidate list for this deployment: whatever the registry says is
   // registered here (web_search only with SearXNG credentials, knowledge tools
   // only with collections), minus this user's opt-outs. Every fast path below
   // and the prompt itself read from this list, so a disabled tool can never
   // come back through a regex.
-  const disabled = registry.disabledFor(opts.userId);
   const presetTools = opts.presetTools;
-  const allowedTools = registry
-    .registeredNames({ hasCollections, webSearch })
-    .filter((name) => !disabled.includes(name))
-    .filter((name) => !presetTools || presetTools.includes(name));
+  const allowedTools = availableToolNames(
+    { hasCollections, webSearch, erp: opts.erp, userId: opts.userId },
+    registry,
+  ).filter((name) => !presetTools || presetTools.includes(name));
   const can = (tool: ToolName) => allowedTools.includes(tool);
   // Fast-path heuristics — skip LLM call for obvious cases to save latency
   const q = userQuery.trim().toLowerCase();
@@ -174,12 +272,34 @@ export async function decideIntent(
     }
   }
 
+  // ── A question that leans on the conversation ───────────────────────────
+  // "impaginali come 3 prodotti" asked for the packages the turn before had
+  // listed, and the router — seeing only a question about products — sent it to
+  // the dataset. Nothing below this line knows the conversation is the source,
+  // so the branch is claimed here, ahead of the keyword lists and the model.
+  //
+  // Only recall and transform: a question asking for more on the same subject
+  // ("and for the Large plan?") genuinely needs new data.
+  if (can("recall") && opts.hasPriorTurns === true) {
+    const followUp = classifyFollowUp(userQuery, vocabularyFor(opts.locale ?? "en"));
+    if (followUp === "recall" || followUp === "transform") {
+      const displayHint = followUp === "transform" ? displayHintFor(userQuery) : undefined;
+      return {
+        tool: "recall",
+        ...(displayHint ? { displayHint } : {}),
+        reasoningKey: "conversationRecall",
+        reasoning: "",
+        fallback: false,
+      };
+    }
+  }
+
   // ── Internal vocabulary beats the internet ──────────────────────────────
   // Unless the user explicitly asked for the web (handled above), a question
   // about offers, prices, contracts, clients, tickets or documents is about
   // their own data. Letting the model decide sent "Business plan vs On-Premise"
   // pricing to SearXNG, which answered with a competitor's public pricing.
-  if (webSearch && hasCollections && can("query") && looksInternal(q)) {
+  if (webSearch && hasCollections && can("query") && !can("silkode") && looksInternal(q)) {
     return {
       tool: "query",
       reasoningKey: "internalBusinessData",
@@ -192,7 +312,7 @@ export async function decideIntent(
   // When web_search is registered the decision agent chooses between every
   // tool; the regex lists would otherwise steal the branch before it sees the
   // request. Without web search they stay in place as the zero-latency path.
-  if (!webSearch) {
+  if (!webSearch && !can("silkode")) {
     const keywordDecision = decideByKeyword(q, hasCollections);
     if (keywordDecision && can(keywordDecision.tool)) return keywordDecision;
   }
@@ -204,9 +324,6 @@ export async function decideIntent(
     conversationHistory,
     availableTools: allowedTools,
   });
-
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (ep.apiKey) headers["Authorization"] = `Bearer ${ep.apiKey}`;
 
   // response_format:json_object is only supported by OpenAI-compatible cloud APIs.
   // Local inference servers (Ollama, llama-server, LM Studio) typically return 400/422
@@ -229,12 +346,15 @@ export async function decideIntent(
   let parsed: { tool?: string; reasoning?: string } | null = null;
   let recovered: ToolName | null = null;
   let failure = "";
+  // The router's chain, read out of its answer. Empty unless the tenant asked
+  // for it — the capture itself costs nothing, the summary does.
+  let chain = "";
   for (let attempt = 0; attempt < 2 && !parsed && !recovered; attempt++) {
     try {
-      const res = await fetch(ep.url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
+      const res = await callModel({
+        kind: "route",
+        endpoint: ep,
+        body: {
           model: ep.model,
           messages: [
             { role: "system", content: system },
@@ -244,21 +364,20 @@ export async function decideIntent(
           temperature: 0.0, // deterministic routing
           ...(isCloud ? { response_format: { type: "json_object" } } : {}),
           ...(isLocal ? { repetition_penalty: 1.1 } : {}),
-        }),
-        signal: AbortSignal.timeout(DECISION_TIMEOUT_MS),
+        },
+        timeoutMs: DECISION_TIMEOUT_MS,
+        recorder: opts.recorder,
+        ...(opts.signal ? { signal: opts.signal } : {}),
       });
 
-      if (!res.ok) {
-        failure = `HTTP ${res.status}`;
-        throw new Error(failure);
-      }
-
-      const data = (await res.json()) as {
-        choices?: { message?: { content?: string; reasoning_content?: string } }[];
-      };
-      const msg = data?.choices?.[0]?.message;
+      const message = answerMessage(res.json);
+      const content = answerField(message, "content");
+      const reasoning = answerField(message, "reasoning_content");
       // Some thinking models put the actual answer in reasoning_content when content is empty
-      const raw = (msg?.content?.trim() || msg?.reasoning_content?.trim()) ?? "";
+      const raw = content.trim() || reasoning.trim();
+      if (opts.thinking) {
+        chain = chainFromMessage(content, reasoning);
+      }
       parsed = parseDecision(raw);
       // Unparsable JSON is often still a usable answer — the tool name is in the
       // text. Accept it instead of spending the second call.
@@ -267,10 +386,28 @@ export async function decideIntent(
         if (!recovered) failure = "unparsable decision";
       }
     } catch (err) {
-      const name = (err as Error)?.name;
-      failure = failure || (err as Error)?.message || "request failed";
-      if (name === "TimeoutError" || name === "AbortError") break;
+      failure = failure || describeRoutingFailure(err);
+      // A timeout is not retried: waiting twice for the same slow model only
+      // delays the answer.
+      if (isAbortedCall(err)) break;
     }
+  }
+
+  // ── The router's own thinking ─────────────────────────────────────────
+  // Captured only when the tenant asked for it. The chain stays on the
+  // server: what travels is the summary, written by the cheap model.
+  let thinking: ThinkingState | undefined;
+  let thinkingSummary: string | undefined;
+  if (opts.thinking) {
+    const summarized = await summarizeThinking({
+      endpoint: opts.thinking.summaryEndpoint,
+      chain,
+      query: userQuery,
+      recorder: opts.recorder,
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
+    thinking = summarized.thinking;
+    thinkingSummary = summarized.summary;
   }
 
   if (parsed) {
@@ -281,11 +418,24 @@ export async function decideIntent(
       ? (parsed.tool as ToolName)
       : "text_response";
 
-    return { tool, reasoning: parsed.reasoning ?? "", fallback: false };
+    return {
+      tool,
+      reasoning: parsed.reasoning ?? "",
+      fallback: false,
+      ...(thinking ? { thinking } : {}),
+      ...(thinkingSummary ? { thinkingSummary } : {}),
+    };
   }
 
   if (recovered) {
-    return { tool: recovered, reasoningKey: "recoveredNonJson", reasoning: "", fallback: false };
+    return {
+      tool: recovered,
+      reasoningKey: "recoveredNonJson",
+      reasoning: "",
+      fallback: false,
+      ...(thinking ? { thinking } : {}),
+      ...(thinkingSummary ? { thinkingSummary } : {}),
+    };
   }
 
   // Fall back to a tool that can still produce an answer. Logged: a silent
@@ -302,7 +452,7 @@ export async function decideIntent(
     : canWeb
       ? "web_search"
       : "text_response";
-  console.warn(
+  logWarn(
     `[decision] routing LLM unavailable (${failure || "unknown"}) — falling back to ${fallbackTool}`,
   );
 

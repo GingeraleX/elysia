@@ -110,6 +110,48 @@ describe("decideIntent — fast paths return a locale key, never hardcoded Engli
     expectSystemReasoning(d, "noCollections");
   });
 
+  it("a tenant with no collections never reaches the web, even when the deployment has it", async () => {
+    // The web tool completes a knowledge base: it answers what the tenant's own
+    // documents do not. A tenant with no collections has no documents to be
+    // outside of, so offering it there sent the turn to the internet — which
+    // answered questions about data the tenant does not have and left the
+    // follow-up suggestions nothing to work with.
+    const d = await decideIntent("tell me about the product roadmap", false, "", EP, {
+      webSearch: true,
+    });
+    expect(d.tool).toBe("text_response");
+    expectSystemReasoning(d, "noCollections");
+  });
+
+  it("explicit internet phrasing does not open the web to a tenant with no collections", async () => {
+    // The phrasing is unambiguous, but an empty tenant still has nothing to
+    // complete: the turn answers in prose instead of going out to the internet.
+    const d = await decideIntent("search the web for the latest news", false, "", EP, {
+      webSearch: true,
+    });
+    expect(d.tool).not.toBe("web_search");
+    expectSystemReasoning(d, "noCollections");
+  });
+
+  it("an empty tenant never asks the routing model, so it cannot be sent to the web", async () => {
+    // Nothing to route between: the empty-tenant rule answers in prose before
+    // the model is consulted. The spy proves it — the model is not reached, so
+    // it cannot pick the web even where the deployment offers it.
+    const spy = spyOn(globalThis, "fetch").mockImplementation(
+      fetchStub(() => Promise.reject(new Error("offline: no network in unit tests"))),
+    );
+    try {
+      const d = await decideIntent("who won the game last night", false, "", EP, {
+        webSearch: true,
+      });
+      expect(d.tool).toBe("text_response");
+      expectSystemReasoning(d, "noCollections");
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("unreachable routing model → fallbackDocuments key (not an English literal)", async () => {
     const spy = spyOn(globalThis, "fetch").mockImplementation(
       fetchStub(() => Promise.reject(new Error("offline: no network in unit tests"))),
@@ -125,6 +167,44 @@ describe("decideIntent — fast paths return a locale key, never hardcoded Engli
       expect(d.fallback).toBe(true);
       expect(d.tool).toBe("query");
       expectSystemReasoning(d, "fallbackDocuments");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a stopped turn does not ask the router twice", async () => {
+    // The router retries once when the model answers badly. A stop is not a bad
+    // answer: the second call spends the turn's budget on a question the reader
+    // withdrew, and it goes out under a signal that has already fired.
+    let calls = 0;
+    let begun: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      begun = resolve;
+    });
+    const spy = spyOn(globalThis, "fetch").mockImplementation(
+      fetchStub((_input, init) => {
+        calls += 1;
+        begun();
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        });
+      }),
+    );
+    const controller = new AbortController();
+    const stop = new Error("the reader pressed stop");
+    stop.name = "TurnStopped";
+    try {
+      const decision = decideIntent(
+        "compare the quarterly revenue figures in detail",
+        true,
+        "",
+        { ...EP, url: "http://router.test/v1/chat/completions" },
+        { webSearch: true, signal: controller.signal },
+      );
+      await started;
+      controller.abort(stop);
+      await decision;
+      expect(calls).toBe(1);
     } finally {
       spy.mockRestore();
     }

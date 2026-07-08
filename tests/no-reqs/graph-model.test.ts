@@ -35,11 +35,12 @@ describe("graphModel.leafNodeId", () => {
 describe("graphModel.buildAvailableGraph — completeness", () => {
   it("builds root + every tool + a leaf per retrieval tool when all are available", () => {
     const g = buildAvailableGraph(ALL, "en");
-    // root + 6 tools + 5 leaves (every tool except text_response, which is its own leaf)
-    expect(Object.keys(g.nodes)).toHaveLength(12);
+    // root + 7 tools + 6 leaves (every tool except text_response, which is its own leaf)
+    expect(Object.keys(g.nodes)).toHaveLength(14);
     expect(g.nodes.root).toBeDefined();
     for (const tool of [
       "text_response",
+      "recall",
       "query",
       "aggregate",
       "visualize",
@@ -48,27 +49,42 @@ describe("graphModel.buildAvailableGraph — completeness", () => {
     ]) {
       expect(g.nodes[tool]).toBeDefined();
     }
-    for (const tool of ["query", "aggregate", "visualize", "retrieve_structured", "web_search"]) {
+    for (const tool of [
+      "recall",
+      "query",
+      "aggregate",
+      "visualize",
+      "retrieve_structured",
+      "web_search",
+    ]) {
       expect(g.nodes[`${tool}_text_response`]).toBeDefined();
     }
-    // 6 root→tool edges + 5 tool→leaf edges
-    expect(g.edges).toHaveLength(11);
+    // 7 root→tool edges + 6 tool→leaf edges
+    expect(g.edges).toHaveLength(13);
     expect(g.edges).toContainEqual(["root", "query"]);
     expect(g.edges).toContainEqual(["query", "query_text_response"]);
   });
 
-  it("offers only text_response with no collections and no web search", () => {
+  it("offers only the conversation tools with no collections and no web search", () => {
     const g = buildAvailableGraph({ hasCollections: false, webSearch: false }, "en");
-    expect(Object.keys(g.nodes).sort()).toEqual(["root", "text_response"]);
-    expect(g.edges).toEqual([["root", "text_response"]]);
+    expect(Object.keys(g.nodes).sort()).toEqual([
+      "recall",
+      "recall_text_response",
+      "root",
+      "text_response",
+    ]);
+    expect(g.edges).toHaveLength(3);
+    expect(g.edges).toContainEqual(["root", "text_response"]);
+    expect(g.edges).toContainEqual(["root", "recall"]);
+    expect(g.edges).toContainEqual(["recall", "recall_text_response"]);
   });
 
   it("drops web_search when SearXNG is unavailable but keeps the knowledge tools", () => {
     const g = buildAvailableGraph({ hasCollections: true, webSearch: false }, "en");
     expect(g.nodes.web_search).toBeUndefined();
     expect(g.nodes.query).toBeDefined();
-    // root + 5 tools + 4 leaves
-    expect(Object.keys(g.nodes)).toHaveLength(10);
+    // root + 6 tools + 5 leaves
+    expect(Object.keys(g.nodes)).toHaveLength(12);
   });
 
   it("hides a tool the user disabled so the graph matches what the router can pick", () => {

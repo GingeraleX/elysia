@@ -25,8 +25,9 @@ afterEach(() => {
 async function retrieveTurn() {
   const { service, calls } = makeService({
     getTenantCollections: async () => [{ weaviate_collection_name: "Docs", name: "Docs" }],
-    getPaginatedCollectionData: async () => ({
-      properties: {},
+    // The structured retrieval searches now: it asks the database for the records
+    // the shape named, rather than dumping the first page of every collection.
+    searchCollection: async () => ({
       items: [{ content: "Alpha record", collection: "Docs" }],
     }),
   });
@@ -76,11 +77,17 @@ it("passes the retrieved record to the model", async () => {
 
 it("emits view_environment from the tool outcome, after the tool edge", async () => {
   const { rec } = await retrieveTurn();
-  const types = rec.types();
-  expect(types).toContain("view_environment");
-  const edgesAt = types.lastIndexOf("edge");
-  expect(types.indexOf("view_environment")).toBeGreaterThan(edgesAt);
-  const view = rec.frames.find((f) => f.type === "view_environment") ?? {};
+  const frames = rec.frames;
+  const edgeTo = (tool: string) =>
+    frames.findIndex((f) => f.type === "edge" && payloadOf(f).to === tool);
+  const edgeFrom = (tool: string) =>
+    frames.findIndex((f) => f.type === "edge" && payloadOf(f).from === tool);
+  // The edge that *begins* the hop comes first, the edge that closes it comes
+  // after the tool spoke: what the tool found sits between the two.
+  const viewAt = frames.findIndex((f) => f.type === "view_environment");
+  expect(viewAt).toBeGreaterThan(edgeTo("retrieve_structured"));
+  expect(viewAt).toBeLessThan(edgeFrom("retrieve_structured"));
+  const view = frames.find((f) => f.type === "view_environment") ?? {};
   const payload = payloadOf(view);
   expect(Array.isArray(payload.metadata_keys)).toBe(true);
 });

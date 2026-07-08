@@ -79,7 +79,11 @@ const keywordRules: KeywordRule[] = [
   {
     id: "product",
     requiresCollections: true,
-    patterns: [/\b(product|item|dress|clothing|shoe|ecommerce|catalog|shop|buy|price)\b/i],
+    // Plurals and the Italian stem: "3 prodotti" and "3 products" name the same
+    // display, and a request that names it in either must not fall through.
+    patterns: [
+      /\b(products?|prodott[oi]|items?|dress|dresses|clothing|shoes?|ecommerce|catalogs?|shops?|buy|prices?)\b/i,
+    ],
     decision: {
       tool: "retrieve_structured",
       displayHint: "ecommerce",
@@ -158,4 +162,27 @@ export function decideByKeyword(
   }
 
   return null;
+}
+
+/**
+ * The display a request names, or nothing when it names none.
+ *
+ * A recall re-presents items the reader was already shown, so it needs the
+ * display without needing a tool: the same nouns decide both, and reading them
+ * twice from one table is what keeps a "products" request rendering as products
+ * whichever path claimed it.
+ *
+ * `requiresCollections` is deliberately not consulted — a recall answers from the
+ * conversation and has no collections of its own.
+ */
+export function displayHintFor(
+  query: string,
+  rules: readonly KeywordRule[] = keywordRules,
+): AgentDecision["displayHint"] {
+  for (const rule of rules) {
+    const hint = rule.decision.displayHint;
+    if (!hint) continue;
+    if (rule.patterns.some((pattern) => pattern.test(query))) return hint;
+  }
+  return undefined;
 }

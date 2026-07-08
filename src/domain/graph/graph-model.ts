@@ -24,7 +24,7 @@ import {
   type ToolName,
   type ToolRegistry,
 } from "./tool-registry";
-import type { GraphNode, GraphPayload } from "@enviria/contracts";
+import type { GraphNode, GraphPayload, PresetOptions } from "@enviria/contracts";
 
 /**
  * The node id a tool's answer hangs off.
@@ -55,6 +55,16 @@ export type GraphReasoningKey =
   | "explicitWeb"
   | "internalBusinessData"
   | "recoveredNonJson"
+  /** The question leans on an earlier turn, so the conversation is the source. */
+  | "conversationRecall"
+  /**
+   * A rule decided the hop, so the model was never asked.
+   *
+   * The rule is deterministic, so the reader is told the branch was taken
+   * rather than chosen — the difference between "the model picked this" and
+   * "the graph said so".
+   */
+  | "ruleFired"
   | "fallbackDocuments"
   | "fallbackDefault";
 
@@ -93,10 +103,10 @@ export interface GraphBuildOptions extends RegistryOptions {
  * having to know about presets.
  */
 export function localizePresetGraph(
-  graph: { nodes: Record<string, GraphNode>; edges: [string, string][] },
+  graph: { nodes: Record<string, GraphNode>; edges: [string, string][]; options?: PresetOptions },
   locale: Locale,
   registry: ToolRegistry = toolRegistry,
-): { nodes: Record<string, GraphNode>; edges: [string, string][] } {
+): { nodes: Record<string, GraphNode>; edges: [string, string][]; options?: PresetOptions } {
   const nodes: Record<string, GraphNode> = {};
 
   for (const [id, node] of Object.entries(graph.nodes)) {
@@ -123,7 +133,13 @@ export function localizePresetGraph(
     nodes[id] = { ...node };
   }
 
-  return { nodes, edges: graph.edges.map(([from, to]): [string, string] => [from, to]) };
+  return {
+    nodes,
+    edges: graph.edges.map(([from, to]): [string, string] => [from, to]),
+    // The options are not localized — they are switches, not words — but they
+    // belong to the graph, so they travel with it.
+    ...(graph.options ? { options: graph.options } : {}),
+  };
 }
 
 /**

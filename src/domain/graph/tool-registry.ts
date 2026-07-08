@@ -16,6 +16,8 @@
  * actually pick again.
  */
 
+import type { ToolName as ContractToolName } from "@enviria/contracts";
+
 export interface ToolSpec {
   /**
    * Machine id. `ToolName` is derived from the registry's keys, so this is a
@@ -34,6 +36,7 @@ export interface ToolSpec {
   end: boolean;
   requiresCollections: boolean;
   requiresWebSearch: boolean;
+  requiresErp?: boolean;
   /** Leaf node ids this tool can land on in the tree payload. */
   outcomes: string[];
 }
@@ -42,6 +45,12 @@ export interface ToolSpec {
  * The catalog. `satisfies` (not an annotation) is what keeps each `id` a literal
  * type: `ToolName` below is derived from these keys, so adding a row extends the
  * union everywhere and nothing else has to be edited to declare the tool.
+ *
+ * The record is keyed by the *contract's* vocabulary, which is what stops the
+ * two lists drifting: a tool the contract names cannot be missing here without
+ * a compile error, and `tests/no-reqs/tool-vocabulary.test.ts` pins the other
+ * direction. A tool only this registry knew would reach the reasoning view as
+ * an identifier, because the reader would have no words for it.
  */
 export const TOOL_SPECS = {
   text_response: {
@@ -57,6 +66,26 @@ export const TOOL_SPECS = {
     requiresCollections: false,
     requiresWebSearch: false,
     outcomes: ["text_response"],
+  },
+  recall: {
+    id: "recall",
+    label: "Recall Conversation",
+    category: "response",
+    description:
+      "Answer from what this conversation already said, without searching anything. " +
+      "Input: the user's question, which points back at an earlier turn. " +
+      "Returns the earlier questions and answers, the documents they came from, and the " +
+      "reader's ratings of them. " +
+      "Use it when the user asks about something already answered ('what did you say the " +
+      "price was?') or asks for it to be presented differently ('lay them out as products', " +
+      "'put that in a table'). " +
+      "Do NOT use it for a question that needs new data, including one asking for more on " +
+      "the same subject ('and for the Large plan?').",
+    status: "Recalling the conversation…",
+    end: true,
+    requiresCollections: false,
+    requiresWebSearch: false,
+    outcomes: ["recall_text_response"],
   },
   query: {
     id: "query",
@@ -132,7 +161,24 @@ export const TOOL_SPECS = {
     requiresWebSearch: true,
     outcomes: ["web_search_text_response"],
   },
-} satisfies Record<string, ToolSpec>;
+  silkode: {
+    id: "silkode",
+    label: "Silkode ERP / CRM",
+    category: "retrieval",
+    description:
+      "Read live business records from the user's connected Silkode/Odoo ERP and CRM, including custom modules. " +
+      "Search leads, quotations, appointments, invoices, work orders and other permitted models, or count and group them. " +
+      "Use for current ERP data, not indexed documents or the public web. Access follows the mapped Odoo user's permissions. " +
+      "May also PROPOSE creating or editing a record: the change is staged for the user's explicit approval in an approval card and is never executed by the assistant. " +
+      "Cannot delete, send messages, confirm orders or execute any business action directly.",
+    status: "Reading Silkode records…",
+    end: true,
+    requiresCollections: false,
+    requiresWebSearch: false,
+    requiresErp: true,
+    outcomes: ["silkode_text_response"],
+  },
+} satisfies Record<ContractToolName, ToolSpec>;
 
 /** Every machine id, derived from the catalog — never a second list to keep in sync. */
 export type ToolName = keyof typeof TOOL_SPECS;
@@ -145,6 +191,7 @@ export function isToolName(value: unknown): value is ToolName {
 export interface RegistryOptions {
   hasCollections: boolean;
   webSearch: boolean;
+  erp?: boolean;
 }
 
 /**
@@ -157,6 +204,7 @@ export function registeredTools(
   specs: readonly ToolSpec[] = Object.values(TOOL_SPECS),
 ): ToolSpec[] {
   return specs.filter((spec) => {
+    if (spec.requiresErp && !opts.erp) return false;
     if (spec.requiresWebSearch && !opts.webSearch) return false;
     if (spec.requiresCollections && !opts.hasCollections) return false;
     return true;
@@ -165,6 +213,22 @@ export function registeredTools(
 
 export function registeredToolNames(opts: RegistryOptions): ToolName[] {
   return registeredTools(opts).map((spec) => spec.id as ToolName);
+}
+
+/**
+ * The tools a turn may actually run: the ones this deployment registers, minus
+ * the ones this user switched off.
+ *
+ * The one place that answers "what can run here". The router narrows this list
+ * to the tools a graph node offers, and the traversal narrows it again to the
+ * tools the graph holds — so the two always agree on what exists.
+ */
+export function availableToolNames(
+  opts: RegistryOptions & { userId?: string },
+  registry: ToolRegistry = toolRegistry,
+): ToolName[] {
+  const disabled = registry.disabledFor(opts.userId);
+  return registry.registeredNames(opts).filter((name) => !disabled.includes(name));
 }
 
 /**

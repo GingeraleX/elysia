@@ -288,15 +288,18 @@ describe("attempt loop and degradation", () => {
     }
   });
 
-  it("routes a degraded external question to the web when collections are absent", async () => {
+  it("routes a degraded external question to the web when the tenant has collections", async () => {
+    // An empty tenant never reaches the model — it answers in prose before the
+    // routing call — so the degraded branch belongs to a tenant that has
+    // something to retrieve and an outside question to ask about.
     const h = modelAnswer("no json here at all");
     try {
       const d = await quiet(() =>
-        decideIntent("who won the championship yesterday", false, "", EP, { webSearch: true }),
+        decideIntent("who won the championship yesterday", true, "", EP, { webSearch: true }),
       );
       expect(d.fallback).toBe(true);
       expect(d.tool).toBe("web_search");
-      expect(d.reasoningKey).toBe("fallbackDefault");
+      expect(d.reasoningKey).toBe("fallbackDocuments");
     } finally {
       h.restore();
     }

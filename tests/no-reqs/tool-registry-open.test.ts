@@ -137,7 +137,7 @@ describe("buildRoutingPrompt", () => {
         '- Anything outside those documents, or that changes over time → "web_search".',
       );
       expect(prompt.system).toContain(
-        '- Conversation, greetings, capability questions → "text_response".',
+        '- Conversation, greetings, capability questions → "text_response"/"recall".',
       );
     });
 
