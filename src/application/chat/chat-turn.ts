@@ -1,28 +1,61 @@
 import { peekTreeConfig } from "../../presentation/routes/tree-config";
-import { buildSystemMessage, type AgentPersona } from "../../domain/brain/system-message";
+import { turnSettings } from "../../domain/config/turn-settings";
+import {
+  buildSystemMessage,
+  composeSystemMessage,
+  promptSectionSizes,
+  withExtras,
+  withSummary,
+  type AgentPersona,
+  type SystemMessageParts,
+} from "../../domain/brain/system-message";
 import type { EnvRecord } from "../../domain/brain/environment-context";
+import { presetSummarises } from "../../domain/graph/preset-options";
+import type { FeedbackReplay } from "../../domain/feedback/replay";
 import { sanitizeTitle } from "./conversation-title";
 import {
+  isProcessingMode,
   resolveModelEndpoint,
   type ModelEndpoint,
   type ProcessingMode,
 } from "../../domain/inference/model-registry";
 import type { StackMode } from "../../infrastructure/inference/runtime/runtime-state";
 import { plog, plogSection } from "../../shared/pipeline-logger";
+import { enterTenantLogContext } from "../../shared/tenant-log-context";
 import { detectLocale } from "../../domain/locales";
-import { recordRawAudit } from "./raw-audit";
+import { recordRawCall, resolveRawAuditTtlMs } from "./raw-audit";
+import { TurnTraceRecorder } from "../trace/turn-trace";
+import type { RawCall } from "../../domain/trace";
 import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
 import { createQuotaStore } from "../../infrastructure/persistence/repositories/quota-repository";
 import { persistTurn } from "./pipeline/persist-stage";
+import { armTraversalBudget } from "./pipeline/traversal-budget";
+import { defaultFrontendConfig } from "../../domain/config/defaults";
 import { generateTitle } from "./pipeline/title-stage";
-import type { ChatTurnService } from "./chat-turn-port";
+import { loadConversationContext } from "./pipeline/conversation-context";
+import { runReflection } from "./pipeline/reflect-stage";
+import { selectPriorTurns } from "./pipeline/reflect-selection";
+import { priorTurnsFrom } from "../../domain/conversation/prior-turn";
+import type { ChatTurnService, TurnOutcome } from "./chat-turn-port";
 import type { PresetLookup } from "../presets/preset-resolver";
 import type { QuotaStore } from "../../infrastructure/persistence/repositories/quota-repository";
 import { resolveTurn } from "./pipeline/resolve-stage";
+import { resolveEffectiveMode } from "./pipeline/effective-mode";
 import { routeTurn } from "./pipeline/route-stage";
-import { runToolStage } from "./pipeline/tool-stage";
-import type { QueryEmbedder, ToolDispatch } from "./pipeline/tool-stage";
+import { nodeDecider, routingEndpoint } from "./pipeline/node-decision";
+import { ruleStage } from "./pipeline/rule-stage";
+import { runTraversal } from "./pipeline/traversal-stage";
+import { runToolStage, traceRetrieval } from "./pipeline/tool-stage";
+import type { QueryEmbedder, ToolContext, ToolDispatch } from "./pipeline/tool-stage";
 import { streamAnswer } from "./pipeline/answer-stage";
+import { summariseRecords } from "./pipeline/summarise-stage";
+import { erpReadFailureAnswer, failureSection } from "./pipeline/tool-failure";
+import { feedbackReplaySection } from "./pipeline/feedback-replay";
+import { pendingWriteSection } from "./pipeline/pending-write-section";
+import { decidedWriteSection, DECIDED_WRITE_SECTION_LIMIT } from "./pipeline/decided-write-section";
+import type { CallerScope } from "../tenancy/caller-scope";
+import { resolveErpAccess, type ErpReaderFactory } from "../erp/erp-access";
+import type { ErpProposePort } from "../erp/erp-approval-service";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -57,6 +90,15 @@ const NO_AUTHORED_PRESETS: PresetLookup = {
 };
 
 export interface ChatTurnDeps {
+  caller?: CallerScope;
+  erpReaderFactory?: ErpReaderFactory;
+  /**
+   * Stages an ERP write for human approval. The composition root binds it from
+   * the full data layer; a turn only ever proposes through it, never decides.
+   * Unset for a guest or a caller whose connection did not opt into writes, so
+   * the Silkode tool then refuses to propose rather than executing anything.
+   */
+  erpApproval?: ErpProposePort;
   /** The live socket, used only to read the client IP for guest quotas. */
   ws: unknown;
   /** JSON-serialising send that swallows writes to a disconnected client. */
@@ -98,9 +140,38 @@ export interface ChatTurnDeps {
    * `big_brain`, where the flash slot is not running.
    */
   stackMode?: StackMode;
+  /**
+   * How many tools one turn may run.
+   *
+   * The hop budget of the walk, which bounds a turn that would otherwise keep
+   * deciding (upstream bounds its tree with a recursion limit in the same way).
+   * The default is the budget the traversal uses; a caller sets it to make a
+   * turn's bound explicit.
+   */
+  hopBudget?: number;
+  /**
+   * The rating this turn re-runs another turn with.
+   *
+   * Present only on a re-run: the turn then answers the question again, with
+   * the reader's rating in front of the model, and its trace says which turn
+   * it re-runs. An ordinary turn carries nothing, and its prompt and trace are
+   * exactly what they were before.
+   */
+  replay?: FeedbackReplay;
+  /**
+   * The turn's cancellation signal.
+   *
+   * The socket owns it: a stop frame, or the client disconnecting, aborts it.
+   * The turn checks it between stages and hands it to the answer stream, so a
+   * stop lands during the work rather than at the end of it.
+   */
+  signal?: AbortSignal;
 }
 
 export async function runChatTurn({
+  caller,
+  erpReaderFactory,
+  erpApproval,
   ws,
   send,
   data,
@@ -113,7 +184,19 @@ export async function runChatTurn({
   toolDispatch,
   processingMode = "cloud",
   stackMode = "conversation",
-}: ChatTurnDeps): Promise<void> {
+  hopBudget,
+  replay,
+  signal,
+}: ChatTurnDeps): Promise<TurnOutcome> {
+  if (caller && caller.userId !== data.user_id) {
+    send({
+      type: "error",
+      id: data.query_id,
+      query_id: data.query_id,
+      payload: { error: "tenant_mismatch" },
+    });
+    return { completed: false };
+  }
   // Legacy brain_context path — pre-existing pipeline that pre-fetches
   // Weaviate results client-side and sends them here for system-message building.
   if (Array.isArray(data?.weaviate_results)) {
@@ -124,14 +207,14 @@ export async function runChatTurn({
       system_message: buildSystemMessage(results),
       record_count: results.length,
     });
-    return;
+    return { completed: false };
   }
 
   // Standard query path — frontend sends { user_id, query, query_id, conversation_id, ... }
   // Note: no `type` field is set by the frontend — the old `type !== "query"` guard was wrong.
   if (!data?.query) {
     // Not a query message and not a weaviate_results message — ignore
-    return;
+    return { completed: false };
   }
 
   const {
@@ -149,8 +232,6 @@ export async function runChatTurn({
     query_id: string;
     query: string;
     collection_names: string[];
-    route?: string;
-    mimick?: boolean;
     tree_index?: number;
     processing_mode?: string;
     locale?: string;
@@ -169,16 +250,12 @@ export async function runChatTurn({
     quotaStore,
     accountStatus,
   });
-  if (!resolvedTurn.admitted) return;
+  if (!resolvedTurn.admitted) return { completed: false };
 
   const collection_names: string[] = resolvedTurn.collectionNames;
   const queryStartedAt = resolvedTurn.startedAt;
   const wsMsg = resolvedTurn.messages;
   const uiLocale = detectLocale(locale);
-  // Honour the per-message processing_mode if provided by the frontend.
-  // Falls back to the module-level mode when absent.
-  const effectiveMode: "cloud" | "local" =
-    msgMode === "local" || msgMode === "cloud" ? msgMode : processingMode;
 
   // ── Resolve LLM endpoints — one per model, provider-aware ───────────
   // resolveModelEndpoint() handles every combination automatically:
@@ -192,18 +269,26 @@ export async function runChatTurn({
   // panel (POST /tree/config) overrides it. /ws/query injects both into
   // the answering prompt via buildSystemMessage.
   let agentPersona: AgentPersona = {};
+  // The walk's budget, from the same config read the settings come from. The
+  // frontend half used to be discarded here, so the tenant's saved
+  // `tree_timeout` bounded nothing.
+  let treeTimeoutMs = defaultFrontendConfig().tree_timeout;
+  // The tenant the turn runs under. Resolved once, here: the raw capture
+  // needs it before the first model call goes out.
+  let turnTenantId: string | null = null;
   try {
     // Guests carry only a device fingerprint — getUserTenants comes back
     // empty, so fall back to the showcase tenant (resolveTenantForUser), the
     // same tenant /init/tree and /guest/collections use. Without this a
     // guest in local mode hits the dead temp_router default → ECONNREFUSED.
-    const tenantId = await weaviateService.resolveTenantForUser(user_id);
-    if (tenantId) {
-      const configs = await weaviateService.getTenantConfigs(tenantId);
+    turnTenantId = await weaviateService.resolveTenantForUser(user_id);
+    if (turnTenantId) {
+      const configs = await weaviateService.getTenantConfigs(turnTenantId);
       const defaultCfg = configs.find((c: { is_default?: boolean }) => c.is_default) || configs[0];
       if (defaultCfg?.uuid) {
         const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
         rawSettings = loaded?.backend?.settings as Record<string, unknown> | undefined;
+        if (loaded?.frontend) treeTimeoutMs = loaded.frontend.tree_timeout;
         agentPersona = {
           style: loaded?.backend?.style ?? "",
           description: loaded?.backend?.agent_description ?? "",
@@ -214,6 +299,16 @@ export async function runChatTurn({
   } catch {
     // Config unavailable — resolveModelEndpoint falls back to env / LOCAL_CONFIG
   }
+  // The turn's remaining stages log under this tenant's level. Entered once the
+  // tenant is known; a turn that resolved none keeps the deployment default.
+  enterTenantLogContext(turnTenantId);
+
+  // The mode is the caller's tenant's: the per-message mode wins for an approved
+  // account, otherwise the tenant's stored PROCESSING_MODE (the deployment
+  // default when it has none). Guests are pinned to cloud regardless.
+  const storedMode = rawSettings?.PROCESSING_MODE;
+  const tenantMode = isProcessingMode(storedMode) ? storedMode : processingMode;
+  const effectiveMode = resolveEffectiveMode(msgMode, tenantMode, resolvedTurn.approved);
 
   // Per-conversation override from the chat configuration panel — same
   // process, so the tree-config module cache is authoritative.
@@ -228,12 +323,26 @@ export async function runChatTurn({
 
   // base  = fast/cheap model (decisions, NER, titles, suggestions)
   // complex = high-quality model (query answering, analysis)
-  // Inject the per-message effectiveMode so resolveModelEndpoint picks the right
-  // provider/URL even if the user's stored settings have a different PROCESSING_MODE.
-  const settingsWithMode: Record<string, unknown> = {
-    ...(rawSettings ?? {}),
-    PROCESSING_MODE: effectiveMode,
-  };
+  // Every consumer below reads this one object, so a setting the conversation
+  // overrides reaches the turn instead of round-tripping through the panel.
+  const erp = resolveErpAccess(rawSettings?.ERP, caller, turnTenantId, erpReaderFactory);
+  // Bind the proposer to this turn's resolved access and caller. The aliases are
+  // const so the narrowing survives into the closure; without an approval
+  // service, an access or a caller, the tool cannot propose a write at all.
+  const approval = erpApproval;
+  const turnCaller = caller;
+  const proposeErpWrite: ToolContext["proposeErpWrite"] =
+    erp && turnCaller && approval
+      ? (input) =>
+          approval.propose({
+            scope: turnCaller,
+            access: erp,
+            ...input,
+            conversationId: conversation_id,
+          })
+      : undefined;
+  const settingsWithMode = turnSettings(rawSettings, chatConfig?.settings, effectiveMode);
+  delete settingsWithMode.ERP;
   const baseEp: ModelEndpoint = resolveModelEndpoint("base", settingsWithMode);
   const complexEp: ModelEndpoint = resolveModelEndpoint("complex", settingsWithMode);
 
@@ -246,6 +355,90 @@ export async function runChatTurn({
     complexProvider: complexEp.provider,
     complexUrl: complexEp.url,
   });
+
+  // ── The turn's trace ─────────────────────────────────────────────────────
+  // One recorder per turn: the stages report what they did, and the recorder
+  // turns that into the bounded record persisted with the transcript.
+  //
+  // The raw calls — the verbatim request and response of every model call —
+  // go to an ephemeral buffer, and only when this tenant has opted in
+  // (`RAW_AUDIT_ENABLED`, off by default). They are never written with the
+  // turn: they are too large and too sensitive for the product record.
+  const rawScope =
+    settingsWithMode.RAW_AUDIT_ENABLED === true && turnTenantId
+      ? {
+          tenantId: turnTenantId,
+          userId: user_id,
+          conversationId: conversation_id,
+          queryId: query_id,
+        }
+      : undefined;
+  const rawTtlMs = resolveRawAuditTtlMs(settingsWithMode.RAW_AUDIT_TTL_MINUTES);
+  const recorder = new TurnTraceRecorder({
+    startedAt: queryStartedAt,
+    rawEnabled: rawScope !== undefined,
+    rawSink: rawScope ? (call: RawCall) => recordRawCall(rawScope, call, rawTtlMs) : undefined,
+    // A re-run says which turn it re-runs: the reader has to be able to tell
+    // the second answer from the first one.
+    ...(replay ? { replay } : {}),
+  });
+
+  /**
+   * End a cancelled turn that has no answer.
+   *
+   * `completed` is the only frame that clears the composer's busy flag, so a
+   * stop sends one even with nothing to show. The card says why the turn is
+   * empty: without it, a stopped turn is indistinguishable from a broken one.
+   */
+  const stopTurn = (): TurnOutcome => {
+    plog("QUERY_STOPPED", { query_id });
+    send({
+      type: "stopped",
+      id: query_id,
+      user_id,
+      conversation_id,
+      query_id,
+      payload: { text: wsMsg.chat.stopped },
+    });
+    send({
+      type: "completed",
+      id: query_id,
+      user_id,
+      conversation_id,
+      query_id,
+      payload: { error: "", trace: recorder.toPersisted() },
+    });
+    return { completed: false };
+  };
+
+  /**
+   * End a walk that ran out of time.
+   *
+   * A fault, not a withdrawal: the reader is told the search took too long
+   * rather than being shown an empty turn with no explanation. `completed`
+   * follows for the same reason it follows a stop — it is the only frame that
+   * frees the composer.
+   */
+  const treeTimedOut = (): TurnOutcome => {
+    plog("TREE_TIMEOUT", { query_id, budget_ms: treeTimeoutMs });
+    send({
+      type: "tree_timeout_error",
+      id: query_id,
+      user_id,
+      conversation_id,
+      query_id,
+      payload: { text: wsMsg.chat.treeTimeout, error: "" },
+    });
+    send({
+      type: "completed",
+      id: query_id,
+      user_id,
+      conversation_id,
+      query_id,
+      payload: { error: "", trace: recorder.toPersisted() },
+    });
+    return { completed: false };
+  };
 
   const routed = await routeTurn({
     service: weaviateService,
@@ -260,47 +453,184 @@ export async function runChatTurn({
     messages: wsMsg,
     treeIndex: treeIdx,
     requestedPresetId: typeof data.preset_id === "string" ? data.preset_id : null,
-    baseEndpoint: baseEp,
-    complexEndpoint: complexEp,
-    stackMode,
+    erpAvailable: erp !== undefined,
   });
   const {
-    decision,
     graph: activeGraph,
     presetId: activePresetId,
-    answeredLeafId,
     edges: turnEdges,
     sendEdge,
     sendThinking,
-    decisionReasoning,
     searchQuery,
     conversationHistory,
+    historyText,
+    availableTools,
+    webSearch,
   } = routed;
 
-  const tool = await runToolStage({
-    service: weaviateService,
-    decision,
-    emit: send,
-    sendEdge,
-    sendThinking,
-    userId: user_id,
-    conversationId: conversation_id,
-    queryId: query_id,
-    query,
-    searchQuery,
-    collectionNames: collection_names,
-    locale: uiLocale,
-    messages: wsMsg,
-    agentPersona,
-    answeredLeafId,
-    decisionReasoning,
-    complexEndpoint: complexEp,
-    rawSettings,
-    embedQuery,
-    toolDispatch,
+  // ── The traversal ─────────────────────────────────────────────────────
+  // The router decides, the tool runs, and the router decides again with what
+  // the tool found — until the graph runs out of branches or the hop budget
+  // ends the turn. The decision endpoint is the brain's in `big_brain` mode,
+  // where the flash slot is not running.
+  const decisionEp = routingEndpoint(stackMode, baseEp, complexEp);
+  // The tenant's budget, armed for the walk alone: the answer that follows it
+  // keeps its own first-byte and idle policy.
+  const budget = armTraversalBudget(treeTimeoutMs, signal);
+  let traversal: Awaited<ReturnType<typeof runTraversal>>;
+  try {
+    traversal = await runTraversal({
+      graph: activeGraph,
+      presetId: activePresetId,
+      availableTools,
+      decide: nodeDecider({
+        query,
+        history: historyText,
+        endpoint: decisionEp,
+        hasCollections: collection_names.length > 0,
+        webSearch,
+        userId: user_id,
+        locale: uiLocale,
+        recorder,
+        signal: budget.signal,
+        // The cheap model writes the summary of the router's thinking, whatever
+        // model the decision itself went to.
+        ...(settingsWithMode.BASE_USE_REASONING === true
+          ? { thinking: { summaryEndpoint: baseEp } }
+          : {}),
+      }),
+      runTool: (decision, ruleInputs) =>
+        runToolStage({
+          service: weaviateService,
+          decision,
+          // The rule's inputs reach the tool as they were written: a rule that
+          // says what its hop is looking for says so in the tool's own context.
+          ...(ruleInputs ? { ruleInputs } : {}),
+          emit: send,
+          sendThinking,
+          userId: user_id,
+          conversationId: conversation_id,
+          queryId: query_id,
+          query,
+          searchQuery,
+          collectionNames: collection_names,
+          locale: uiLocale,
+          messages: wsMsg,
+          agentPersona,
+          complexEndpoint: complexEp,
+          // The cheap model writes the shape of the search: the query tool asks it
+          // which collections to search, how, and with which filters.
+          baseEndpoint: baseEp,
+          // The turn's settings, not the tenant's saved ones: the tool stage reads
+          // the mode from them, and this turn's mode is the effective one.
+          settings: settingsWithMode,
+          erp,
+          proposeErpWrite,
+          embedQuery,
+          toolDispatch,
+          recorder,
+          signal: budget.signal,
+        }),
+      // The rules decide before the router is asked: a rule that holds sends the
+      // walk to its node, and the model is not consulted for that decision.
+      rules: ruleStage({
+        locale: uiLocale,
+        facts: {
+          query,
+          hasCollections: collection_names.length > 0,
+          webSearch,
+        },
+      }),
+      sendEdge,
+      sendThinking,
+      signal: budget.signal,
+      // A caller that states the turn's bound states it here; the walk's own
+      // budget is the default.
+      ...(hopBudget === undefined ? {} : { budget: hopBudget }),
+    });
+  } finally {
+    budget.dispose();
+  }
+  // The walk ran out of time. Checked before the tool-failure exit: a tool that
+  // gave up because the deadline aborted it is the deadline's doing, and the
+  // reader is told that rather than shown a turn that simply ended.
+  if (budget.expired()) return treeTimedOut();
+  if (!traversal.completed) return { completed: false };
+  // A stop during the walk: nothing was answered, and the question has been
+  // withdrawn, so the model is not asked to answer it.
+  if (signal?.aborted) return stopTurn();
+  // The walk's own record: how many tools it ran, and whether the hop budget
+  // ended it. A turn that was cut short and a turn that chose to stop are two
+  // different things for the reader.
+  recorder.recordTraversal?.({
+    hops: traversal.hops,
+    budgetHit: traversal.budgetHit,
+    // A rule that never fired is not a fact about the turn, so the field is
+    // left out rather than filled with a null.
+    ...(traversal.ruleFired ? { ruleFired: traversal.ruleFired } : {}),
+    // The tools that failed: a reader who cannot see them cannot tell a turn
+    // that found nothing from a turn whose search broke.
+    ...(traversal.failures.length > 0 ? { failures: traversal.failures } : {}),
   });
-  if (!tool.completed) return;
-  const { envRecords, systemMessage, toolMessage } = tool;
+  const { decision, envRecords, toolMessage } = traversal;
+  // Every ERP read hop failed and nothing else was retrieved: the turn answers
+  // deterministically instead of letting the answer model invent rows from the
+  // decided-write context. The failure banner still names the concrete error.
+  const deterministicAnswer = erpReadFailureAnswer(
+    traversal.deterministicAnswer,
+    envRecords.length,
+    traversal.failures,
+    wsMsg,
+  );
+  // The prompt the tools contributed, written once over every context.
+  const systemParts = composeSystemMessage(traversal.systemParts);
+
+  // ── The summary of the retrieved records ─────────────────────────────────
+  // The documents the walk found, read by the cheap model and written down for
+  // the answer to read as well. The records stay in the prompt: the summary is
+  // added to them, so the answer can still cite what it was written from.
+  //
+  // A preset that does not want the summary says so in its options, and the
+  // turn then reads the records alone. A tool that wrote its own answer needs
+  // no summary either: the summary feeds the answer model, and there is none.
+  const summary =
+    presetSummarises(activeGraph) && deterministicAnswer === undefined
+      ? await summariseRecords({ endpoint: baseEp, records: envRecords, recorder, signal })
+      : { summary: "", called: false };
+  if (summary.called) {
+    plog("QUERY_SUMMARISED", { query_id, chars: summary.summary.length });
+  }
+
+  // A follow-up about a recent change ("revert", "should I cancel?") is about a
+  // live proposal, not the knowledge base. Read the caller's own pending writes
+  // — scoped to their resolved tenant — so the answer is grounded in real state
+  // instead of an empty document search. A guest has no tenant and reads none.
+  const pendingWrites = turnTenantId
+    ? await weaviateService.listPendingWrites(turnTenantId, user_id)
+    : [];
+
+  // A follow-up about a change the caller already decided ("did it work?", "what
+  // did you create?") is about a real outcome, not the knowledge base. Read the
+  // caller's own decided writes so the answer is grounded in what was executed,
+  // discarded or failed — instead of repeating a stale earlier turn. A guest has
+  // no tenant and reads none.
+  const decidedWrites = turnTenantId
+    ? await weaviateService.listDecidedWrites(turnTenantId, user_id, DECIDED_WRITE_SECTION_LIMIT)
+    : [];
+
+  // A tool that failed is part of what the model has to answer with: without
+  // it, a broken search is answered as though the knowledge base was empty.
+  // And a re-run has to know what the reader thought of the previous answer —
+  // without that, it would answer the same question the same way.
+  const promptParts: SystemMessageParts = withExtras(
+    withSummary(systemParts, summary.summary),
+    failureSection(traversal.failures, wsMsg),
+    feedbackReplaySection(replay, wsMsg),
+    pendingWriteSection(pendingWrites, wsMsg),
+    decidedWriteSection(decidedWrites, wsMsg),
+  );
+  const systemMessage = promptParts.text;
+  const promptSections = promptSectionSizes(promptParts);
 
   const answer = await streamAnswer({
     emit: send,
@@ -309,68 +639,100 @@ export async function runChatTurn({
     queryId: query_id,
     query,
     systemMessage,
+    // The prompt's anatomy — how big each section was — so the trace can show
+    // what the prompt was made of without carrying the prompt itself.
+    promptSections,
     conversationHistory,
+    locale: uiLocale,
     decision,
     complexEndpoint: complexEp,
+    // The cheap model writes the summary of the answer model's thinking.
+    baseEndpoint: baseEp,
+    // Thinking capture is opt-in: it costs tokens and latency, and the raw
+    // chain can hold the tenant's own documents.
+    useReasoning: settingsWithMode.COMPLEX_USE_REASONING === true,
     messages: wsMsg,
     envRecords,
+    // A tool that wrote its own answer: stream it verbatim, no answer model.
+    ...(deterministicAnswer !== undefined ? { deterministicAnswer } : {}),
     streamIdleTimeoutMs,
+    signal,
+    recorder,
+    // What failed during the walk: the answer says so rather than pretending
+    // the turn found nothing.
+    failures: traversal.failures,
   });
-  if (!answer.completed) return;
+  if (!answer.completed) {
+    return answer.stopped ? stopTurn() : { completed: false };
+  }
   const answeredAt = Date.now();
   const fullResponse = answer.fullResponse;
 
-  // ── Raw audit (ephemeral, opt-in) ─────────────────────────────────────
-  // The semantic trace already went out as localized lines anyone can read.
-  // The raw prompt, the provider/model and the raw answer are a different
-  // class of data: they are buffered only when this tenant has opted in
-  // (`RAW_AUDIT_ENABLED`, off by default), only in memory, and only for the
-  // TTL the audit route advertises. None of it is written with the turn.
-  if (rawSettings?.RAW_AUDIT_ENABLED === true) {
-    try {
-      const auditTenantId = await weaviateService.resolveTenantForUser(user_id);
-      if (auditTenantId) {
-        recordRawAudit({
-          tenantId: auditTenantId,
-          userId: user_id,
-          conversationId: conversation_id,
-          queryId: query_id,
-          tool: decision.tool,
-          provider: complexEp.provider,
-          model: complexEp.model,
-          prompt: systemMessage,
-          response: fullResponse,
-          contextRecords: envRecords.length,
-          contextChars: envRecords.reduce((sum, r) => sum + String(r.content ?? "").length, 0),
-        });
-        // Counts only — never the prompt or the answer.
-        plog("RAW_AUDIT_BUFFERED", {
-          query_id,
-          tool: decision.tool,
-          promptChars: systemMessage.length,
-          responseChars: fullResponse.length,
-        });
-      }
-    } catch {
-      // Auditing is best-effort: it must never break the answer.
-    }
-  }
   // The traversal is already complete: the graph was emitted once up front
   // and every hop went out as an `edge` before the answer streamed, so there
   // is no retrospective final graph or tree_update to send here.
 
-  const { title: conversationTitle, previousTurns } = await generateTitle({
-    service: weaviateService,
+  // The conversation as it stood before this turn: the title it already has,
+  // and the turns that came before. Both the naming and the reflection read
+  // it, so it is read once, here.
+  const conversation = await loadConversationContext(weaviateService, user_id, conversation_id);
+
+  // ── The reflection ───────────────────────────────────────────────────────
+  // One look back at the answer before it is filed: does it contradict what
+  // the conversation already established? It costs one model call per turn,
+  // so the tenant turns it on — and when it is off, nothing here runs.
+  //
+  // It never replaces the answer. The reader saw one answer streamed, and
+  // that is the answer that was filed; a better one is offered beside it.
+  const retrievedTitles = traceRetrieval(envRecords, traversal.webResults).sources.map(
+    (source) => source.title,
+  );
+  const reflection =
+    settingsWithMode.REFLECTION_ENABLED === true && deterministicAnswer === undefined
+      ? await runReflection({
+          // The cheap model judges; the capable one wrote the answer.
+          endpoint: baseEp,
+          query,
+          answer: fullResponse,
+          sources: retrievedTitles,
+          priorTurns: selectPriorTurns(
+            { sources: retrievedTitles },
+            priorTurnsFrom(conversation.previousTurns),
+          ),
+          recorder,
+          signal,
+        })
+      : null;
+  if (reflection) {
+    plog("QUERY_REFLECTED", {
+      query_id,
+      verdict: reflection.verdict,
+      issues: reflection.issues.length,
+      revised: reflection.revised_answer !== undefined,
+    });
+  }
+
+  const { title: conversationTitle } = await generateTitle({
     userId: user_id,
     conversationId: conversation_id,
     queryId: query_id,
     query,
     answer: fullResponse,
+    locale: uiLocale,
+    storedTitle: conversation.title,
+    previousTurns: conversation.previousTurns,
     baseEndpoint: baseEp,
     complexEndpoint: complexEp,
     send,
+    recorder,
+    signal,
   });
 
+  // One recording of the turn, read once: it is both what the turn stores and
+  // what the reader is told. The panel explains a turn from its trace, so
+  // persisting it alone left the explanation waiting for a reload — the answer
+  // was on screen and the panel still said the turn was running.
+  const trace = recorder.toPersisted();
   await persistTurn({
     service: weaviateService,
     userId: user_id,
@@ -378,13 +740,13 @@ export async function runChatTurn({
     queryId: query_id,
     query,
     answer: fullResponse,
-    previousTurns,
+    previousTurns: conversation.previousTurns,
     startedAt: queryStartedAt,
     answeredAt,
     tool: decision.tool,
-    leafId: answeredLeafId,
+    leafId: traversal.answeredNodeId ?? decision.tool,
     toolMessage,
-    reasoning: decisionReasoning,
+    reasoning: traversal.reasoning,
     graph: activeGraph,
     edges: turnEdges,
     presetId: activePresetId,
@@ -392,6 +754,7 @@ export async function runChatTurn({
     complexModel: complexEp.model,
     collections: collection_names,
     title: conversationTitle || sanitizeTitle("", query),
+    trace,
   });
   send({
     type: "completed",
@@ -399,7 +762,7 @@ export async function runChatTurn({
     user_id,
     conversation_id,
     query_id,
-    payload: { error: "" },
+    payload: { error: "", trace },
   });
   plogSection("CHAT QUERY COMPLETE");
   plog("QUERY_DONE", {
@@ -409,4 +772,7 @@ export async function runChatTurn({
     collections: collection_names.join(", ") || "(none)",
     responseLen: fullResponse.length,
   });
+  // The answer comes back through the outcome as well as through the frames:
+  // a caller that is not watching a stream — the re-run — reads it here.
+  return { completed: true, answer: fullResponse };
 }

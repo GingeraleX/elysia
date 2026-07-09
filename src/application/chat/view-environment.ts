@@ -1,4 +1,5 @@
 import type { ViewEnvironmentPayload } from "@enviria/contracts";
+import { isRecord } from "../../shared/json-object";
 import { redactSecrets } from "./raw-audit";
 
 /**
@@ -84,11 +85,6 @@ function safeStringify(value: unknown): string {
 /** True when a column must be dropped before its value is ever read. */
 export function isSensitiveKey(key: string): boolean {
   return SECRET_KEY_PATTERN.test(key);
-}
-
-/** A row-shaped value: the only thing the preview can read columns from. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**

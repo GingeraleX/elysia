@@ -4,6 +4,7 @@ import type { QuotaStore } from "../../../infrastructure/persistence/repositorie
 import { consumeGuestMessage, clientIp } from "../../tenancy/guest-quota";
 import { detectLocale, getMessages } from "../../../domain/locales";
 import type { FrameSender } from "./frame-sender";
+import { logWarn } from "../../../shared/pipeline-logger";
 
 export interface ResolveStageInput {
   service: ChatTurnService;
@@ -29,6 +30,12 @@ export type ResolveStageResult =
       startedAt: number;
       /** Interface language, also handed to the system prompt. */
       messages: ReturnType<typeof getMessages>;
+      /**
+       * False for device fingerprints, missing or non-APPROVED rows and failed
+       * lookups — everything the quota stage treats as a guest. The mode stage
+       * pins such callers to cloud.
+       */
+      approved: boolean;
     };
 
 /**
@@ -65,7 +72,7 @@ export async function resolveTurn(input: ResolveStageInput): Promise<ResolveStag
       const kept = collectionNames.filter((n) => visibleSet.has(n));
       const dropped = collectionNames.filter((n) => !visibleSet.has(n));
       if (dropped.length > 0) {
-        console.warn(
+        logWarn(
           `[query] dropping ${dropped.length} collection(s) not visible to ${userId}: ${dropped.join(", ")}`,
         );
       }
@@ -77,7 +84,7 @@ export async function resolveTurn(input: ResolveStageInput): Promise<ResolveStag
     }
   } catch (scopeErr) {
     // Never break chat over this — keep whatever the client sent.
-    console.warn("[query] collection scope resolution failed:", (scopeErr as Error).message);
+    logWarn("[query] collection scope resolution failed:", (scopeErr as Error).message);
   }
 
   const startedAt = Date.now();
@@ -88,11 +95,17 @@ export async function resolveTurn(input: ResolveStageInput): Promise<ResolveStag
   // callers. Only the latter exists in Postgres, so a lookup miss means "guest"
   // — capped per device AND per client IP. A row that is no longer APPROVED
   // (revoked after login, still holding an unexpired JWT) is capped the same way.
+  let approved = false;
   try {
     const knownUser = await input.accountStatus(userId);
-    const approved =
-      !!knownUser && String(knownUser.status || "APPROVED").toUpperCase() === "APPROVED";
-    if (!approved) {
+    approved = !!knownUser && String(knownUser.status || "APPROVED").toUpperCase() === "APPROVED";
+  } catch (statusErr) {
+    // An unreadable row is not a licence to spend account budget — fall through
+    // as a guest, which also pins the turn to cloud.
+    logWarn("[guest-quota] status lookup failed:", (statusErr as Error).message);
+  }
+  if (!approved) {
+    try {
       const ip = clientIp(
         (input.ws as { data?: { request?: { headers?: unknown } } })?.data?.request?.headers,
       );
@@ -113,14 +126,22 @@ export async function resolveTurn(input: ResolveStageInput): Promise<ResolveStag
               .replace("{limit}", String(quota.limit))
               .replace("{resets}", quota.resetsAt.slice(11, 16)),
             error: "guest_limit_reached",
+            // The quota travels as data as well as in the sentence: the dialog
+            // that offers the way forward has to show which limit was reached,
+            // how big it is and when it rolls over.
+            quota: {
+              limit: quota.limit,
+              resets_at: quota.resetsAt,
+              scope: quota.scope,
+            },
           },
         });
         return { admitted: false };
       }
+    } catch (quotaErr) {
+      // Never break chat because the counter failed.
+      logWarn("[guest-quota] check failed, allowing request:", (quotaErr as Error).message);
     }
-  } catch (quotaErr) {
-    // Never break chat because the counter failed.
-    console.warn("[guest-quota] check failed, allowing request:", (quotaErr as Error).message);
   }
 
   emit({
@@ -177,5 +198,5 @@ export async function resolveTurn(input: ResolveStageInput): Promise<ResolveStag
     payload: { text: query, entity_spans: entitySpans, noun_spans: nounSpans, error: "" },
   });
 
-  return { admitted: true, collectionNames, startedAt, messages };
+  return { admitted: true, collectionNames, startedAt, messages, approved };
 }

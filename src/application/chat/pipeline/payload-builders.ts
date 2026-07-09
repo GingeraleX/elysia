@@ -1,3 +1,12 @@
+import { recordContent, recordTitle } from "../../../domain/brain/environment-context";
+import type {
+  AggregateMetricValue,
+  CollectionAggregation,
+} from "../../../domain/retrieval/aggregation-result";
+import { chunkSpansOf } from "../../../domain/retrieval/parent-documents";
+import type { ThreadMessage } from "../../../domain/retrieval/thread-messages";
+import { asText } from "../../../shared/text";
+
 export function tryBuildBarChart(
   items: unknown[],
   collectionName: string,
@@ -71,31 +80,21 @@ export function tryBuildBarChart(
   return null;
 }
 
+/**
+ * The card the chat shows for one retrieved record.
+ *
+ * The title and the body come from the domain projections, so the card and
+ * the text a re-ranker scores read the same fields.
+ */
 export function toDocumentPayload(
   item: Record<string, unknown>,
   collectionName: string,
 ): Record<string, unknown> {
-  const str = (v: unknown): string =>
-    typeof v === "string" ? v : typeof v === "number" ? String(v) : "";
-
   // Title: try common field names in priority order
-  const title =
-    str(
-      item.doc_title ??
-        item.title ??
-        item.name ??
-        item.subject ??
-        item.product_name ??
-        item.service_name ??
-        item.service ??
-        item.heading,
-    ) ||
-    str(item.content).slice(0, 80) ||
-    str(item.ELYSIA_SUMMARY).slice(0, 80) ||
-    "Document";
+  const title = recordTitle(item);
 
   // Author: try common author fields
-  const author = str(
+  const author = asText(
     item.doc_author ??
       item.author ??
       item.ticket_author ??
@@ -105,28 +104,76 @@ export function toDocumentPayload(
   );
 
   // Date: try common date fields
-  const date = str(
+  const date = asText(
     item.doc_date ?? item.primary_date ?? item.created_at ?? item.ticket_updated_at ?? item.date,
   );
 
   // Content preview: main text field
-  const content = str(
-    item.content ??
-      item.ELYSIA_SUMMARY ??
-      item.description ??
-      item.product_description ??
-      item.summary ??
-      item.body,
-  );
+  const content = recordContent(item);
 
   return {
     title,
     author,
     date,
     content,
-    category: str(item.category),
+    category: asText(item.category),
     collection_name: collectionName,
-    chunk_spans: [],
-    _REF_ID: str(item._uuid ?? item._REF_ID),
+    // The spans of the chunks that answered from this record. A record that
+    // answered as a whole has none: there is nothing to point at inside it.
+    chunk_spans: chunkSpansOf(item),
+    _REF_ID: asText(item._uuid ?? item._REF_ID),
   };
+}
+
+/**
+ * The card the chat shows for one message.
+ *
+ * The shape is the one the frontend's message display reads: the message, who
+ * wrote it, when, and the conversation it belongs to. `relevant` says whether
+ * this is the message that answered the question — a message on its own is
+ * never relevant, because the conversation around it is what makes it an
+ * answer.
+ */
+export function toMessagePayload(message: ThreadMessage): Record<string, unknown> {
+  return {
+    relevant: message.relevant,
+    conversation_id: message.conversationId,
+    message_id: message.messageId,
+    author: message.author,
+    content: message.content,
+    timestamp: message.timestamp,
+  };
+}
+
+/**
+ * The rows the chat shows for one aggregation.
+ *
+ * One row per group, with the group in the first column and each metric in a
+ * column of its own. The column names say what the number is — "MEAN of
+ * primary_value" — so a reader does not have to guess what a column holds, and
+ * the row count is the number of groups the database returned.
+ */
+export function toAggregationRows(aggregation: CollectionAggregation): Record<string, unknown>[] {
+  return aggregation.groups.map((group) => {
+    const row: Record<string, unknown> = {};
+    if (group.group !== undefined) row["group"] = group.group;
+    row["records"] = group.count;
+    for (const metric of group.metrics) {
+      row[metricColumn(metric)] = metricValue(metric);
+    }
+    return row;
+  });
+}
+
+/** The column a metric is shown in: its name, and the property it is over. */
+function metricColumn(metric: AggregateMetricValue): string {
+  return metric.property === undefined ? metric.metric : `${metric.metric} of ${metric.property}`;
+}
+
+/** The value of a metric, as the table shows it. */
+function metricValue(metric: AggregateMetricValue): string | number {
+  if (metric.occurrences !== undefined) {
+    return metric.occurrences.map((one) => `${one.value} (${one.count})`).join(", ");
+  }
+  return metric.value ?? "";
 }
