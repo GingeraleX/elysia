@@ -3,7 +3,7 @@
  * exact alias, then the default entry of the routing port.
  */
 
-import { LOCAL_ROUTER_PORTS } from "./endpoints";
+import { LOCAL_ROUTER_PORTS } from "./local-endpoint";
 import { MODEL_SWAP_CATALOG } from "./swap-catalog";
 import type { SlotModelSpec } from "./swap-catalog";
 

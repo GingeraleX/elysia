@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as registry from "../../src/domain/inference/model-registry";
+import { resolveStackRoute } from "../../src/application/ingestion/extract/routing";
 import {
   CLOUD_EMBED_MODELS,
   LOCAL_CONFIG,
@@ -27,6 +28,7 @@ import {
   resolveCloudModel,
   resolveEmbedModel,
   resolveLocalModel,
+  resolveLocalEndpoint,
   resolveModelEndpoint,
   resolveOcrModel,
   resolveSwapModel,
@@ -204,6 +206,64 @@ describe("endpoint resolution", () => {
     delete process.env.LOCAL_API_KEY;
     const endpoint = resolveModelEndpoint("base", { PROCESSING_MODE: "local" });
     expect(endpoint.apiKey).toBe(LOCAL_CONFIG.API_KEY);
+  });
+
+  it("reads the legacy gateway name 'arcanode-cloud' as plain arcanode", () => {
+    // Deployed tenant configs wrote the mode INTO the provider name; without
+    // this alias a guest in cloud mode landed on the OpenAI fallback URL with
+    // no key — the showcase's "No API key configured for arcanode-cloud".
+    const endpoint = resolveModelEndpoint("complex", {
+      PROCESSING_MODE: "cloud",
+      CLOUD_COMPLEX_PROVIDER: "arcanode-cloud",
+    });
+    expect(endpoint.provider).toBe("arcanode");
+    expect(endpoint.url).toBe(entry(PROVIDER_URLS, "arcanode"));
+  });
+
+  it("reads the legacy local name 'arcanode-local' as the local provider", () => {
+    const endpoint = resolveModelEndpoint("base", {
+      PROCESSING_MODE: "local",
+      LOCAL_BASE_PROVIDER: "arcanode-local",
+      LOCAL_MODEL_API_BASE: "http://gpu:9000/v1",
+    });
+    expect(endpoint.provider).toBe("local");
+    expect(endpoint.url).toBe("http://gpu:9000/v1/chat/completions");
+  });
+});
+
+describe("one endpoint for the chat and the ingestion", () => {
+  // The chat and the ingestion used to answer "which server?" separately and
+  // they drifted: the chat honoured the configured base while the ingestion
+  // treated it as a multi-slot router and derived a port from it. A configured
+  // single-model server was therefore reachable for one and unreachable for
+  // the other. These cases pin that they cannot drift again.
+
+  it("calls the same URL for both", () => {
+    const settings = {
+      PROCESSING_MODE: "local",
+      LOCAL_MODEL_API_BASE: "http://gpu:9000/v1",
+    };
+
+    const chat = resolveModelEndpoint("base", settings);
+    const ingestion = resolveStackRoute(settings);
+
+    expect(chat.url).toBe(ingestion.routerUrl);
+    expect(chat.url).toBe(ingestion.visionUrl);
+  });
+
+  it("calls both with the same credential", () => {
+    const settings = {
+      PROCESSING_MODE: "local",
+      LOCAL_MODEL_API_BASE: "http://gpu:9000/v1",
+      API_KEYS: { local_api_key: "tenant-key" },
+    };
+
+    const chat = resolveModelEndpoint("base", settings);
+    const ingestion = resolveStackRoute(settings);
+
+    expect(chat.apiKey).toBe("tenant-key");
+    expect(resolveLocalEndpoint(settings).apiKey).toBe(chat.apiKey);
+    expect(ingestion.endpoint).toBe(resolveLocalEndpoint(settings).base);
   });
 });
 

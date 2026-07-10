@@ -96,7 +96,7 @@ function clean(value: unknown): string {
  */
 export async function searchWeb(
   query: string,
-  opts: { locale?: string; limit?: number } = {},
+  opts: { locale?: string; limit?: number; signal?: AbortSignal } = {},
 ): Promise<WebSearchOutcome> {
   const auth = authHeader();
   if (!auth) {
@@ -117,7 +117,9 @@ export async function searchWeb(
   try {
     const res = await fetch(`${instanceUrl()}/search?${params.toString()}`, {
       headers: { Authorization: auth, Accept: "application/json" },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: opts.signal
+        ? AbortSignal.any([opts.signal, AbortSignal.timeout(TIMEOUT_MS)])
+        : AbortSignal.timeout(TIMEOUT_MS),
     });
 
     if (res.status === 401 || res.status === 403) {
