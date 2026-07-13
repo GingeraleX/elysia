@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
+import { routerHealth } from "../support/local-endpoint-health";
 
 let requests: Array<{ url: string; body: Record<string, unknown> }>;
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
@@ -57,7 +58,7 @@ function userMessage(body: Record<string, unknown>): string {
 
 beforeEach(() => {
   requests = [];
-  healthSpy = spyOn(connection, "checkSlotHealth");
+  healthSpy = spyOn(connection, "probeLocalEndpoint").mockResolvedValue(routerHealth());
 });
 
 afterEach(() => {
@@ -88,7 +89,7 @@ describe("extractLocal and an unrecognised MIME type", () => {
     expect(userMessage(requests[0]?.body ?? {})).toContain("Order 4711 for 3 pallets");
   });
 
-  it("does not probe any slot's health first", async () => {
+  it("does not probe the endpoint first", async () => {
     serve(() => completion("[]"));
 
     await extractLocal(base64("x"), "application/octet-stream", "a.bin", "ctx", settings());

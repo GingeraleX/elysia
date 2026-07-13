@@ -19,7 +19,8 @@
  * "text-layered PDF" vs. "scan / image-only" is current, and pinned by
  * the characterization tests rather than tightened here.
  */
-import { plog, logInfo } from "../../../shared/pipeline-logger";
+import { plog, logInfo, logWarn } from "../../../shared/pipeline-logger";
+import { LOCAL_SLOTS } from "../../../domain/inference/model-registry";
 import { chunkText } from "./chunk-text";
 import { convertPdfToImages } from "./pdf-to-images";
 import type { RawFilePayload } from "./types";
@@ -53,10 +54,10 @@ async function loadPdfParseV2(): Promise<{
     if (typeof mod?.PDFParse === "function") {
       return { PDFParse: mod.PDFParse, VerbosityLevel: mod.VerbosityLevel ?? { ERRORS: 0 } };
     }
-    console.warn("[FilePreprocessor] pdf-parse loaded but PDFParse class not found in exports");
+    logWarn("[FilePreprocessor] pdf-parse loaded but PDFParse class not found in exports");
     return null;
   } catch (e) {
-    console.warn("[FilePreprocessor] pdf-parse not loadable:", (e as Error).message);
+    logWarn("[FilePreprocessor] pdf-parse not loadable:", (e as Error).message);
     return null;
   }
 }
@@ -67,9 +68,7 @@ export async function extractPdf(
 ): Promise<RawFilePayload[]> {
   const pdfLib = await loadPdfParseV2();
   if (!pdfLib) {
-    console.warn(
-      `[FilePreprocessor] pdf-parse not available — sending raw PDF for ${file.filename}`,
-    );
+    logWarn(`[FilePreprocessor] pdf-parse not available — sending raw PDF for ${file.filename}`);
     plog(
       "PDF_DECISION",
       { file: file.filename, path: "raw_fallback", reason: "pdf-parse unavailable" },
@@ -116,18 +115,21 @@ export async function extractPdf(
       // For local mode: try rendering pages to JPEG via pdftoppm so the vision model
       // (Qwen3-VL on :8083) gets processable image input instead of raw PDF bytes.
       if (mode === "local") {
-        // Health check: verify OCR slot is reachable before converting to images.
+        // Health check: verify the OCR slot is reachable before converting to images.
         // If OCR slot is down (e.g. ResourcePlanner unloaded it), skip image conversion
         // and fall back to text extraction.
         let ocrHealthy = true;
         try {
-          const { checkSlotHealth } = await import("../ingestion-engine");
-          ocrHealthy = await checkSlotHealth(8083);
+          const { probeLocalEndpoint } = await import("../ingestion-engine");
+          const health = await probeLocalEndpoint();
+          // Only a router has an OCR slot that can be down; a single-model server
+          // is the reader itself.
+          ocrHealthy = !(health.isRouter && health.slots.ocr === false);
         } catch {
           // Import or health check failed — assume healthy (best effort)
         }
 
-        plog("SLOT_HEALTH", { port: 8083, healthy: ocrHealthy });
+        plog("SLOT_HEALTH", { port: LOCAL_SLOTS.ocr, healthy: ocrHealthy });
 
         if (ocrHealthy) {
           const images = convertPdfToImages(file);
@@ -151,7 +153,7 @@ export async function extractPdf(
           // If we have ANY text (even low density), send it to the text LLM.
           // Raw PDF bytes decoded as UTF-8 = garbage → model returns 0 records.
           if (fullText && fullText.length >= 10) {
-            console.warn(
+            logWarn(
               `[FilePreprocessor] ${file.filename}: OCR down, using low-density text ` +
                 `(${charDensity.toFixed(0)} chars/page) as best available fallback`,
             );
@@ -174,7 +176,7 @@ export async function extractPdf(
             }));
           }
           // Truly no text layer AND OCR down → raw PDF is last resort (expect 0 records)
-          console.warn(
+          logWarn(
             `[FilePreprocessor] ${file.filename}: no text layer + OCR down — ` +
               `raw fallback (expect 0 records; start Ingest mode to fix)`,
           );
@@ -186,7 +188,7 @@ export async function extractPdf(
           return [file];
         }
       }
-      console.warn(`[FilePreprocessor] ${file.filename}: no text layer — falling back to raw PDF`);
+      logWarn(`[FilePreprocessor] ${file.filename}: no text layer — falling back to raw PDF`);
       plog(
         "PDF_DECISION",
         { file: file.filename, path: "raw_fallback", reason: "no_text_layer_cloud_mode" },
@@ -226,7 +228,7 @@ export async function extractPdf(
       mime_type: "text/plain",
     }));
   } catch (e: unknown) {
-    console.warn(
+    logWarn(
       `[FilePreprocessor] PDF extraction failed for ${file.filename}: ${(e as Error).message} — sending raw`,
     );
     plog(

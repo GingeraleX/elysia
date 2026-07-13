@@ -1,9 +1,9 @@
-import { getMaxOutputTokens } from "../../../domain/inference/model-registry";
-import { getRouterUrl } from "./connection";
+import { getMaxOutputTokens, resolveLocalEndpoint } from "../../../domain/inference/model-registry";
 import { EXTRACT_TIMEOUT_MS, postChat, transportErrorFor, unavailableError } from "./chat";
 import { buildExtractionPrompt } from "../../../domain/ingestion/prompts";
 import type { ExtractedRecord } from "../../../domain/ingestion/record";
 import { errorMessage, recordsFromBody } from "../../../domain/ingestion/response";
+import { logWarn, logError } from "../../../shared/pipeline-logger";
 
 /** Below this the extracted text is noise, not a document. */
 const MIN_PDF_TEXT_LENGTH = 20;
@@ -75,7 +75,7 @@ export async function extractPdfText(
   model: string,
   settings?: Record<string, unknown>,
 ): Promise<ExtractedRecord[]> {
-  const routerUrl = getRouterUrl(settings);
+  const routerUrl = resolveLocalEndpoint(settings).url;
   const inputByteHint = Math.round(base64Payload.length * 0.75);
   let textContent = "";
   try {
@@ -109,11 +109,11 @@ export async function extractPdfText(
     }
 
     if (!textContent || textContent.length < MIN_PDF_TEXT_LENGTH) {
-      console.warn("[IngestionEngine][Local] PDF text extraction yielded too little text");
+      logWarn("[IngestionEngine][Local] PDF text extraction yielded too little text");
       return [];
     }
   } catch (e: unknown) {
-    console.error("[IngestionEngine][Local] PDF text fallback decode failed:", errorMessage(e));
+    logError("[IngestionEngine][Local] PDF text fallback decode failed:", errorMessage(e));
     return [];
   }
 
@@ -145,7 +145,7 @@ export async function extractPdfText(
       throw unavailableError(outcome, settings?.STACK_MODE as string);
     }
     if (outcome.kind === "http-error") {
-      console.error(`[IngestionEngine][Local] PDF text fallback HTTP ${outcome.status}`);
+      logError(`[IngestionEngine][Local] PDF text fallback HTTP ${outcome.status}`);
       return [];
     }
     return recordsFromBody(outcome.body, filename);
@@ -156,7 +156,7 @@ export async function extractPdfText(
       model,
     });
     if (transport) throw transport;
-    console.error(`[IngestionEngine][Local] PDF text fallback ${filename}: ${errorMessage(e)}`);
+    logError(`[IngestionEngine][Local] PDF text fallback ${filename}: ${errorMessage(e)}`);
     return [];
   }
 }

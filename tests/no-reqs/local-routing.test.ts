@@ -9,17 +9,18 @@
  *   - "ingestion" must use the BASE model even though an OCR/VL model is loaded.
  *     VL-Thinking models wrap their output in <think> and exhaust the token
  *     budget before emitting JSON, so routing text there yields 0 records;
- *   - big_brain sends vision through the router (8090) rather than the OCR slot,
- *     because the 32B model serves both;
+ *   - every call goes to the configured endpoint. The endpoint resolves the
+ *     model alias itself, so there is no slot port to derive and no port to
+ *     rewrite — a tenant that names its own server is called on that server;
  *   - ocr-solo has no Flash slot, so text goes to the OCR model instead.
  */
 import { describe, expect, it } from "bun:test";
 import { resolveStackRoute } from "../../src/application/ingestion/extract/routing";
 
-/** Local aliases with a port in LOCAL_ROUTER_PORTS, so visionUrl is accountable. */
+/** Tenant settings for a stack mode, on a configured endpoint. */
 const settings = (
   mode: string | undefined,
-  ocrModel = "gemini-1.5-pro", // brain alias → :8081
+  ocrModel = "gemini-1.5-pro",
 ): Record<string, unknown> => ({
   ...(mode === undefined ? {} : { STACK_MODE: mode }),
   LOCAL_MODEL_API_BASE: "http://router.test:8090/v1",
@@ -63,18 +64,15 @@ describe("resolveStackRoute", () => {
     expect(route.visionUrl).toBe(ROUTER);
   });
 
-  it("sends vision to the port the OCR alias is loaded on", () => {
-    // gemini-2.5-flash is a :8082 alias — proves the model, not a constant, picks the port.
-    expect(resolveStackRoute(settings("conversation", "gemini-2.5-flash")).visionUrl).toBe(
-      "http://router.test:8082/v1/chat/completions",
-    );
-    expect(resolveStackRoute(settings("conversation", "gemini-1.5-pro-vision")).visionUrl).toBe(
-      "http://router.test:8083/v1/chat/completions",
-    );
-    // An alias the port table does not know falls back to the OCR slot.
-    expect(resolveStackRoute(settings("conversation", "unknown-vl")).visionUrl).toBe(
-      "http://router.test:8083/v1/chat/completions",
-    );
+  it("sends vision to the configured endpoint, whatever alias it carries", () => {
+    // The endpoint resolves the alias: the model, not a port table, decides
+    // what answers. A port rewrite could never reach a configured server.
+    for (const alias of ["gemini-2.5-flash", "gemini-1.5-pro-vision", "unknown-vl"]) {
+      const route = resolveStackRoute(settings("conversation", alias));
+
+      expect(route.visionUrl).toBe(ROUTER);
+      expect(route.visionUrl).toBe(route.routerUrl);
+    }
   });
 
   it("defaults the vision model when settings name none", () => {
@@ -84,7 +82,7 @@ describe("resolveStackRoute", () => {
     });
 
     expect(route.visionModel).toBe("gemini-1.5-pro-vision");
-    expect(route.visionUrl).toBe("http://router.test:8083/v1/chat/completions");
+    expect(route.visionUrl).toBe(ROUTER);
   });
 
   it("reads the router base from settings, so Docker hosts work", () => {

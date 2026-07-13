@@ -1,5 +1,4 @@
-import { resolveLocalModel } from "../../../domain/inference/model-registry";
-import { getRouterUrl, getVisionUrl } from "./connection";
+import { resolveLocalEndpoint, resolveLocalModel } from "../../../domain/inference/model-registry";
 
 /**
  * Which model and which URL the local extractor uses for a stack mode.
@@ -9,10 +8,9 @@ import { getRouterUrl, getVisionUrl } from "./connection";
  * what lets the branch table be tested directly instead of through a stubbed
  * router.
  *
- * NEVER use LOCAL_ROUTER_BASE_URL / LOCAL_VISION_URL inside this or the local
- * extraction paths — those constants hardcode "http://localhost:8090/..." which
- * breaks in Docker where the inference host is host.docker.internal. Always go
- * through getRouterUrl/getVisionUrl, which read tenant settings first.
+ * The URL is always the configured endpoint. The endpoint resolves the model
+ * alias itself, so there is nothing to derive and no port to rewrite: a tenant
+ * that names its own server is called on that server.
  */
 export interface StackRoute {
   stackMode: string;
@@ -21,6 +19,8 @@ export interface StackRoute {
   visionModel: string;
   routerUrl: string;
   visionUrl: string;
+  /** The configured local endpoint — named in the errors the extractor raises. */
+  endpoint: string;
 }
 
 const BIG_BRAIN_MODEL = "gemini-big-brain";
@@ -89,9 +89,18 @@ export function resolveStackRoute(settings?: Record<string, unknown>): StackRout
     ? BIG_BRAIN_MODEL
     : (settings?.LOCAL_OCR_MODEL as string) || "gemini-1.5-pro-vision";
 
-  // ── Resolve URLs once from tenant settings (Docker-safe) ──────────────
-  const routerUrl = getRouterUrl(settings);
-  const visionUrl = isBigBrain ? routerUrl : getVisionUrl(settings, visionModel);
+  // ── Resolve the endpoint once from tenant settings (Docker-safe) ─────────
+  const endpoint = resolveLocalEndpoint(settings);
+  const routerUrl = endpoint.url;
+  const visionUrl = endpoint.url;
 
-  return { stackMode, isBigBrain, textModel, visionModel, routerUrl, visionUrl };
+  return {
+    stackMode,
+    isBigBrain,
+    textModel,
+    visionModel,
+    routerUrl,
+    visionUrl,
+    endpoint: endpoint.base,
+  };
 }

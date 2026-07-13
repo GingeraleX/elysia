@@ -18,13 +18,17 @@ import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
 import { defined } from "../support/narrow";
+import { routerHealth } from "../support/local-endpoint-health";
+import type { LocalSlot } from "../../src/domain/inference/model-registry";
 
-const ROUTER = "http://router.test:8090/v1/chat/completions";
-const VISION = "http://router.test:8083/v1/chat/completions";
+/** The configured endpoint every local call is made at. */
+const ENDPOINT = "http://router.test:8090/v1/chat/completions";
 
 let requests: Array<{ url: string; body: Record<string, unknown> }>;
-let probes: number[];
-let slotsUp: Record<number, boolean>;
+/** How many times the endpoint was asked how it is doing. */
+let probes: number;
+/** The slots the endpoint reports as down. */
+let slotsDown: LocalSlot[];
 let timeouts: number[];
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
 let healthSpy: ReturnType<typeof spyOn> | null = null;
@@ -66,13 +70,13 @@ function serve(handler: (body: Record<string, unknown>) => Response): void {
 
 beforeEach(() => {
   requests = [];
-  probes = [];
+  probes = 0;
   timeouts = [];
-  slotsUp = {};
-  healthSpy = spyOn(connection, "checkSlotHealth");
-  healthSpy.mockImplementation(async (port: number) => {
-    probes.push(port);
-    return slotsUp[port] ?? true;
+  slotsDown = [];
+  healthSpy = spyOn(connection, "probeLocalEndpoint");
+  healthSpy.mockImplementation(async () => {
+    probes++;
+    return routerHealth(slotsDown);
   });
   timeoutSpy = spyOn(AbortSignal, "timeout");
   timeoutSpy.mockImplementation((ms: number) => {
@@ -91,16 +95,19 @@ afterEach(() => {
 });
 
 describe("the vision call", () => {
-  it("posts the image to the OCR URL with the long timeout", async () => {
+  it("posts the image to the configured endpoint with the long timeout", async () => {
     serve(() => oneRecord());
 
     const records = await extractLocal(image, "image/png", "receipt.png", "ctx", settings());
 
     expect(requests).toHaveLength(1);
-    expect(defined(requests[0]).url).toBe(VISION);
+    expect(defined(requests[0]).url).toBe(ENDPOINT);
     expect(defined(requests[0]).body.model).toBe("ocr-x");
     expect(timeouts).toEqual([180_000]);
     expect(defined(records[0]).content).toBe("Record read from the image");
+    // The endpoint is asked how it is doing once, at its own address — the old
+    // code probed two ports it had guessed.
+    expect(probes).toBe(1);
   });
 
   it("sends the image as a data URI and asks for structured records", async () => {
@@ -125,13 +132,12 @@ describe("the vision call", () => {
     expect(defined(requests[0]).body.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 
-  it("skips the OCR probe in big_brain and sends vision through the router", async () => {
+  it("sends vision through the endpoint in big_brain", async () => {
     serve(() => oneRecord());
 
     await extractLocal(image, "image/png", "receipt.png", "ctx", settings("big_brain"));
 
-    expect(probes).not.toContain(8083);
-    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).url).toBe(ENDPOINT);
     expect(defined(requests[0]).body.model).toBe("gemini-big-brain");
   });
 
@@ -147,13 +153,13 @@ describe("the vision call", () => {
 
 describe("the OCR-down fallback", () => {
   it("describes the image to the text model instead, with the short timeout", async () => {
-    slotsUp = { 8083: false };
+    slotsDown = ["ocr"];
     serve(() => oneRecord("guessed from the filename"));
 
     const records = await extractLocal(image, "image/png", "receipt.png", "ctx", settings());
 
     expect(requests).toHaveLength(1);
-    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).url).toBe(ENDPOINT);
     expect(defined(requests[0]).body.model).toBe("base-x");
     expect(timeouts).toEqual([60_000]);
     const user = (
@@ -164,7 +170,7 @@ describe("the OCR-down fallback", () => {
   });
 
   it("swallows a failure on the lossy path and returns nothing", async () => {
-    slotsUp = { 8083: false };
+    slotsDown = ["ocr"];
     serve(() => {
       throw new Error("fetch failed");
     });
@@ -236,6 +242,6 @@ describe("a PDF that reached this branch", () => {
     );
 
     expect(records).toEqual([]);
-    expect(requests.map((request) => request.url)).not.toContain(VISION);
+    expect(requests.map((request) => request.url)).not.toContain(ENDPOINT);
   });
 });

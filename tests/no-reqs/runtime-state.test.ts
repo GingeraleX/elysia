@@ -18,7 +18,13 @@ import {
 } from "../../src/infrastructure/inference/runtime/runtime-state";
 import { createApp } from "../../src/app/app";
 
-const ENV_KEYS = ["PROCESSING_MODE", "AGENTS_ENV_FILE", "AGENTS_SCRIPT"] as const;
+const ENV_KEYS = [
+  "PROCESSING_MODE",
+  "AGENTS_ENV_FILE",
+  "AGENTS_SCRIPT",
+  "SSH_AGENTS_CMD",
+  "AGENTS_ROUTER_CONTROL_URL",
+] as const;
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -170,16 +176,19 @@ describe("RuntimeState injected into an app", () => {
     runtime.setStackMode("big_brain");
     expect(await stackModeOf(app)).toBe("big_brain");
 
-    // And a route's change lands on the same object.
+    // And a route's change lands on the same object. The stack mode is still a
+    // runtime mutation; the processing mode is per tenant now (it writes the
+    // tenant's config — see tenant-mode-routes.test.ts), so it no longer lands
+    // on this object. No script is configured, so the route updates memory only.
     const res = await app.handle(
-      new Request("http://local/api/custom/toggle-mode", {
+      new Request("http://local/api/custom/stack-mode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "local" }),
+        body: JSON.stringify({ mode: "flash", force: true }),
       }),
     );
     expect(res.status).toBe(200);
-    expect(runtime.processingMode).toBe("local");
+    expect(runtime.stackMode).toBe("flash");
   });
 
   it("keeps two apps independent", async () => {

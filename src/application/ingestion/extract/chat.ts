@@ -93,6 +93,10 @@ export interface TransportContext {
   slotHint?: string;
   /** How the timeout starts. The vision slot words it differently. */
   timeoutLead?: string;
+  /** The configured local endpoint — named when it is the thing that is wrong. */
+  endpoint?: string;
+  /** Whether the configured endpoint is a multi-slot router. */
+  isRouter?: boolean;
 }
 
 /**
@@ -107,11 +111,24 @@ export function transportErrorFor(
 ): RouterConnectionError | null {
   if (error instanceof RouterConnectionError) return error;
   if (isRouterDown(error)) {
-    return new RouterConnectionError({ stackMode: context.stackMode });
+    return new RouterConnectionError({
+      stackMode: context.stackMode,
+      endpoint: context.endpoint,
+      isRouter: context.isRouter,
+    });
   }
   if (isTimeoutError(error)) {
-    const where = context.slotHint ? ` on ${context.slotHint}` : "";
     const lead = context.timeoutLead ?? "Inference timed out";
+    if (context.isRouter === false) {
+      // No slots to point at — the endpoint itself is what timed out.
+      return new RouterConnectionError({
+        detail: `${lead} — is model "${context.model}" running at ${context.endpoint ?? "the configured endpoint"}?`,
+        stackMode: context.stackMode,
+        endpoint: context.endpoint,
+        isRouter: context.isRouter,
+      });
+    }
+    const where = context.slotHint ? ` on ${context.slotHint}` : "";
     return new RouterConnectionError({
       detail: `${lead} — is model "${context.model}" running${where}? Check GPU Stack Status in Settings.`,
       stackMode: context.stackMode,

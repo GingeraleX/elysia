@@ -1,30 +1,28 @@
 /**
- * Transport rules for the local extractor, characterised before they are shared.
+ * Transport rules for the local extractor.
  *
  * Every path in extractLocal performs the same sequence — POST, look at the
  * status, parse, then decide whether the failure is a connection problem, a
- * timeout, or just an answer — and each copy words it slightly differently. This
- * file pins what each copy does today, so the shared module in step 2 can be
- * proved equivalent before the paths are split apart.
+ * timeout, or just an answer — and each copy worded it slightly differently.
+ * This file pins what each copy does, so the shared transport can be proved
+ * equivalent.
  *
- * Current behaviour, deliberately including one asymmetry:
- *   - a 503 raises RouterConnectionError on the text and unknown-MIME paths;
- *   - a 503 on the VISION path is logged and returns [] with no error. That is
- *     the defect held for its own commit after step 4; the case below records it
- *     so the fix has a red-to-green test rather than a silent change.
+ * The endpoint is the tenant's own. Before the call, the extractor asks the
+ * configured server how it is doing; a server that reports no slots is a
+ * single-model server, not a broken stack, and the call is made anyway. A
+ * multi-slot router reports its slots and those are gated on.
  */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
 import { defined } from "../support/narrow";
+import { routerHealth, singleModelHealth } from "../support/local-endpoint-health";
 
-const ROUTER = "http://router.test:8090/v1/chat/completions";
-const VISION = "http://router.test:8083/v1/chat/completions";
+/** The configured endpoint every local call is made at. */
+const ENDPOINT = "http://router.test:8090/v1/chat/completions";
 
 let requests: Array<{ url: string; body: Record<string, unknown> }>;
-/** Ports reported healthy; anything else defaults to up. */
-let slotsUp: Record<number, boolean>;
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
 let healthSpy: ReturnType<typeof spyOn> | null = null;
 
@@ -61,6 +59,22 @@ function serve(handler: (url: string, body: Record<string, unknown>) => Response
   );
 }
 
+/** Serves a health payload to the real probe, recording the URL it asked. */
+function serveHealth(payload: Record<string, unknown>): string[] {
+  const asked: string[] = [];
+  fetchSpy = spyOn(globalThis, "fetch");
+  fetchSpy.mockImplementation(
+    fetchStub(async (input) => {
+      asked.push(String(input));
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }),
+  );
+  return asked;
+}
+
 async function rejection(promise: Promise<unknown>): Promise<Error> {
   try {
     await promise;
@@ -72,11 +86,9 @@ async function rejection(promise: Promise<unknown>): Promise<Error> {
 }
 
 beforeEach(() => {
-  slotsUp = {};
   requests = [];
-  // The slot probe is real HTTP against the tenant host; answer it locally.
-  healthSpy = spyOn(connection, "checkSlotHealth");
-  healthSpy.mockImplementation(async (port: number) => slotsUp[port] ?? true);
+  // The endpoint probe is a real HTTP request; answer it from the double.
+  healthSpy = spyOn(connection, "probeLocalEndpoint").mockResolvedValue(routerHealth());
 });
 
 afterEach(() => {
@@ -86,8 +98,56 @@ afterEach(() => {
   healthSpy = null;
 });
 
+describe("the endpoint probe", () => {
+  it("asks the configured endpoint, not a guessed port", async () => {
+    healthSpy?.mockRestore();
+    const asked = serveHealth({ status: "ok" });
+
+    await connection.probeLocalEndpoint(settings);
+
+    expect(asked).toEqual(["http://router.test:8090/health"]);
+  });
+
+  it("reads a router's slot report", async () => {
+    healthSpy?.mockRestore();
+    serveHealth({ router: "ok", flash_8082: true, brain_8081: false, ocr_8083: true });
+
+    const health = await connection.probeLocalEndpoint(settings);
+
+    expect(health.reachable).toBe(true);
+    expect(health.isRouter).toBe(true);
+    expect(health.slots).toEqual({ brain: false, flash: true, ocr: true });
+  });
+
+  it("calls a server that reports no slots a single-model server", async () => {
+    healthSpy?.mockRestore();
+    serveHealth({ status: "ok" });
+
+    const health = await connection.probeLocalEndpoint(settings);
+
+    expect(health.reachable).toBe(true);
+    expect(health.isRouter).toBe(false);
+    expect(health.slots).toEqual({});
+  });
+
+  it("reports an endpoint that does not answer as unreachable", async () => {
+    healthSpy?.mockRestore();
+    fetchSpy = spyOn(globalThis, "fetch");
+    fetchSpy.mockImplementation(
+      fetchStub(async () => {
+        throw new Error("fetch failed");
+      }),
+    );
+
+    const health = await connection.probeLocalEndpoint(settings);
+
+    expect(health.reachable).toBe(false);
+    expect(health.isRouter).toBe(false);
+  });
+});
+
 describe("text path", () => {
-  it("posts to the router with the route's model and waits the long timeout", async () => {
+  it("posts to the endpoint with the route's model and waits the long timeout", async () => {
     const timeouts: number[] = [];
     const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
       timeouts.push(ms);
@@ -109,9 +169,25 @@ describe("text path", () => {
     // Every record carries the file it came from.
     expect(defined(records[0]).source_filename).toBe("note.txt");
     expect(requests).toHaveLength(1);
-    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).url).toBe(ENDPOINT);
     expect(defined(requests[0]).body.model).toBe("base-x");
     expect(timeouts).toEqual([180_000]);
+  });
+
+  it("posts to a single-model server, which has no slot to be down", async () => {
+    healthSpy.mockResolvedValue(singleModelHealth());
+    serve(() => oneRecord());
+
+    const records = await extractLocal(
+      base64("A customer note about a late delivery."),
+      "text/plain",
+      "note.txt",
+      "context",
+      settings,
+    );
+
+    expect(records).toHaveLength(1);
+    expect(defined(requests[0]).url).toBe(ENDPOINT);
   });
 
   it("raises on 503, carrying the router's detail", async () => {
@@ -170,7 +246,7 @@ describe("text path", () => {
     expect(requests).toHaveLength(1);
   });
 
-  it("raises when the router is unreachable", async () => {
+  it("raises when the endpoint is unreachable", async () => {
     serve(() => {
       throw new Error("fetch failed");
     });
@@ -186,6 +262,27 @@ describe("text path", () => {
     );
 
     expect(error).toBeInstanceOf(RouterConnectionError);
+  });
+
+  it("names the configured endpoint when it is not a router", async () => {
+    healthSpy.mockResolvedValue(singleModelHealth());
+    serve(() => {
+      throw new Error("fetch failed");
+    });
+
+    const error = await rejection(
+      extractLocal(
+        base64("A customer note about a late delivery."),
+        "text/plain",
+        "note.txt",
+        "c",
+        settings,
+      ),
+    );
+
+    expect(error.message).toBe(
+      "⚡ The configured local endpoint http://router.test:8090/v1 is not reachable. Start the server at that address, then try again.",
+    );
   });
 
   it("raises on a timeout, naming the slot for this mode", async () => {
@@ -278,7 +375,7 @@ describe("text path", () => {
 });
 
 describe("vision path", () => {
-  it("posts the image to the vision URL with the OCR model", async () => {
+  it("posts the image to the configured endpoint with the OCR model", async () => {
     serve(() => oneRecord("read from the image"));
 
     const records = await extractLocal(
@@ -290,12 +387,12 @@ describe("vision path", () => {
     );
 
     expect(requests).toHaveLength(1);
-    expect(defined(requests[0]).url).toBe(VISION);
+    expect(defined(requests[0]).url).toBe(ENDPOINT);
     expect(defined(requests[0]).body.model).toBe("ocr-x");
     expect(records).toHaveLength(1);
   });
 
-  it("raises on a 503 from the vision URL, like every other path", async () => {
+  it("raises on a 503 from the endpoint, like every other path", async () => {
     serve(() => new Response(JSON.stringify({ error: { message: "down" } }), { status: 503 }));
 
     const error = await extractLocal(
@@ -310,7 +407,7 @@ describe("vision path", () => {
   });
 
   it("falls back to a lossy text request when the OCR slot is down", async () => {
-    slotsUp = { 8083: false };
+    healthSpy.mockResolvedValue(routerHealth(["ocr"]));
     const timeouts: number[] = [];
     const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
       timeouts.push(ms);
@@ -328,7 +425,7 @@ describe("vision path", () => {
 
     timeout.mockRestore();
     expect(requests).toHaveLength(1);
-    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).url).toBe(ENDPOINT);
     expect(defined(requests[0]).body.model).toBe("base-x");
     expect(timeouts).toEqual([60_000]);
     expect(records).toHaveLength(1);
@@ -336,7 +433,7 @@ describe("vision path", () => {
 });
 
 describe("unknown MIME", () => {
-  it("decodes the bytes as text and posts them to the router", async () => {
+  it("decodes the bytes as text and posts them to the endpoint", async () => {
     serve(() => oneRecord());
 
     const records = await extractLocal(
@@ -348,7 +445,7 @@ describe("unknown MIME", () => {
     );
 
     expect(requests).toHaveLength(1);
-    expect(defined(requests[0]).url).toBe(ROUTER);
+    expect(defined(requests[0]).url).toBe(ENDPOINT);
     expect(defined(requests[0]).body.model).toBe("base-x");
     expect(records).toHaveLength(1);
   });

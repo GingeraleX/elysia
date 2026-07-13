@@ -12,11 +12,8 @@
  */
 
 import { parseExtractionJson, stripThinkingBlocks } from "./parsing";
+import { isRecord } from "../../shared/json-object";
 import type { ExtractedRecord } from "./record";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function textOf(value: unknown): string {
   return typeof value === "string" ? value : "";

@@ -17,6 +17,7 @@ import { buildPdf } from "./support/pdf-fixture";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
 import { defined } from "../support/narrow";
+import { routerHealth } from "../support/local-endpoint-health";
 
 const ROUTER = "http://router.test:8090/v1/chat/completions";
 
@@ -64,7 +65,7 @@ const userMessage = (body: Record<string, unknown>): string =>
 beforeEach(() => {
   requests = [];
   timeouts = [];
-  healthSpy = spyOn(connection, "checkSlotHealth").mockResolvedValue(true);
+  healthSpy = spyOn(connection, "probeLocalEndpoint").mockResolvedValue(routerHealth());
   timeoutSpy = spyOn(AbortSignal, "timeout");
   timeoutSpy.mockImplementation((ms: number) => {
     timeouts.push(ms);
