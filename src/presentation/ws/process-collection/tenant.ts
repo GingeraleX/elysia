@@ -9,7 +9,8 @@
  */
 import type { ConfigPort, TenantPort } from "../../routes/route-deps";
 import type { ProcessingMode } from "../../../domain/inference/model-registry";
-import { logInfo, plog } from "../../../shared/pipeline-logger";
+import { logInfo, plog, logWarn } from "../../../shared/pipeline-logger";
+import { enterTenantLogContext } from "../../../shared/tenant-log-context";
 import { accounts } from "../../../infrastructure/persistence/repositories/account-repository";
 
 export type IngestTenant =
@@ -40,10 +41,7 @@ export async function resolveIngestTenant(opts: {
         logInfo(`[WS process_collection] Resolved tenantId from Postgres: ${resolvedTenantId}`);
       }
     } catch (pgErr) {
-      console.warn(
-        "[WS process_collection] Postgres tenantId lookup failed:",
-        (pgErr as Error).message,
-      );
+      logWarn("[WS process_collection] Postgres tenantId lookup failed:", (pgErr as Error).message);
     }
 
     // Step 2: Weaviate UserTenantRole — load tenant settings for ALL modes so
@@ -85,7 +83,7 @@ export async function resolveIngestTenant(opts: {
         }
       }
     } catch (weaviateErr) {
-      console.warn(
+      logWarn(
         "[WS process_collection] Weaviate getUserTenants failed:",
         (weaviateErr as Error).message,
       );
@@ -98,6 +96,9 @@ export async function resolveIngestTenant(opts: {
     return { ok: false, reason: "tenant" };
   }
   if (mode === "cloud" && !googleApiKey) return { ok: false, reason: "api_key" };
+  // The rest of the pipeline runs in this async chain; entering here filters its
+  // lines at this tenant's level without threading the id through every stage.
+  enterTenantLogContext(resolvedTenantId);
   return { ok: true, tenantId: resolvedTenantId, settings: tenantSettings, googleApiKey };
 }
 
@@ -126,7 +127,7 @@ export async function loadAnalysisSettings(
         }
       }
     } catch (settingsErr) {
-      console.warn(
+      logWarn(
         "[WS process_collection] Analysis settings lookup failed (non-fatal):",
         (settingsErr as Error).message,
       );
