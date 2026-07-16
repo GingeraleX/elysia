@@ -3,8 +3,13 @@ import type { DecoratedApp } from "../../app/base";
 import type { ConfigPort, TenantPort } from "./route-deps";
 import { detectLocale, getMessages } from "../../domain/locales";
 import { isSuperAdminEmail } from "../middleware/super-admin";
+import { asJwtPayload, extractToken } from "../middleware/tenancy";
 import { STATUS_BY_CODE, SUCCESS_STATUS } from "../http/errors";
 import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
+import { invites } from "../../infrastructure/persistence/repositories/invite-repository";
+import { hashInviteToken, inviteState } from "../../application/auth/invite";
+import { resolveSession } from "../../application/auth/session";
+import { logError } from "../../shared/pipeline-logger";
 
 /**
  * Authentication endpoints. Registration and login need the decorated context
@@ -69,6 +74,63 @@ export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort 
               algorithm: "bcrypt",
               cost: 10,
             });
+
+            // Invite-link registration: join an existing tenant as a USER
+            // instead of founding a new one. The account still lands PENDING
+            // (the tenant admin approves it in the Access panel), so a link
+            // forwarded against the admin's will buys a place in the queue,
+            // never access.
+            const inviteToken = (body.invite_token ?? "").trim();
+            if (inviteToken) {
+              const invite = await invites.findByTokenHash(hashInviteToken(inviteToken));
+              if (!invite || inviteState(invite) !== "active") {
+                set.status = STATUS_BY_CODE.invalid_input;
+                return { success: false, message: msg.auth.inviteInvalid };
+              }
+
+              const invitedAutoApproved = isSuperAdminEmail(email);
+              const user = await accounts.create({
+                email,
+                passwordHash,
+                name: email.split("@")[0] || email,
+                tenantId: invite.tenantId,
+                role: "USER",
+                status: invitedAutoApproved ? "APPROVED" : "PENDING",
+                approvedAt: invitedAutoApproved ? new Date() : null,
+                approvedBy: invitedAutoApproved ? "allowlist" : null,
+              });
+
+              // Single-use: the conditional update decides the race. A loser
+              // rolls its account back rather than joining on a spent link.
+              const claimed = await invites.claim(invite.id, user.id);
+              if (!claimed) {
+                await accounts.remove(user.id);
+                set.status = STATUS_BY_CODE.invalid_input;
+                return { success: false, message: msg.auth.inviteInvalid };
+              }
+
+              // The tenant's shared USER role — created by the first invited
+              // registration, reused by every later one. No new tenant and no
+              // default config: the invited join a workspace that has both.
+              const userRoleId = `role-user-${invite.tenantId}`;
+              if (!(await weaviateService.getRole(userRoleId))) {
+                await weaviateService.createRole(userRoleId, invite.tenantId, "user", [
+                  "read_collections",
+                ]);
+              }
+              await weaviateService.assignUserToTenant(user.id, invite.tenantId, userRoleId);
+
+              return {
+                success: true,
+                message: invitedAutoApproved
+                  ? msg.auth.registrationSuccessful
+                  : msg.auth.registrationPendingInvite,
+                status: user.status,
+                tenant_id: invite.tenantId,
+                user_id: user.id,
+                user: { id: user.id, email: user.email, name: user.name },
+              };
+            }
 
             // Generate tenant ID first
             const tenantId = `tenant-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -135,7 +197,7 @@ export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort 
             };
           } catch (error) {
             const message = error instanceof Error ? error.message : "Registration failed";
-            console.error("[AUTH] Registration error:", message);
+            logError("[AUTH] Registration error:", message);
             set.status = STATUS_BY_CODE.internal;
             return {
               success: false,
@@ -148,6 +210,7 @@ export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort 
             email: t.String({ format: "email" }),
             password: t.String(),
             company_name: t.Optional(t.String()),
+            invite_token: t.Optional(t.String()),
           }),
         },
       )
@@ -269,7 +332,7 @@ export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort 
             };
           } catch (error) {
             const message = error instanceof Error ? error.message : "Login failed";
-            console.error("[AUTH] Login error:", message);
+            logError("[AUTH] Login error:", message);
             set.status = STATUS_BY_CODE.internal;
             return {
               success: false,
@@ -284,5 +347,51 @@ export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort 
           }),
         },
       )
+
+      // Is the token this browser carries still a session?
+      //
+      // The frontend keeps the token in localStorage and restores it on every
+      // load, so this is the route that decides whether the workspace is shown
+      // at all. It answers from the account row rather than from the token, so a
+      // revoked, expired or unapproved session is a refusal here — instead of an
+      // app that looks signed in and refuses every read inside it.
+      .get("/auth/session", async ({ headers, jwt, set }) => {
+        const token = extractToken(headers.authorization);
+
+        const result = await resolveSession(token, {
+          // Verified with the app's own secret, so a mounted app and a test
+          // that mounts it on its own agree on what a token is. The plugin
+          // hands back the claims themselves — `false` when they do not
+          // verify — so the payload is what it returns, not a wrapper.
+          verify: async (raw) => {
+            const verified = await jwt.verify(raw);
+            if (!verified) return null;
+            return asJwtPayload(verified);
+          },
+          findAccount: (id) => accounts.findById(id),
+        });
+
+        if (!result.ok) {
+          set.status = STATUS_BY_CODE.unauthorized;
+          return {
+            success: false,
+            error: result.reason,
+            message: "Session is not valid",
+          };
+        }
+
+        set.status = SUCCESS_STATUS.ok;
+        return {
+          success: true,
+          user: {
+            id: result.session.id,
+            email: result.session.email,
+            name: result.session.name,
+            role: result.session.role,
+            status: result.session.status,
+            tenantId: result.session.tenantId,
+          },
+        };
+      })
   );
 }

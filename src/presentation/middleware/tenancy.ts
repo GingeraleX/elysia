@@ -62,8 +62,14 @@ export function extractToken(authHeader?: string): string | null {
  * A token missing the claims the routes read is therefore treated exactly like a
  * bad signature: no session.
  */
-export function asJwtPayload(claims: Record<string, unknown>): JWTPayload | null {
-  const { userId, email, role, tenantId } = claims;
+export function asJwtPayload(claims: unknown): JWTPayload | null {
+  // The claims arrive from two verifiers with two different payload types — the
+  // one jose hands back and the one the Elysia JWT plugin hands back — and
+  // neither of them is this function's business. What matters is that the four
+  // claims the routes read are present and of the right type, so the parameter
+  // is `unknown` and the shape is checked here.
+  if (typeof claims !== "object" || claims === null) return null;
+  const { userId, email, role, tenantId } = claims as Record<string, unknown>;
   if (typeof userId !== "string" || !userId) return null;
   if (typeof email !== "string" || !email) return null;
   if (typeof role !== "string" || !role) return null;

@@ -24,7 +24,7 @@
  */
 
 import type { WeaviateService } from "../../infrastructure/weaviate/service";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../shared/pipeline-logger";
 import { callLLM } from "./analysis-llm";
 import { computeFieldStat, type FieldStat } from "./field-stats";
 import { tryParseJson } from "./llm-response-shape";
@@ -96,13 +96,13 @@ export async function analyseCollection({
     items = (result.items ?? []) as Record<string, unknown>[];
     logInfo(`[CollectionAnalysis] fetched ${items.length} items in ${Date.now() - t0}ms`);
   } catch (err) {
-    console.error(`[CollectionAnalysis] fetch error:`, (err as Error).message);
+    logError(`[CollectionAnalysis] fetch error:`, (err as Error).message);
     send({ type: "error", message: `Failed to fetch data: ${(err as Error).message}` });
     throw err;
   }
 
   if (items.length === 0) {
-    console.warn(`[CollectionAnalysis] collection is empty`);
+    logWarn(`[CollectionAnalysis] collection is empty`);
     send({ type: "error", message: "Collection is empty — nothing to analyse." });
     throw new Error("Collection is empty");
   }
@@ -178,10 +178,7 @@ export async function analyseCollection({
     }
     logInfo(`[CollectionAnalysis] summary generated (${summary.length} chars)`);
   } catch (err) {
-    console.warn(
-      `[CollectionAnalysis] summary LLM failed — using fallback:`,
-      (err as Error).message,
-    );
+    logWarn(`[CollectionAnalysis] summary LLM failed — using fallback:`, (err as Error).message);
     summary = `Dataset containing ${items.length} records with ${fields.length} fields.`;
   }
 
@@ -230,12 +227,12 @@ export async function analyseCollection({
         `[CollectionAnalysis] field descriptions applied to ${fields.filter((f) => f.description).length}/${fields.length} fields`,
       );
     } else {
-      console.warn(
+      logWarn(
         `[CollectionAnalysis] field description JSON parse failed — raw: ${descRaw.slice(0, 200)}`,
       );
     }
   } catch (err) {
-    console.warn(`[CollectionAnalysis] field descriptions LLM failed:`, (err as Error).message);
+    logWarn(`[CollectionAnalysis] field descriptions LLM failed:`, (err as Error).message);
     // Non-fatal — fields just won't have descriptions
   }
 
@@ -277,10 +274,10 @@ export async function analyseCollection({
       }
       logInfo(`[CollectionAnalysis] ${Object.keys(mappings).length} mapping types resolved`);
     } else {
-      console.warn(`[CollectionAnalysis] mappings JSON parse failed — raw: ${raw.slice(0, 200)}`);
+      logWarn(`[CollectionAnalysis] mappings JSON parse failed — raw: ${raw.slice(0, 200)}`);
     }
   } catch (err) {
-    console.warn(
+    logWarn(
       `[CollectionAnalysis] mappings LLM failed — defaulting all to "text":`,
       (err as Error).message,
     );
@@ -296,10 +293,7 @@ export async function analyseCollection({
     await weaviateService.updateCollectionMetadata(collectionName, result);
     logInfo(`[CollectionAnalysis] metadata persisted for "${collectionName}"`);
   } catch (err) {
-    console.warn(
-      `[CollectionAnalysis] metadata persist failed (non-fatal):`,
-      (err as Error).message,
-    );
+    logWarn(`[CollectionAnalysis] metadata persist failed (non-fatal):`, (err as Error).message);
     // Non-fatal — the result is still returned to the caller (sent over WS)
   }
 

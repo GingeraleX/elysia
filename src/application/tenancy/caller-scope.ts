@@ -1,6 +1,7 @@
 import { extractToken, verifyToken, type JWTPayload } from "../../presentation/middleware/tenancy";
 import type { WeaviateService } from "../../infrastructure/weaviate/service";
 import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
+import { enterTenantLogContext } from "../../shared/tenant-log-context";
 
 /**
  * Who is calling a tenant-scoped route, and which tenant they may touch.
@@ -53,6 +54,13 @@ export interface CallerScope {
   /** `APPROVED`, `PENDING`, … as PostgreSQL reports it; `GUEST` when anonymous. */
   status: string;
   isOwner: boolean;
+  /**
+   * True when an OWNER named a different user, so the resolved tenant is not the
+   * caller's own. Process-wide effects must be skipped on these calls: the local
+   * inference slots belong to the running stack, and inspecting another tenant's
+   * config must not retune that stack to the inspected tenant's models.
+   */
+  actingForOther: boolean;
 }
 
 export type ScopeResult = { ok: true; scope: CallerScope } | { ok: false; denial: ScopeDenial };
@@ -97,6 +105,7 @@ export async function resolveCallerScope(input: ScopeInput, deps: ScopeDeps): Pr
       }
     }
     const tenantId = await deps.showcaseTenantId().catch(() => null);
+    enterTenantLogContext(tenantId);
     return {
       ok: true,
       scope: {
@@ -107,6 +116,7 @@ export async function resolveCallerScope(input: ScopeInput, deps: ScopeDeps): Pr
         role: "GUEST",
         status: "GUEST",
         isOwner: false,
+        actingForOther: false,
       },
     };
   }
@@ -142,9 +152,21 @@ export async function resolveCallerScope(input: ScopeInput, deps: ScopeDeps): Pr
       ? ((await deps.resolveTenantForUser(user.id).catch(() => null)) ?? user.tenantId)
       : await deps.resolveTenantForUser(userId).catch(() => null);
 
+  // Only an OWNER reaches here with userId !== user.id — a non-owner naming
+  // another was denied above — so this is exactly "acting on another tenant".
+  enterTenantLogContext(tenantId);
   return {
     ok: true,
-    scope: { authenticated: true, guest: false, userId, tenantId, role, status, isOwner },
+    scope: {
+      authenticated: true,
+      guest: false,
+      userId,
+      tenantId,
+      role,
+      status,
+      isOwner,
+      actingForOther: userId !== user.id,
+    },
   };
 }
 
@@ -159,12 +181,51 @@ export function isTenantAdmin(scope: CallerScope): boolean {
   return scope.authenticated && (scope.isOwner || scope.role === "ADMIN");
 }
 
+/** A resolved scope proven to be a tenant admin whose tenant resolved. */
+export interface AdminScope extends CallerScope {
+  tenantId: string;
+}
+
+export type AdminScopeResult = { ok: true; scope: AdminScope } | { ok: false; denial: ScopeDenial };
+
+/**
+ * The admin pages' gate: a tenant admin (ADMIN or OWNER) acting on a tenant that
+ * actually resolved. Bundling the `isTenantAdmin` check and the non-null tenant
+ * here means a route reads `scope.tenantId` as a `string`, not a cast — the
+ * narrowing is the port's job, not each route's.
+ */
+export async function resolveAdminScope(
+  input: ScopeInput,
+  deps: ScopeDeps,
+): Promise<AdminScopeResult> {
+  const scoped = await resolveCallerScope(input, deps);
+  if (!scoped.ok) return scoped;
+  if (!isTenantAdmin(scoped.scope) || !scoped.scope.tenantId) {
+    return { ok: false, denial: "forbidden" };
+  }
+  return { ok: true, scope: { ...scoped.scope, tenantId: scoped.scope.tenantId } };
+}
+
+export type OwnerScopeResult =
+  { ok: true; scope: CallerScope } | { ok: false; denial: ScopeDenial };
+
+/** The system overview's gate: the caller's row must say OWNER. */
+export async function resolveOwnerScope(
+  input: ScopeInput,
+  deps: ScopeDeps,
+): Promise<OwnerScopeResult> {
+  const scoped = await resolveCallerScope(input, deps);
+  if (!scoped.ok) return scoped;
+  if (!scoped.scope.isOwner) return { ok: false, denial: "forbidden" };
+  return scoped;
+}
+
 /**
  * The two lookups scoping needs from the data layer. Narrower than the service
  * on purpose: a route that resolves a caller does not thereby get to write
  * collections, and this is the type that says so.
  */
-export type ScopeTenantPort = Pick<WeaviateService, "resolveTenantForUser" | "getShowcaseTenantId">;
+export type ScopeTenantPort = Pick<WeaviateService, "getUserTenants" | "getShowcaseTenantId">;
 
 /** The production wiring of {@link ScopeDeps} for a route that has the service. */
 export function scopeDepsFor(deps: ScopeTenantPort): ScopeDeps {
@@ -173,7 +234,7 @@ export function scopeDepsFor(deps: ScopeTenantPort): ScopeDeps {
     findUser: async (id) => {
       return accounts.findByIdentity(id);
     },
-    resolveTenantForUser: (id) => deps.resolveTenantForUser(id),
+    resolveTenantForUser: async (id) => (await deps.getUserTenants(id))[0]?.tenant_id ?? null,
     showcaseTenantId: () => deps.getShowcaseTenantId(),
   };
 }

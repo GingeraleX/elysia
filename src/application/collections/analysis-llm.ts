@@ -12,7 +12,8 @@
  *     and return empty content.
  *   - The response shape after `content` is decoded — strip thinking via
  *     `stripThinkingFromLLMText`, fall back to `reasoning_content` for
- *     models that ignored /no_think.
+ *     models that ignored /no_think. The envelope around it is read by the
+ *     shared model-answer reader, so this file does not cast its way in.
  *
  * The orchestrator (`collection-analysis-service.ts`) reads a string back
  * from `callLLM`; it does not know which slot was live, which headers were
@@ -26,37 +27,13 @@ import {
   LOCAL_VISION_URL,
   resolveModelEndpoint,
 } from "../../domain/inference/model-registry";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn } from "../../shared/pipeline-logger";
+import { answerField, answerMessage } from "../llm/model-answer";
+import { callModel } from "../llm/call-model";
+import type { ModelCallKind } from "../../domain/trace";
 import { stripThinkingFromLLMText } from "./llm-response-shape";
 
 const LLM_TIMEOUT_MS = 60_000;
-
-/**
- * A wire value is a record when it is a non-null object.
- *
- * The transport's own narrowing helper, kept identical in spirit to the
- * `isRecord` predicate the ingestion and preset modules already use — this
- * file's caller reads an OpenAI-shaped JSON body it does not own and the
- * alternative is `as Record<string, unknown>` on every probe, which the
- * suppression guard does not flag but which quietly re-widens every `unknown`.
- */
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
-
-/** Reads `choices[0].message`, or `undefined` on any miss along the way. */
-function readFirstChoiceMessage(data: unknown): Record<string, unknown> | undefined {
-  const top = isRecord(data) ? data : undefined;
-  const choices = Array.isArray(top?.["choices"]) ? top["choices"] : undefined;
-  const first = choices?.[0];
-  const message = isRecord(first) ? first["message"] : undefined;
-  return isRecord(message) ? message : undefined;
-}
-
-/** Reads a trimmed string field, or "" when the field is absent or not a string. */
-function readString(record: Record<string, unknown> | undefined, key: string): string {
-  const value = record?.[key];
-  return typeof value === "string" ? value.trim() : "";
-}
 
 /**
  * True when a local llama-server port answers `/health`.
@@ -111,7 +88,7 @@ async function resolveAvailableLocalEndpoint(
     }
   }
 
-  console.warn(
+  logWarn(
     "[CollectionAnalysis] resolveAvailableLocalEndpoint → no local slot responded, using configured endpoint",
   );
   return configuredEndpoint;
@@ -131,6 +108,7 @@ export async function callLLM(
   messages: { role: string; content: string }[],
   maxTokens = 512,
   settings?: Record<string, unknown>,
+  kind: ModelCallKind = "analysis",
 ): Promise<string> {
   const envBase: Record<string, unknown> = {
     PROCESSING_MODE: process.env.PROCESSING_MODE ?? "cloud",
@@ -150,9 +128,6 @@ export async function callLLM(
     `[CollectionAnalysis] callLLM → provider=${endpoint.provider} model=${endpoint.model} url=${endpoint.url} mode=${effectiveSettings.PROCESSING_MODE}`,
   );
 
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (endpoint.apiKey) headers["Authorization"] = `Bearer ${endpoint.apiKey}`;
-
   // Prepend /no_think to the last user message to suppress the Qwen3/DeepSeek
   // thinking chain; llama-server ≥ b4500 honours the token, cloud APIs ignore
   // it, so it is safe to send unconditionally.
@@ -162,10 +137,10 @@ export async function callLLM(
       : m,
   );
 
-  const res = await fetch(endpoint.url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
+  const res = await callModel({
+    kind,
+    endpoint,
+    body: {
       model: endpoint.model,
       messages: messagesWithNoThink,
       max_tokens: maxTokens,
@@ -181,23 +156,12 @@ export async function callLLM(
             frequency_penalty: 0.1,
           }
         : {}),
-    }),
-    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+    },
+    timeoutMs: LLM_TIMEOUT_MS,
   });
-  if (!res.ok) {
-    const errBody = await res.text().catch(() => "");
-    console.error(
-      `[CollectionAnalysis] LLM HTTP ${res.status} from ${endpoint.provider}: ${errBody.slice(0, 200)}`,
-    );
-    throw new Error(`LLM endpoint (${endpoint.provider}) returned HTTP ${res.status}`);
-  }
-  // The response is a wire shape this function does not own; the caller only
-  // consumes the extracted string. Reading through `unknown` keeps the
-  // compiler honest about every probe without a cast.
-  const data: unknown = await res.json();
-  const choice = readFirstChoiceMessage(data);
-  const rawContent = readString(choice, "content");
-  const reasoning = readString(choice, "reasoning_content");
+  const message = answerMessage(res.json);
+  const rawContent = answerField(message, "content").trim();
+  const reasoning = answerField(message, "reasoning_content").trim();
 
   let content = rawContent;
   // Thinking models may put the actual answer in reasoning_content when
@@ -214,7 +178,7 @@ export async function callLLM(
 
   const stripped = stripThinkingFromLLMText(content);
   if (!stripped && !reasoning && content.length > 0) {
-    console.warn(
+    logWarn(
       `[CollectionAnalysis] callLLM — stripping removed all content (${content.length} chars), returning empty`,
     );
   }
