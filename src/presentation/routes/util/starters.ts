@@ -10,43 +10,12 @@
  */
 import { t } from "elysia";
 import type { DecoratedApp } from "../../../app/base";
-import { detectLocale, getMessages } from "../../../domain/locales";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { detectLocale, languageInstruction } from "../../../domain/locales";
+import { logInfo, logWarn, logError } from "../../../shared/pipeline-logger";
 import type { CollectionReadPort, ConfigPort, TenantPort } from "../route-deps";
-import { LOCALE_NATIVE_NAMES, callLLM, loadSettingsForUser } from "./llm";
+import { callLLM, loadSettingsForUser } from "./llm";
 import { createStarterCache, type StarterCache } from "./starter-cache";
-
-/**
- * Extract a question list from model output.
- * Accepts a JSON array or numbered/bulleted lines; keeps only real questions.
- */
-function parseQuestionList(raw: string): string[] {
-  if (!raw) return [];
-  const text = raw.replace(/```(?:json)?/gi, "").trim();
-
-  if (text.startsWith("[")) {
-    try {
-      const parsed = JSON.parse(text);
-      if (Array.isArray(parsed)) {
-        return parsed
-          .map((v) => (typeof v === "string" ? v.trim() : ""))
-          .filter((v) => v.length > 8);
-      }
-    } catch {
-      /* fall through to line parsing */
-    }
-  }
-
-  return text
-    .split(/\n+/)
-    .map((line) =>
-      line
-        .replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "")
-        .replace(/^["'“”]|["'“”]$/g, "")
-        .trim(),
-    )
-    .filter((line) => line.length > 8 && line.includes("?"));
-}
+import { parseQuestionList } from "../../../application/llm/question-list";
 
 /** Starter chips are two lines tall — anything longer is cut off mid-sentence. */
 const STARTER_MAX_LENGTH = 62;
@@ -104,8 +73,6 @@ export default function createUtilStarterRoutes(
           const { user_id, collection_names, locale = "", refresh = false } = body;
 
           const resolvedLocale = detectLocale(locale);
-          const wsMsg = getMessages(resolvedLocale);
-          const languageInstruction = ` ${wsMsg.chat.respondInLanguage.replace("{language}", LOCALE_NATIVE_NAMES[resolvedLocale])}`;
 
           const names = (collection_names ?? "")
             .split(",")
@@ -169,7 +136,7 @@ export default function createUtilStarterRoutes(
                   (rows.length > 0 ? `\n  rows: ${rows.join(" // ")}` : ""),
               );
             } catch (err) {
-              console.warn(`[starters] sample failed for ${name}: ${(err as Error).message}`);
+              logWarn(`[starters] sample failed for ${name}: ${(err as Error).message}`);
             }
           }
 
@@ -195,7 +162,7 @@ export default function createUtilStarterRoutes(
                     "- How do quoted prices compare with signed orders?\n" +
                     "Return six candidates only, one per line, no numbering, no preamble —" +
                     " the app shows the four best." +
-                    languageInstruction,
+                    ` ${languageInstruction(resolvedLocale)}`,
                 },
                 {
                   role: "user",
@@ -226,7 +193,7 @@ export default function createUtilStarterRoutes(
             return { starters, error: "" };
           } catch (err) {
             const msg = (err as Error)?.message || String(err);
-            console.error("[starters] LLM call failed:", msg);
+            logError("[starters] LLM call failed:", msg);
             // Empty list → the UI keeps its localized fallback questions.
             return { starters: [], error: msg };
           }

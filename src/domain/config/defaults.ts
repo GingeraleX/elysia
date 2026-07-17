@@ -9,7 +9,7 @@
  */
 
 import type { BackendConfig, FrontendConfig, Settings } from "@enviria/contracts";
-import { isProcessingMode } from "../inference/model-catalog/modes";
+import { isProcessingMode, LOCAL_CONFIG } from "../inference/model-catalog/modes";
 
 export type { BackendConfig, FrontendConfig, Settings };
 
@@ -34,8 +34,9 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
     LOCAL_COMPLEX_MODEL: process.env.LOCAL_COMPLEX_MODEL || "qwen3.8-27b-mtp",
     // Port 8189 is gpu_gatekeeper.py: it forwards to llama :8190 and parks a
     // request until the arbiter has given the card to the llm tenant. The old
-    // :8090 temp_router no longer exists anywhere.
-    LOCAL_MODEL_API_BASE: process.env.LOCAL_MODEL_API_BASE || "http://127.0.0.1:8189/v1",
+    // :8090 temp_router no longer exists anywhere. The fallback is the domain's
+    // own constant, so the config layer and the endpoint rule name one base.
+    LOCAL_MODEL_API_BASE: process.env.LOCAL_MODEL_API_BASE || LOCAL_CONFIG.MODEL_API_BASE,
     // Ingestion / Embedding defaults
     CLOUD_EMBED_PROVIDER: process.env.CLOUD_EMBED_PROVIDER || "gemini",
     CLOUD_EMBED_MODEL: process.env.CLOUD_EMBED_MODEL || "gemini-embedding-001",
@@ -43,6 +44,10 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
     LOCAL_EMBED_MODEL: process.env.LOCAL_EMBED_MODEL || "Xenova/all-MiniLM-L6-v2",
     CLOUD_OCR_MODEL: process.env.CLOUD_OCR_MODEL || null, // null = use CLOUD_COMPLEX_MODEL
     LOCAL_OCR_MODEL: process.env.LOCAL_OCR_MODEL || null, // null = use LOCAL_COMPLEX_MODEL
+    // Re-ranking is opt-in: it costs one extra call per collection per turn,
+    // so null means the hybrid order stands.
+    CLOUD_RERANK_MODEL: process.env.CLOUD_RERANK_MODEL || null,
+    LOCAL_RERANK_MODEL: process.env.LOCAL_RERANK_MODEL || null,
     // Narrowed, not asserted: a misconfigured PROCESSING_MODE used to survive
     // the cast and reach the provider resolution as a third, unknown mode.
     PROCESSING_MODE: isProcessingMode(process.env.PROCESSING_MODE)
@@ -64,8 +69,10 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
     MODEL_API_BASE: process.env.MODEL_API_BASE || null,
     SETTINGS_ID: String(Math.floor(Math.random() * 900000000000000) + 100000000000000),
     USE_FEEDBACK: false,
-    BASE_USE_REASONING: true,
-    COMPLEX_USE_REASONING: true,
+    // Thinking capture is opt-in: it costs tokens and latency, and the raw
+    // chain of thought can hold the tenant's own documents.
+    BASE_USE_REASONING: false,
+    COMPLEX_USE_REASONING: false,
     LOGGING_LEVEL: "INFO",
     LOGGING_LEVEL_INT: 20,
     ...overrides,
@@ -95,8 +102,8 @@ export function defaultFrontendConfig(overrides: Partial<FrontendConfig> = {}): 
   return {
     save_trees_to_weaviate: true,
     save_configs_to_weaviate: true,
-    tree_timeout: parseInt(process.env.TREE_TIMEOUT || "10"),
-    client_timeout: parseInt(process.env.CLIENT_TIMEOUT || "3"),
+    tree_timeout: parseInt(process.env.TREE_TIMEOUT || "300000"),
+    client_timeout: parseInt(process.env.CLIENT_TIMEOUT || "30000"),
     save_location_weaviate_is_local:
       process.env.WEAVIATE_IS_LOCAL === "true" || process.env.WEAVIATE_IS_LOCAL === "True",
     save_location_weaviate_is_custom: false,

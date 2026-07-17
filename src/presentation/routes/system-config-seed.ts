@@ -9,6 +9,7 @@
 
 import { resolveWeaviateEndpoints } from "../../infrastructure/weaviate/client-v3";
 import { createConfigStore, type ConfigStore } from "../../shared/config-store";
+import { LOG_LEVELS, loggingPolicyFromEnv } from "../../shared/pipeline-logger";
 
 /**
  * The gRPC endpoint the client will actually dial.
@@ -59,6 +60,9 @@ export function withResolvedGrpc<T extends object>(section: string, value: T): T
 
 /** The endpoint as the store starts out, so a PATCH response is not misleading. */
 const initialGrpc = resolvedGrpcEndpoint();
+
+/** The logging policy the environment asks for, read the same way the logger reads it. */
+const initialLogging = loggingPolicyFromEnv(process.env);
 
 /**
  * The configuration a store starts from, read once from the environment.
@@ -134,16 +138,18 @@ export const INITIAL_SYSTEM_CONFIG = {
 
   // Timeouts
   timeouts: {
-    treeTimeout: parseInt(process.env.TREE_TIMEOUT || "30000"),
+    treeTimeout: parseInt(process.env.TREE_TIMEOUT || "300000"),
     clientTimeout: parseInt(process.env.CLIENT_TIMEOUT || "30000"),
     apiTimeout: parseInt(process.env.API_TIMEOUT || "30000"),
   },
 
   // Logging Configuration
   logging: {
-    level: (process.env.LOGGING_LEVEL || "info") as "debug" | "info" | "warn" | "error",
-    levelInt: parseInt(process.env.LOGGING_LEVEL_INT || "2"),
-    enableDetailedLogging: process.env.ENABLE_DETAILED_LOGGING === "true",
+    level: initialLogging.loggingLevel,
+    // The Python logging scale, derived rather than configured: a second env
+    // var for the same decision could disagree with the one that governs.
+    levelInt: (LOG_LEVELS.indexOf(initialLogging.loggingLevel) + 1) * 10,
+    enableDetailedLogging: initialLogging.enableDetailedLogging,
   },
 
   // API Keys (sensitive - should not be exposed)
@@ -253,13 +259,13 @@ export const INITIAL_SYSTEM_CONFIG = {
   },
 
   // Vector Store Configuration (existing)
+  // The search is always hybrid and never re-ranked here: both are the
+  // tenant's choice, and they live in the settings (PROCESSING_MODE plus the
+  // embedder and re-ranker models), not in a seed nobody reads.
   vectorStore: {
     type: "weaviate" as "weaviate" | "pinecone" | "milvus" | "qdrant",
     batchSize: 100,
     indexType: "hnsw" as "hnsw" | "flat" | "ivf",
-    enableHybridSearch: true,
-    enableReranking: false,
-    rerankingModel: "cross-encoder/ms-marco-MiniLM-L-12-v2",
     retentionDays: 90,
   },
 
@@ -277,7 +283,7 @@ export const INITIAL_SYSTEM_CONFIG = {
     enableMetrics: true,
     enableTracing: false,
     enableLogging: true,
-    loggingLevel: (process.env.LOG_LEVEL || "info") as "debug" | "info" | "warn" | "error",
+    loggingLevel: initialLogging.loggingLevel,
     metricsPort: 9090,
     tracingEndpoint: process.env.TRACING_ENDPOINT || null,
     healthCheckInterval: 30000,
@@ -316,3 +322,14 @@ export function createSystemConfigStore(): ConfigStore<SystemConfig> {
 
 /** The process-wide store: what `/system/config` reads and PATCHes. */
 export const systemConfigStore: ConfigStore<SystemConfig> = createSystemConfigStore();
+
+/**
+ * The deployment's model deadline, for the calls that have none of their own.
+ *
+ * Read from the same store the owner panel writes, so a change there is what
+ * the next call runs under — not a value frozen at boot. A sync peek, like
+ * `peekTreeConfig`: the transport cannot await a config read on every call.
+ */
+export function peekApiTimeout(store: ConfigStore<SystemConfig> = systemConfigStore): number {
+  return store.get().timeouts.apiTimeout;
+}

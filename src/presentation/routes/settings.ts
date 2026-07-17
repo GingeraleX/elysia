@@ -1,128 +1,225 @@
 /**
- * Settings Routes - Multi-tiered settings with Weaviate persistence
- * Stores USER, ADMIN, and OWNER settings in Weaviate
+ * Settings Routes — personal profile/preferences, plus the tenant plan and the
+ * system overview.
+ *
+ * The personal tier is real: it reads and writes the caller's own `User` row
+ * (name, avatar) and their notification preferences (a JSON column). Every
+ * call is scoped by `resolveCallerScope`, so a caller may only touch their own
+ * settings — an OWNER may act on another account's behalf, which is the one
+ * exception the resolver already states. These routes used to answer for any
+ * `:userId` with no authentication at all; the scope is what closes that.
+ *
+ * The tenant plan (`/settings/admin`) is display-only: it reports the limits the
+ * product ships with, gated to tenant admins. Persisting it as real billing is a
+ * separate piece of work (see docs/plans/settings-restructure.md).
+ *
+ * The deployment tier (`/settings/owner`) is real and writable: it owns the
+ * logging policy, persisted as a row and applied on write. With no target it
+ * edits the deployment default every tenant inherits; with `?user_id=` naming an
+ * account it edits that account's tenant policy, which is how the owner
+ * configures logging per admin. It is gated to owners because changing a
+ * tenant's logging is an owner's job, not the tenant admin's.
  */
 
 import type { DecoratedApp } from "../../app/base";
 import { t } from "elysia";
-import { logInfo } from "../../shared/pipeline-logger";
+import {
+  logInfo,
+  peekLoggingPolicy,
+  peekTenantLoggingPolicy,
+  setLoggingPolicy,
+  setTenantLoggingPolicy,
+  logError,
+} from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 import { APP_VERSION } from "../../domain/app-version";
+import {
+  resolveCallerScope,
+  resolveAdminScope,
+  resolveOwnerScope,
+  scopeDepsFor,
+  type ScopeTenantPort,
+} from "../../application/tenancy/caller-scope";
+import { denialResponse } from "../http/denial";
+import {
+  accounts,
+  type AccountProfile,
+  type ProfileUpdate,
+} from "../../infrastructure/persistence/repositories/account-repository";
+import {
+  createDeploymentSettingsStore,
+  type DeploymentSettingsStore,
+} from "../../infrastructure/persistence/repositories/deployment-settings-repository";
 
-export const createSettingsRoutes = (app: DecoratedApp) => {
+interface NotificationPrefs {
+  emailNotifications: boolean;
+  pushNotifications: boolean;
+  digestFrequency: string;
+}
+
+const DEFAULT_NOTIFICATIONS: NotificationPrefs = {
+  emailNotifications: true,
+  pushNotifications: true,
+  digestFrequency: "weekly",
+};
+
+function parsePreferences(json: string | null): NotificationPrefs {
+  if (!json) return { ...DEFAULT_NOTIFICATIONS };
+  try {
+    const parsed = JSON.parse(json) as Partial<NotificationPrefs>;
+    return {
+      emailNotifications:
+        typeof parsed.emailNotifications === "boolean"
+          ? parsed.emailNotifications
+          : DEFAULT_NOTIFICATIONS.emailNotifications,
+      pushNotifications:
+        typeof parsed.pushNotifications === "boolean"
+          ? parsed.pushNotifications
+          : DEFAULT_NOTIFICATIONS.pushNotifications,
+      digestFrequency:
+        typeof parsed.digestFrequency === "string"
+          ? parsed.digestFrequency
+          : DEFAULT_NOTIFICATIONS.digestFrequency,
+    };
+  } catch {
+    return { ...DEFAULT_NOTIFICATIONS };
+  }
+}
+
+function toSettings(profile: AccountProfile) {
+  return {
+    userId: profile.id,
+    name: profile.name,
+    email: profile.email,
+    avatarUrl: profile.avatarUrl,
+    ...parsePreferences(profile.preferencesJson),
+  };
+}
+
+/** The read-only shape a guest (no account row) sees, so the UI still renders. */
+function guestSettings(userId: string) {
+  return {
+    userId,
+    name: null,
+    email: "",
+    avatarUrl: null,
+    ...DEFAULT_NOTIFICATIONS,
+  };
+}
+
+export const createSettingsRoutes = (
+  app: DecoratedApp,
+  weaviateService: ScopeTenantPort,
+  deploymentStore: DeploymentSettingsStore = createDeploymentSettingsStore(),
+) => {
+  const scopeDeps = scopeDepsFor(weaviateService);
+
   // ============================================
-  // USER SETTINGS - Personal preferences
+  // USER SETTINGS — personal profile & preferences
   // ============================================
 
-  /**
-   * Get user settings
-   * GET /settings/user/:userId
-   */
-  const s1 = app.get("/settings/user/:userId", async ({ params, set }) => {
+  const s1 = app.get("/settings/user/:userId", async ({ params, headers, set }) => {
     try {
-      const { userId } = params;
+      const scoped = await resolveCallerScope(
+        { authorization: headers.authorization, claimedUserId: params.userId, action: "read" },
+        scopeDeps,
+      );
+      if (!scoped.ok) return denialResponse(scoped.denial);
 
-      logInfo(`\n👤 FETCHING USER SETTINGS FOR: ${userId}`);
-
-      // Try to get from Weaviate using a simple object with the client
-      // For now, return defaults since we need to properly expose client in service
-      logInfo(`⚠️  User settings not found, returning defaults`);
-      return {
-        success: true,
-        settings: {
-          id: `settings-${userId}`,
-          userId,
-          firstName: "",
-          lastName: "",
-          avatar: null,
-          bio: null,
-          language: "en",
-          theme: "dark",
-          timezone: "UTC",
-          emailNotifications: true,
-          pushNotifications: true,
-          digestFrequency: "weekly",
-          dataPrivacy: "normal",
-          shareAnalytics: true,
-          reducedMotion: false,
-          highContrast: false,
-          fontSize: "normal",
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      };
+      const profile = await accounts.findProfile(scoped.scope.userId);
+      // A guest names a fingerprint, not an account: there is no row to read, so
+      // they get the read-only defaults rather than an error.
+      if (!profile) {
+        return { success: true, settings: guestSettings(scoped.scope.userId) };
+      }
+      return { success: true, settings: toSettings(profile) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error("❌ Error fetching user settings:", message);
+      logError("❌ Error fetching user settings:", message);
       set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message };
     }
   });
 
-  /**
-   * Update user settings
-   * PATCH /settings/user/:userId
-   */
   const s2 = s1.patch(
     "/settings/user/:userId",
-    async ({ params, body, set }) => {
+    async ({ params, body, headers, set }) => {
       try {
-        const { userId } = params;
-        const updates = body;
+        const scoped = await resolveCallerScope(
+          { authorization: headers.authorization, claimedUserId: params.userId, action: "write" },
+          scopeDeps,
+        );
+        if (!scoped.ok) return denialResponse(scoped.denial);
 
-        logInfo(`\n👤 UPDATING USER SETTINGS FOR: ${userId}`);
-        logInfo(`✅ User settings updated (stored in memory)`);
+        const profile = await accounts.findProfile(scoped.scope.userId);
+        if (!profile) {
+          set.status = STATUS_BY_CODE.not_found;
+          return { success: false, error: "Account not found" };
+        }
 
-        return {
-          success: true,
-          settings: {
-            id: `settings-${userId}`,
-            userId,
-            ...updates,
-          },
-        };
+        const data: ProfileUpdate = {};
+        if (body.name !== undefined) data.name = body.name;
+        if (body.avatarUrl !== undefined) data.avatarUrl = body.avatarUrl;
+
+        const prefs = parsePreferences(profile.preferencesJson);
+        let prefsChanged = false;
+        if (body.emailNotifications !== undefined) {
+          prefs.emailNotifications = body.emailNotifications;
+          prefsChanged = true;
+        }
+        if (body.pushNotifications !== undefined) {
+          prefs.pushNotifications = body.pushNotifications;
+          prefsChanged = true;
+        }
+        if (body.digestFrequency !== undefined) {
+          prefs.digestFrequency = body.digestFrequency;
+          prefsChanged = true;
+        }
+        if (prefsChanged) data.preferencesJson = JSON.stringify(prefs);
+
+        const updated = await accounts.updateProfile(scoped.scope.userId, data);
+        logInfo(`👤 Updated personal settings for ${scoped.scope.userId}`);
+        return { success: true, settings: toSettings(updated) };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        console.error("❌ Error updating user settings:", message);
+        logError("❌ Error updating user settings:", message);
         set.status = STATUS_BY_CODE.internal;
         return { success: false, error: message };
       }
     },
     {
       body: t.Object({
-        firstName: t.Optional(t.String()),
-        lastName: t.Optional(t.String()),
-        avatar: t.Optional(t.String()),
-        bio: t.Optional(t.String()),
-        language: t.Optional(t.String()),
-        theme: t.Optional(t.String()),
-        timezone: t.Optional(t.String()),
+        name: t.Optional(t.Union([t.String(), t.Null()])),
+        avatarUrl: t.Optional(t.Union([t.String(), t.Null()])),
         emailNotifications: t.Optional(t.Boolean()),
         pushNotifications: t.Optional(t.Boolean()),
         digestFrequency: t.Optional(t.String()),
-        dataPrivacy: t.Optional(t.String()),
-        shareAnalytics: t.Optional(t.Boolean()),
-        reducedMotion: t.Optional(t.Boolean()),
-        highContrast: t.Optional(t.Boolean()),
-        fontSize: t.Optional(t.String()),
       }),
     },
   );
 
   // ============================================
-  // ADMIN SETTINGS - Tenant management
+  // ADMIN SETTINGS — tenant plan & limits (display-only)
   // ============================================
 
-  /**
-   * Get admin settings for a tenant
-   * GET /settings/admin/:tenantId
-   */
-  const s3 = s2.get("/settings/admin/:tenantId", async ({ params, set }) => {
+  /** Gate to a tenant admin acting on their own tenant (OWNER may cross). */
+  async function adminScope(headers: { authorization?: string }, tenantId: string, write: boolean) {
+    const scoped = await resolveAdminScope(
+      { authorization: headers.authorization, action: write ? "write" : "read" },
+      scopeDeps,
+    );
+    if (!scoped.ok) return scoped;
+    if (!scoped.scope.isOwner && scoped.scope.tenantId !== tenantId) {
+      return { ok: false as const, denial: "tenant_mismatch" as const };
+    }
+    return scoped;
+  }
+
+  const s3 = s2.get("/settings/admin/:tenantId", async ({ params, headers, set }) => {
     try {
       const { tenantId } = params;
-
-      logInfo(`\n🏢 FETCHING ADMIN SETTINGS FOR TENANT: ${tenantId}`);
-      logInfo(`✅ Returning default admin settings`);
+      const scoped = await adminScope(headers, tenantId, false);
+      if (!scoped.ok) return denialResponse(scoped.denial);
 
       return {
         success: true,
@@ -154,37 +251,32 @@ export const createSettingsRoutes = (app: DecoratedApp) => {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error("❌ Error fetching admin settings:", message);
+      logError("❌ Error fetching admin settings:", message);
       set.status = STATUS_BY_CODE.internal;
       return { success: false, error: message };
     }
   });
 
-  /**
-   * Update admin settings
-   * PATCH /settings/admin/:tenantId
-   */
   const s4 = s3.patch(
     "/settings/admin/:tenantId",
-    async ({ params, body, set }) => {
+    async ({ params, body, headers, set }) => {
       try {
         const { tenantId } = params;
-        const updates = body;
+        const scoped = await adminScope(headers, tenantId, true);
+        if (!scoped.ok) return denialResponse(scoped.denial);
 
-        logInfo(`\n🏢 UPDATING ADMIN SETTINGS FOR TENANT: ${tenantId}`);
-        logInfo(`✅ Admin settings updated (stored in memory)`);
-
+        // Display-only: the plan is not yet a persisted billing record.
         return {
           success: true,
           settings: {
             id: `admin-settings-${tenantId}`,
             tenantId,
-            ...updates,
+            ...body,
           },
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        console.error("❌ Error updating admin settings:", message);
+        logError("❌ Error updating admin settings:", message);
         set.status = STATUS_BY_CODE.internal;
         return { success: false, error: message };
       }
@@ -215,103 +307,97 @@ export const createSettingsRoutes = (app: DecoratedApp) => {
   );
 
   // ============================================
-  // OWNER SETTINGS - System infrastructure
+  // OWNER SETTINGS — the deployment's own behaviour
   // ============================================
 
   /**
-   * Get owner settings
-   * GET /settings/owner
+   * What the panel reads: the policy in force for the target, plus the build it
+   * belongs to.
+   *
+   * The policy comes from the logger rather than from the row, so what the owner
+   * sees is what that target's log lines are being filtered by. The row is the
+   * persistence behind it, not a second opinion. No target means the deployment
+   * default; a tenant id means that tenant's own policy (or the default it
+   * inherits when it has none).
    */
-  const s5 = s4.get("/settings/owner", async () => {
-    try {
-      logInfo(`\n⚙️  FETCHING OWNER SETTINGS`);
-
-      return {
-        success: true,
-        settings: {
-          id: "owner-settings-global",
-          systemName: "Enviria",
-          systemVersion: APP_VERSION,
-          environment: "production",
-          apiEndpoint: "http://localhost:3000",
-          wsEndpoint: "ws://localhost:3000",
-          weaviateCluster: "http://localhost:8080",
-          databaseUrl: "",
-          maintenanceMode: false,
-          maintenanceMessage: null,
-          enableNewFeatures: false,
-          enableAnalytics: true,
-          globalRateLimit: 1000,
-          userRateLimit: 100,
-          maxTenants: 1000,
-          maxUsersGlobal: 10000,
-          monitoringEnabled: true,
-          loggingLevel: "info",
-          alertingEnabled: false,
-          alertEmail: null,
-          autoUpdate: true,
-          updateChannel: "stable",
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error("❌ Error fetching owner settings:", message);
-      return { success: false, error: message };
-    }
+  const ownerSettings = (tenantId?: string | null) => ({
+    ...(tenantId ? peekTenantLoggingPolicy(tenantId) : peekLoggingPolicy()),
+    systemVersion: APP_VERSION,
+    environment: process.env.NODE_ENV || "development",
   });
 
-  /**
-   * Update owner settings
-   * PATCH /settings/owner
-   */
-  const s6 = s5.patch(
+  const s5 = s4.get(
     "/settings/owner",
-    async ({ body, set }) => {
+    async ({ headers, query, set }) => {
       try {
-        logInfo(`\n⚙️  UPDATING OWNER SETTINGS`);
-        const updates = body;
-        logInfo(`✅ Owner settings updated (stored in memory)`);
+        const scoped = await resolveOwnerScope(
+          { authorization: headers.authorization, claimedUserId: query.user_id, action: "read" },
+          scopeDeps,
+        );
+        if (!scoped.ok) return denialResponse(scoped.denial);
 
-        return {
-          success: true,
-          settings: {
-            id: "owner-settings-global",
-            ...updates,
-          },
-        };
+        return { success: true, settings: ownerSettings(scoped.scope.tenantId) };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        console.error("❌ Error updating owner settings:", message);
+        logError("❌ Error fetching owner settings:", message);
         set.status = STATUS_BY_CODE.internal;
         return { success: false, error: message };
       }
     },
     {
-      body: t.Object({
-        systemName: t.Optional(t.String()),
-        systemVersion: t.Optional(t.String()),
-        environment: t.Optional(t.String()),
-        apiEndpoint: t.Optional(t.String()),
-        wsEndpoint: t.Optional(t.String()),
-        weaviateCluster: t.Optional(t.String()),
-        databaseUrl: t.Optional(t.String()),
-        maintenanceMode: t.Optional(t.Boolean()),
-        maintenanceMessage: t.Optional(t.String()),
-        enableNewFeatures: t.Optional(t.Boolean()),
-        enableAnalytics: t.Optional(t.Boolean()),
-        globalRateLimit: t.Optional(t.Number()),
-        userRateLimit: t.Optional(t.Number()),
-        maxTenants: t.Optional(t.Number()),
-        maxUsersGlobal: t.Optional(t.Number()),
-        monitoringEnabled: t.Optional(t.Boolean()),
-        loggingLevel: t.Optional(t.String()),
-        alertingEnabled: t.Optional(t.Boolean()),
-        alertEmail: t.Optional(t.String()),
-        autoUpdate: t.Optional(t.Boolean()),
-        updateChannel: t.Optional(t.String()),
-      }),
+      // The account whose tenant the owner is inspecting. Absent means the
+      // deployment default. The resolver turns it into a tenant id and refuses a
+      // non-owner naming anyone, so this is not a way to read across tenants.
+      query: t.Object({ user_id: t.Optional(t.String()) }),
+    },
+  );
+
+  const s6 = s5.patch(
+    "/settings/owner",
+    async ({ body, headers, query, set }) => {
+      try {
+        const scoped = await resolveOwnerScope(
+          { authorization: headers.authorization, claimedUserId: query.user_id, action: "write" },
+          scopeDeps,
+        );
+        if (!scoped.ok) return denialResponse(scoped.denial);
+
+        // Persisted first: a level that governs this process but not the next
+        // boot is a setting that silently reverts. The policy is applied only
+        // once the row has taken it. A target tenant writes its own row and
+        // policy; no target writes the deployment default every tenant inherits.
+        const target = scoped.scope.tenantId;
+        const persisted = await deploymentStore.write(body, target ?? undefined);
+        if (target) setTenantLoggingPolicy(target, persisted);
+        else setLoggingPolicy(persisted);
+        logInfo(`🔧 Logging set to ${persisted.loggingLevel} for ${target ?? "the deployment"}`);
+
+        return { success: true, settings: ownerSettings(target) };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logError("❌ Error updating owner settings:", message);
+        set.status = STATUS_BY_CODE.internal;
+        return { success: false, error: message };
+      }
+    },
+    {
+      query: t.Object({ user_id: t.Optional(t.String()) }),
+      // Closed, and narrowed to what the deployment honours. The stub accepted
+      // twenty fields and enforced none of them; a writable field with nothing
+      // behind it is the defect this route was rewritten to remove.
+      body: t.Object(
+        {
+          // Written out rather than mapped over LOG_LEVELS: Eden derives a
+          // mapped union's member type as `undefined`, so the client could not
+          // send a level at all. The route test iterates LOG_LEVELS, so a
+          // divergence between the two lists fails there.
+          loggingLevel: t.Optional(
+            t.Union([t.Literal("debug"), t.Literal("info"), t.Literal("warn"), t.Literal("error")]),
+          ),
+          enableDetailedLogging: t.Optional(t.Boolean()),
+        },
+        { additionalProperties: false },
+      ),
     },
   );
 

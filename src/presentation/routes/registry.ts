@@ -17,8 +17,13 @@ import createDbRoutes from "./db";
 import createFeedbackRoutes from "./feedback";
 import createPresetRoutes from "./presets";
 import { createSettingsRoutes } from "./settings";
+import { createErpRoutes } from "./erp";
+import { createErpApprovalRoutes } from "./erp-approvals";
+import { createErpApprovalService } from "../../application/erp/erp-approval-service";
 import { createThemeRoutes } from "./theme";
 import { createAdminUsersRoutes } from "./admin-users";
+import { createCollectionAccessRoutes } from "./collection-access";
+import { createTenantMemberRoutes } from "./tenant-members";
 import { createModelCatalogRoutes } from "./model-catalog";
 import { createDiagnosticsRoutes } from "./diagnostics";
 import createSystemConfigRoutes from "./system-config";
@@ -30,6 +35,8 @@ import createUtilFollowUpRoutes from "./util/follow-ups";
 import createUtilNerRoutes from "./util/ner";
 import createUtilTitleRoutes from "./util/title";
 import createUtilDebugRoutes from "./util/debug";
+import { createUtilMigrateRoutes } from "./util/migrate";
+import { loggingMigrationAudit, weaviateClassRebuilder } from "./util/migrate-wiring";
 import createAuditRoutes from "./audit";
 import createTreeConfigRoutes from "./tree-config";
 import createImportStartRoutes from "./imports/start";
@@ -37,6 +44,8 @@ import createImportStatusRoutes from "./imports/status";
 import createImportProcessRoutes from "./imports/process";
 import createImportSupportedTypesRoutes from "./imports/supported-types";
 import createToolsRoutes from "./tools";
+import { scopeDepsFor } from "../../application/tenancy/caller-scope";
+import { chatTurnRunner } from "../../application/feedback/turn-runner";
 import { productionRuntimeControl, type RuntimeControlPort } from "./api/runtime-control-port";
 
 /**
@@ -87,12 +96,27 @@ export const ROUTE_FACTORIES = {
   wsProcessCollection: (c: RouteFactoryContext) =>
     createProcessCollectionSocketRoutes(c.app, c.weaviateService, c.runtime),
   wsQuery: (c: RouteFactoryContext) =>
-    createQuerySocketRoutes(c.app, c.weaviateService, c.runtime, { chatTurn: c.chatTurn }),
-  settings: (c: RouteFactoryContext) => createSettingsRoutes(c.app),
+    createQuerySocketRoutes(c.app, c.weaviateService, c.runtime, {
+      chatTurn: { ...c.chatTurn, erpApproval: createErpApprovalService(c.weaviateService) },
+    }),
+  settings: (c: RouteFactoryContext) => createSettingsRoutes(c.app, c.weaviateService),
+  erp: (c: RouteFactoryContext) =>
+    createErpRoutes(c.app, {
+      config: c.weaviateService,
+      scope: scopeDepsFor(c.weaviateService),
+    }),
+  erpApprovals: (c: RouteFactoryContext) =>
+    createErpApprovalRoutes(c.app, {
+      approvals: createErpApprovalService(c.weaviateService),
+      scope: scopeDepsFor(c.weaviateService),
+    }),
   adminUsers: (c: RouteFactoryContext) => createAdminUsersRoutes(c.app),
+  collectionAccess: (c: RouteFactoryContext) =>
+    createCollectionAccessRoutes(c.app, c.weaviateService),
+  tenantMembers: (c: RouteFactoryContext) => createTenantMemberRoutes(c.app, c.weaviateService),
   modelCatalog: (c: RouteFactoryContext) => createModelCatalogRoutes(c.app),
   theme: (c: RouteFactoryContext) => createThemeRoutes(c.app, c.weaviateService),
-  systemConfig: (c: RouteFactoryContext) => createSystemConfigRoutes(c.app),
+  systemConfig: (c: RouteFactoryContext) => createSystemConfigRoutes(c.app, c.weaviateService),
   collectionsRead: (c: RouteFactoryContext) =>
     createCollectionsReadRoutes(c.app, c.weaviateService),
   collectionsMetadata: (c: RouteFactoryContext) =>
@@ -103,16 +127,42 @@ export const ROUTE_FACTORIES = {
   importStatus: (c: RouteFactoryContext) => createImportStatusRoutes(c.app),
   importProcess: (c: RouteFactoryContext) => createImportProcessRoutes(c.app, c.weaviateService),
   importSupportedTypes: (c: RouteFactoryContext) => createImportSupportedTypesRoutes(c.app),
-  feedback: (c: RouteFactoryContext) => createFeedbackRoutes(c.app, c.weaviateService),
+  feedback: (c: RouteFactoryContext) =>
+    createFeedbackRoutes(c.app, c.weaviateService, {
+      // The re-run drives a real turn: the same pipeline the socket drives, so
+      // the second answer is made the way the first one was.
+      runTurn: chatTurnRunner({
+        weaviateService: c.weaviateService,
+        erpApproval: createErpApprovalService(c.weaviateService),
+      }),
+    }),
   utilStarters: (c: RouteFactoryContext) => createUtilStarterRoutes(c.app, c.weaviateService),
   utilFollowUps: (c: RouteFactoryContext) => createUtilFollowUpRoutes(c.app, c.weaviateService),
   utilNer: (c: RouteFactoryContext) => createUtilNerRoutes(c.app),
   utilTitle: (c: RouteFactoryContext) => createUtilTitleRoutes(c.app, c.weaviateService),
   utilDebug: (c: RouteFactoryContext) => createUtilDebugRoutes(c.app),
+  utilMigrate: (c: RouteFactoryContext) => {
+    // The ingestion lock is read per request through the control port, never
+    // captured at wiring time — the flag is a live binding the socket flips.
+    const control = c.runtimeControl ?? productionRuntimeControl();
+    return createUtilMigrateRoutes(c.app, {
+      scope: scopeDepsFor(c.weaviateService),
+      collections: c.weaviateService,
+      rebuilder: weaviateClassRebuilder(() => c.weaviateService.v3Client()),
+      ingestionActive: () => control.ingestionActive(),
+      audit: loggingMigrationAudit(),
+    });
+  },
   tools: (c: RouteFactoryContext) => createToolsRoutes(c.app),
   diagnostics: (c: RouteFactoryContext) => createDiagnosticsRoutes(c.app, c.weaviateService),
   apiRuntime: (c: RouteFactoryContext) =>
-    createApiRuntimeRoutes(c.app, c.runtime, c.runtimeControl ?? productionRuntimeControl()),
+    createApiRuntimeRoutes(
+      c.app,
+      c.runtime,
+      c.runtimeControl ?? productionRuntimeControl(),
+      c.weaviateService,
+      scopeDepsFor(c.weaviateService),
+    ),
   apiModels: (c: RouteFactoryContext) =>
     createApiModelRoutes(c.app, c.runtime, c.runtimeControl ?? productionRuntimeControl()),
   apiDeployment: (c: RouteFactoryContext) =>
@@ -140,7 +190,7 @@ export type RouteFactoryGroup = keyof typeof ROUTE_FACTORIES;
  * derived list that silently collapses.
  */
 export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
-  auth: ["POST /auth/login", "POST /auth/register"],
+  auth: ["GET /auth/session", "POST /auth/login", "POST /auth/register"],
   init: ["POST /init/tree/:user_id/:conversation_id", "POST /init/user/:user_id"],
   guestCollections: ["GET /guest/collections"],
   configCatalog: ["GET /user/config/models"],
@@ -149,6 +199,7 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
     "GET /user/config/:user_id/:config_id",
     "GET /user/config/:user_id/:config_id/load",
     "GET /user/config/:user_id/list",
+    "POST /user/config/:user_id/:config_id/load",
   ],
   userConfigWrite: [
     "DELETE /user/config/:user_id/:config_id",
@@ -167,10 +218,29 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
     "PATCH /settings/owner",
     "PATCH /settings/user/:userId",
   ],
+  erp: ["GET /settings/owner/erp", "PATCH /settings/owner/erp", "POST /settings/owner/erp/test"],
+  erpApprovals: [
+    "GET /erp/writes",
+    "POST /erp/writes/:id/approve",
+    "POST /erp/writes/:id/cancel",
+    "POST /erp/writes/:id/undo",
+  ],
   adminUsers: [
     "GET /admin/users",
     "PATCH /admin/users/:user_id/role",
     "PATCH /admin/users/:user_id/status",
+  ],
+  collectionAccess: [
+    "GET /admin/tenant/users",
+    "GET /admin/collections/access",
+    "PUT /admin/collections/:name/access",
+  ],
+  tenantMembers: [
+    "POST /admin/tenant/invites",
+    "GET /admin/tenant/invites",
+    "DELETE /admin/tenant/invites/:invite_id",
+    "PATCH /admin/tenant/users/:user_id/status",
+    "DELETE /admin/tenant/users/:user_id",
   ],
   modelCatalog: [
     "DELETE /api/custom/model-library/:key",
@@ -225,16 +295,19 @@ export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
   importProcess: ["POST /collections/:user_id/:collectionName/process"],
   importSupportedTypes: ["GET /api/import/supported-types"],
   feedback: [
+    "GET /admin/feedback/summary",
     "GET /feedback/list",
     "GET /feedback/metadata/:user_id",
     "POST /feedback/add",
     "POST /feedback/remove",
+    "POST /feedback/rerun",
   ],
   utilStarters: ["POST /util/starters"],
   utilFollowUps: ["POST /util/follow_up_suggestions"],
   utilNer: ["POST /util/ner"],
   utilTitle: ["POST /util/title"],
   utilDebug: ["POST /util/debug"],
+  utilMigrate: ["POST /util/migrate/:user_id"],
   tools: [
     "GET /tools/available",
     "POST /tools/:user_id/add",

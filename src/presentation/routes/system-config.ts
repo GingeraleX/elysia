@@ -6,12 +6,21 @@
  * diagnostics. The seed those routes mutate lives in `system-config-seed.ts` and
  * the advertised schema in `system-config-schema.ts`, so this module is the
  * handlers and the chain that carries their route types.
+ *
+ * The config sections are owner-only. `/system/health` and the slot diagnostics
+ * beside them are not: they report liveness, not configuration.
  */
 
 import type { DecoratedApp } from "../../app/base";
 import { t } from "elysia";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { denialResponse } from "../http/denial";
+import {
+  resolveOwnerScope,
+  scopeDepsFor,
+  type ScopeTenantPort,
+} from "../../application/tenancy/caller-scope";
 import type { ConfigStore } from "../../shared/config-store";
 import { CONFIG_SCHEMA_SECTIONS } from "./system-config-schema";
 import { systemConfigStore, withResolvedGrpc, type SystemConfig } from "./system-config-seed";
@@ -24,14 +33,36 @@ export {
 
 export const createSystemConfigRoutes = (
   app: DecoratedApp,
+  weaviateService: ScopeTenantPort,
   store: ConfigStore<SystemConfig> = systemConfigStore,
 ) => {
+  const scopeDeps = scopeDepsFor(weaviateService);
+
+  /**
+   * The denial this caller earns, or null when they may proceed.
+   *
+   * These sections describe the deployment, not a tenant: the endpoints every
+   * tenant's data lives behind, and the keys the process calls out with. A
+   * tenant ADMIN runs their own tenant and is refused here, so the gate is the
+   * owner's row — the one `/settings/owner` reads.
+   */
+  const ownerDenial = async (
+    authorization: string | undefined,
+    action: "read" | "write",
+  ): Promise<Response | null> => {
+    const scoped = await resolveOwnerScope({ authorization, action }, scopeDeps);
+    return scoped.ok ? null : denialResponse(scoped.denial);
+  };
+
   /**
    * Get system configuration
    * GET /system/config
    * Returns the current system configuration (sensitive keys masked)
    */
-  const c1 = app.get("/system/config", async () => {
+  const c1 = app.get("/system/config", async ({ headers }) => {
+    const denied = await ownerDenial(headers.authorization, "read");
+    if (denied) return denied;
+
     logInfo(`\n⚙️  FETCHING SYSTEM CONFIGURATION`);
 
     const config = store.get();
@@ -91,7 +122,10 @@ export const createSystemConfigRoutes = (
    * GET /system/config/:section
    * Sections: agent, models, weaviate, storage, timeouts, logging, apiKeys, etc.
    */
-  const c2 = c1.get("/system/config/:section", async ({ params, set }) => {
+  const c2 = c1.get("/system/config/:section", async ({ params, headers, set }) => {
+    const denied = await ownerDenial(headers.authorization, "read");
+    if (denied) return denied;
+
     const { section } = params;
 
     logInfo(`\n⚙️  FETCHING CONFIG SECTION: ${section}`);
@@ -99,7 +133,7 @@ export const createSystemConfigRoutes = (
     const config = store.get();
 
     if (!(section in config)) {
-      console.warn(`⚠️  Unknown config section: ${section}`);
+      logWarn(`⚠️  Unknown config section: ${section}`);
       set.status = STATUS_BY_CODE.not_found;
       return {
         success: false,
@@ -154,19 +188,22 @@ export const createSystemConfigRoutes = (
   });
 
   /**
-   * Update system configuration (admin only)
+   * Update system configuration (owner only)
    * PATCH /system/config/:section
    */
   const c3 = c2.patch(
     "/system/config/:section",
-    async ({ params, body, set }) => {
+    async ({ params, body, headers, set }) => {
+      const denied = await ownerDenial(headers.authorization, "write");
+      if (denied) return denied;
+
       const { section } = params;
       const updates = body;
 
       logInfo(`\n⚙️  UPDATING CONFIG SECTION: ${section}`);
 
       if (!(section in store.get())) {
-        console.warn(`⚠️  Unknown config section: ${section}`);
+        logWarn(`⚠️  Unknown config section: ${section}`);
         set.status = STATUS_BY_CODE.not_found;
         return {
           success: false,
@@ -216,7 +253,7 @@ export const createSystemConfigRoutes = (
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        console.error(`❌ Error updating config: ${message}`);
+        logError(`❌ Error updating config: ${message}`);
         set.status = STATUS_BY_CODE.internal;
         return {
           success: false,
@@ -234,7 +271,10 @@ export const createSystemConfigRoutes = (
    * POST /system/config/validate
    * Tests connectivity to all services
    */
-  const c4 = c3.post("/system/config/validate", async () => {
+  const c4 = c3.post("/system/config/validate", async ({ headers }) => {
+    const denied = await ownerDenial(headers.authorization, "read");
+    if (denied) return denied;
+
     logInfo(`\n✅ VALIDATING SYSTEM CONFIGURATION`);
 
     const config = store.get();
@@ -308,7 +348,10 @@ export const createSystemConfigRoutes = (
    * Get available config sections and schema
    * GET /system/config/schema
    */
-  const c6 = c5.get("/system/config/schema", async () => {
+  const c6 = c5.get("/system/config/schema", async ({ headers }) => {
+    const denied = await ownerDenial(headers.authorization, "read");
+    if (denied) return denied;
+
     logInfo(`\n📋 FETCHING CONFIG SCHEMA`);
 
     return {

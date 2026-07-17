@@ -1,0 +1,9 @@
+[test]
+# Every backend test runs with a known encryption key.
+#
+# The backend refuses to boot without ENCRYPTION_KEY — a deployment that stored
+# tenant keys in plaintext would otherwise keep doing so quietly. The suite
+# needs a key too, and it needs the SAME key every run, so the key is derived
+# here rather than left to the environment: a developer's shell, CI and a
+# colleague's laptop would otherwise disagree about the envelope format.
+preload = ["./tests/support/test-env.ts"]

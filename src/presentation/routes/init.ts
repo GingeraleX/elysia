@@ -16,6 +16,7 @@ import {
   checkSettings,
 } from "../../domain/config/defaults";
 import { STATUS_BY_CODE } from "../http/errors";
+import { redactBackendConfig, redactFrontendConfig } from "./config-redaction";
 import { detectLocale } from "../../domain/locales";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { accounts } from "../../infrastructure/persistence/repositories/account-repository";
@@ -25,7 +26,7 @@ import {
   resolveTurnPreset,
 } from "../../application/presets/preset-resolver";
 import type { PresetViewer } from "../../application/presets/preset-auth";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../shared/pipeline-logger";
 
 // No return annotation: Elysia's `Routes`/`Metadata` parameters are invariant, so
 // a chained `.post().post()` value is not assignable back to the un-chained
@@ -55,7 +56,7 @@ export function createInitRoutes(
 
             // If user has no tenant, create one
             if (!primaryTenant) {
-              console.warn(`⚠️  User has no tenant, creating one...`);
+              logWarn(`⚠️  User has no tenant, creating one...`);
 
               let tenantId = user.tenantId;
 
@@ -123,8 +124,8 @@ export function createInitRoutes(
                 user_exists: true,
                 user_id: user.id,
                 tenant_id: tenantId,
-                config: backendCfg,
-                frontend_config: frontendCfg,
+                config: redactBackendConfig(backendCfg),
+                frontend_config: redactFrontendConfig(frontendCfg),
                 correct_settings: checkSettings(backendCfg.settings),
               };
             }
@@ -137,13 +138,13 @@ export function createInitRoutes(
             success: true,
             error: "",
             user_exists: false,
-            config: guestConfig,
-            frontend_config: guestFrontend,
+            config: redactBackendConfig(guestConfig),
+            frontend_config: redactFrontendConfig(guestFrontend),
             correct_settings: checkSettings(guestConfig.settings),
           };
         } catch (error) {
           const message = error instanceof Error ? error.message : "Initialization failed";
-          console.error("[INIT] User initialization error:", message);
+          logError("[INIT] User initialization error:", message);
           set.status = STATUS_BY_CODE.internal;
           return {
             success: false,
@@ -185,7 +186,7 @@ export function createInitRoutes(
             // Fallback: if Weaviate has no tenant for this user, check PostgreSQL
             // (handles fresh deployments, migrated users, or Weaviate data loss)
             if (!tenantId) {
-              console.warn(`⚠️  getUserTenants empty for ${user_id}, falling back to PostgreSQL`);
+              logWarn(`⚠️  getUserTenants empty for ${user_id}, falling back to PostgreSQL`);
               const pgUser = await accounts.findById(user_id);
               if (pgUser?.tenantId) {
                 tenantId = pgUser.tenantId;
@@ -203,7 +204,7 @@ export function createInitRoutes(
             }
 
             if (!tenantId) {
-              console.warn(`⚠️  User has no tenants: ${user_id}`);
+              logWarn(`⚠️  User has no tenants: ${user_id}`);
               set.status = STATUS_BY_CODE.unauthorized;
               return {
                 conversation_id: conversation_id,
@@ -254,7 +255,7 @@ export function createInitRoutes(
                 request: { requestedPresetId, viewer, tenantId, locale },
               });
             } catch (presetErr) {
-              console.warn("[init/tree] preset resolution failed:", (presetErr as Error).message);
+              logWarn("[init/tree] preset resolution failed:", (presetErr as Error).message);
               preset = canonicalTurnPreset(locale);
             }
 
@@ -272,7 +273,7 @@ export function createInitRoutes(
             };
           } catch (error) {
             const message = error instanceof Error ? error.message : "Failed to initialize tree";
-            console.error("❌ Error initializing tree:", message);
+            logError("❌ Error initializing tree:", message);
             set.status = STATUS_BY_CODE.internal;
             return {
               conversation_id: params.conversation_id,

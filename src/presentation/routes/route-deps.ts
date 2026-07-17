@@ -27,7 +27,9 @@ export type TenantPort = Pick<
   WeaviateService,
   | "createTenant"
   | "createRole"
+  | "getRole"
   | "assignUserToTenant"
+  | "removeUserFromTenant"
   | "getTenant"
   | "getUserTenants"
   | "getShowcaseTenantId"
@@ -41,6 +43,7 @@ export type ConfigPort = Pick<
   | "clearDefaultConfigs"
   | "getTenantConfigs"
   | "getTenantConfig"
+  | "getTenantConfigFor"
   | "saveTenantConfig"
   | "deleteTenantConfig"
 >;
@@ -54,6 +57,21 @@ export type ConversationPort = Pick<
   | "loadTree"
   | "saveTree"
   | "deleteTree"
+  | "deleteConversationsForUser"
+>;
+
+/**
+ * The ratings a reader cast on the turns of a conversation.
+ *
+ * Their own aggregate: the votes live in the Feedback class, not in the
+ * transcript. The transcript read needs them because a rating the reader
+ * cannot see again is a rating they cannot be sure they cast. The delete needs
+ * them for the opposite reason: a vote keeps the whole turn, so deleting the
+ * transcript without the votes leaves the answers readable.
+ */
+export type FeedbackVotesPort = Pick<
+  WeaviateService,
+  "feedbackForConversation" | "deleteFeedbackForConversation" | "deleteFeedbackForUser"
 >;
 
 /**
@@ -118,18 +136,33 @@ export type UnclaimedCollectionMethods =
  * neighbours. They are opposite ends of the same feature (what a route may call
  * out to, what a store must be given), and one name for both invited a reader to
  * assume they were the same port.
+ *
+ * The transcript is here too, because a rating is kept **with** the turn it
+ * was cast on: the route reads the conversation to build that history, and a
+ * port that could not read it could not keep a rating worth replaying.
  */
 export type FeedbackRoutesPort = Pick<
   WeaviateService,
-  "saveFeedback" | "deleteFeedback" | "getFeedbackMetadata" | "listFeedback"
+  | "saveFeedback"
+  | "deleteFeedback"
+  | "getFeedbackMetadata"
+  | "getFeedbackMetadataByTenant"
+  | "listFeedback"
+  | "loadFeedback"
+  | "loadTree"
+  | "conversationExists"
 >;
 
 /**
- * The raw Weaviate client.
+ * The raw Weaviate client, and the chunk class.
  *
- * Two call sites still need it: the preset service (authored graphs, GraphQL
- * filters) and the ingestion socket's existence check. Both are what
- * `weaviate-client` v3 replaces; when that lands this port should disappear
- * rather than grow.
+ * Two call sites still need the client: the preset service (authored graphs,
+ * GraphQL filters) and the ingestion socket's existence check. The ingestion
+ * socket also writes the chunks of the records it ingests, which is why the
+ * chunk class is here. Both are what `weaviate-client` v3 replaces; when that
+ * lands this port should disappear rather than grow.
  */
-export type ClientPort = Pick<WeaviateService, "v3Client" | "waitForWeaviate" | "initializeSchema">;
+export type ClientPort = Pick<
+  WeaviateService,
+  "v3Client" | "waitForWeaviate" | "initializeSchema" | "chunkCollection"
+>;

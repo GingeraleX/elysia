@@ -9,7 +9,9 @@
  */
 import { createApp } from "./app";
 import { WeaviateService } from "../infrastructure/weaviate/service";
-import { logInfo } from "../shared/pipeline-logger";
+import { bootSecrets } from "./secret-boot";
+import { loadDeploymentSettings } from "../infrastructure/persistence/repositories/deployment-settings-repository";
+import { logInfo, logWarn, logError } from "../shared/pipeline-logger";
 
 logInfo("\n📡 BACKEND STARTING UP");
 logInfo("============================================================");
@@ -26,18 +28,51 @@ const PORT = process.env.PORT || 3000;
  * client was removed, all object reads and writes go over gRPC, and
  * waitForWeaviate() fails hard when that channel is closed — a process in that
  * state can serve nothing, so it exits instead of listening.
+ *
+ * The credentials come last, and they are the same kind of decision: a backend
+ * without an encryption key would store every tenant credential in the clear,
+ * so it exits rather than serving traffic it cannot keep secret.
  */
 async function main(): Promise<void> {
+  // Before the noisy passes, so the level the owner saved governs their output
+  // too. A failure here is not a reason to refuse traffic — unlike the two passes
+  // below, a logging level protects nothing — so the environment's policy stands
+  // and the auth path reports the database problem itself.
+  try {
+    await loadDeploymentSettings();
+  } catch (error) {
+    logWarn(
+      "⚠️  Could not read the saved logging settings, using the environment's:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
   try {
     await weaviateService.initializeSchema();
   } catch (error) {
-    console.error("❌ Weaviate initialization failed:", error);
+    logError("❌ Weaviate initialization failed:", error);
     process.exit(1);
   }
 
   logInfo("✅ SCHEMA INITIALIZATION COMPLETE");
   logInfo("✅ Weaviate ready");
   logInfo("============================================================");
+
+  try {
+    const secrets = await bootSecrets({ getClient: () => weaviateService.v3Client() });
+    logInfo(
+      `✅ Credentials encrypted at rest — ${secrets.rewritten} of ${secrets.rows} tenant config(s) migrated`,
+    );
+  } catch (error) {
+    // The message is for the operator, so it is printed as it was written.
+    // errorMessage() lower-cases for the retry classifiers, and a lower-cased
+    // "encryption_key is not set" is a worse instruction than the real one.
+    logError(
+      "❌ Encryption at rest is not configured:",
+      error instanceof Error ? error.message : String(error),
+    );
+    process.exit(1);
+  }
 
   const app = createApp({ weaviateService });
   app.listen(PORT);

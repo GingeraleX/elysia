@@ -10,15 +10,23 @@
 
 import { t } from "elysia";
 import type { DecoratedApp } from "../../../app/base";
+import type { ConfigPort, TenantPort } from "../route-deps";
 import { defaultSettings } from "../../../domain/config/defaults";
 import { STATUS_BY_CODE } from "../../http/errors";
+import { denialResponse } from "../../http/denial";
+import {
+  resolveCallerScope,
+  scopeDepsFor,
+  type ScopeDeps,
+} from "../../../application/tenancy/caller-scope";
+import { readTenantMode, writeTenantMode } from "../../../application/tenancy/tenant-mode";
 import {
   ONLINE_CONFIG,
   PROCESSING_MODES,
   isProcessingMode,
   resolveSwapModel,
 } from "../../../domain/inference/model-registry";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../../shared/pipeline-logger";
 import { STACK_MODES, isStackMode } from "../../../infrastructure/inference/runtime/runtime-state";
 import type { RuntimeState } from "../../../infrastructure/inference/runtime/runtime-state";
 import type { RuntimeControlPort } from "./runtime-control-port";
@@ -33,6 +41,9 @@ import { providerHost } from "./provider-host";
  * `{ success: false, error }` body and 400, not a generic validation 422.
  */
 const TOGGLE_MODE_BODY = t.Object({ mode: t.Optional(t.String()) });
+
+/** An OWNER may name a tenant to inspect; everyone else is pinned to their own. */
+const MODE_QUERY = t.Object({ user_id: t.Optional(t.String()) });
 
 const STACK_MODE_BODY = t.Object({
   mode: t.Optional(t.String()),
@@ -52,66 +63,88 @@ export const createApiRuntimeRoutes = (
   app: DecoratedApp,
   runtime: RuntimeState,
   control: RuntimeControlPort,
+  weaviateService: TenantPort & ConfigPort,
+  scope: ScopeDeps = scopeDepsFor(weaviateService),
 ) => {
   // GET /api/custom/mode-status
-  const modeStatus = app.get("/api/custom/mode-status", () => {
-    // The values the backend actually resolves for a tenant. Advertising a port
-    // or a model this process does not use is how the old :8090/temp_router
-    // stayed on the screen months after it stopped existing.
-    const localDefaults = defaultSettings();
+  const modeStatus = app.get(
+    "/api/custom/mode-status",
+    async ({ headers, query }) => {
+      // The mode is the caller's tenant's, not the process's: a guest reads
+      // cloud (the showcase runs online), an approved account reads its own
+      // tenancy, and an OWNER naming ?user_id reads that tenant. The cloud/local
+      // metadata below stays deployment-wide — it describes the shared stack.
+      const scoped = await resolveCallerScope(
+        { authorization: headers.authorization, claimedUserId: query.user_id, action: "read" },
+        scope,
+      );
+      if (!scoped.ok) return denialResponse(scoped.denial);
+      const mode =
+        scoped.scope.guest || !scoped.scope.tenantId
+          ? "cloud"
+          : await readTenantMode(weaviateService, scoped.scope.tenantId, runtime.processingMode);
 
-    // Check whether any cloud API key env var is populated.
-    const cloudKeyEnvVars = [
-      "ARCANODE_API_KEY",
-      "GOOGLE_API_KEY",
-      "OPENAI_API_KEY",
-      "ANTHROPIC_API_KEY",
-      "OPENROUTER_API_KEY",
-      "GROQ_API_KEY",
-      "AZURE_API_KEY",
-    ];
-    const hasCloudApiKeys = cloudKeyEnvVars.some((k) => {
-      const val = process.env[k];
-      return typeof val === "string" && val.trim().length > 5;
-    });
+      // The values the backend actually resolves for a tenant. Advertising a port
+      // or a model this process does not use is how the old :8090/temp_router
+      // stayed on the screen months after it stopped existing.
+      const localDefaults = defaultSettings();
 
-    return {
-      mode: runtime.processingMode,
-      // Label follows the configured cloud provider instead of naming one.
-      label:
-        runtime.processingMode === "cloud"
-          ? `☁️ Online — ${ONLINE_CONFIG.BASE_PROVIDER}/${ONLINE_CONFIG.BASE_MODEL}`
-          : `🖥️ Offline — ${localDefaults.LOCAL_BASE_MODEL} (local GPU)`,
-      isOffline: runtime.processingMode === "local",
-      has_cloud_api_keys: hasCloudApiKeys,
-      cloud: {
-        base_model: ONLINE_CONFIG.BASE_MODEL,
-        complex_model: ONLINE_CONFIG.COMPLEX_MODEL,
-        embedding_model: "gemini-embedding-001",
-        provider: ONLINE_CONFIG.BASE_PROVIDER,
-        requires_key: `${(ONLINE_CONFIG.BASE_PROVIDER.split("/")[0] ?? ONLINE_CONFIG.BASE_PROVIDER).toUpperCase()}_API_KEY`,
-        api_endpoint: providerHost(ONLINE_CONFIG.BASE_PROVIDER),
-      },
-      local: {
-        base_model: localDefaults.LOCAL_BASE_MODEL,
-        complex_model: localDefaults.LOCAL_COMPLEX_MODEL,
-        embedding_model: "EmbeddingService (sentence-transformers/all-mpnet-base-v2)",
-        provider: "local",
-        router_url: localDefaults.LOCAL_MODEL_API_BASE,
-        requires_key: null,
-        gpu_required: "RTX 3090 / 24GB VRAM",
-        vram_agent_mode: "~18 GB",
-        vram_ocr_mode: "~16 GB (AI stack paused)",
-      },
-    };
-  });
+      // Check whether any cloud API key env var is populated.
+      const cloudKeyEnvVars = [
+        "ARCANODE_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GROQ_API_KEY",
+        "AZURE_API_KEY",
+      ];
+      const hasCloudApiKeys = cloudKeyEnvVars.some((k) => {
+        const val = process.env[k];
+        return typeof val === "string" && val.trim().length > 5;
+      });
+
+      return {
+        mode,
+        // Label follows the configured cloud provider instead of naming one.
+        label:
+          mode === "cloud"
+            ? `☁️ Online — ${ONLINE_CONFIG.BASE_PROVIDER}/${ONLINE_CONFIG.BASE_MODEL}`
+            : `🖥️ Offline — ${localDefaults.LOCAL_BASE_MODEL} (local GPU)`,
+        isOffline: mode === "local",
+        has_cloud_api_keys: hasCloudApiKeys,
+        cloud: {
+          base_model: ONLINE_CONFIG.BASE_MODEL,
+          complex_model: ONLINE_CONFIG.COMPLEX_MODEL,
+          embedding_model: "gemini-embedding-001",
+          provider: ONLINE_CONFIG.BASE_PROVIDER,
+          requires_key: `${(ONLINE_CONFIG.BASE_PROVIDER.split("/")[0] ?? ONLINE_CONFIG.BASE_PROVIDER).toUpperCase()}_API_KEY`,
+          api_endpoint: providerHost(ONLINE_CONFIG.BASE_PROVIDER),
+        },
+        local: {
+          base_model: localDefaults.LOCAL_BASE_MODEL,
+          complex_model: localDefaults.LOCAL_COMPLEX_MODEL,
+          embedding_model: "EmbeddingService (sentence-transformers/all-mpnet-base-v2)",
+          provider: "local",
+          router_url: localDefaults.LOCAL_MODEL_API_BASE,
+          requires_key: null,
+          gpu_required: "RTX 3090 / 24GB VRAM",
+          vram_agent_mode: "~18 GB",
+          vram_ocr_mode: "~16 GB (AI stack paused)",
+        },
+      };
+    },
+    { query: MODE_QUERY },
+  );
 
   // POST /api/custom/toggle-mode
   const toggleMode = modeStatus.post(
     "/api/custom/toggle-mode",
-    ({ body, set }) => {
+    async ({ body, set, headers, query }) => {
       const { mode } = body;
 
+      // Validate the value first, so a bad mode keeps the endpoint's own 400
+      // shape regardless of who is calling.
       if (!isProcessingMode(mode)) {
         set.status = STATUS_BY_CODE.invalid_input;
         return {
@@ -120,21 +153,39 @@ export const createApiRuntimeRoutes = (
         };
       }
 
-      const previous = runtime.processingMode;
-      runtime.setProcessingMode(mode);
+      // A write needs an approved account; a guest cannot switch the showcase.
+      const scoped = await resolveCallerScope(
+        { authorization: headers.authorization, claimedUserId: query.user_id, action: "write" },
+        scope,
+      );
+      if (!scoped.ok) return denialResponse(scoped.denial);
+      if (scoped.scope.guest) return denialResponse("unauthenticated");
+      if (!scoped.scope.tenantId) return denialResponse("forbidden");
 
-      logInfo(`\n🔄 Processing mode changed: ${previous} → ${runtime.processingMode}`);
+      const previous = await readTenantMode(
+        weaviateService,
+        scoped.scope.tenantId,
+        runtime.processingMode,
+      );
+      const saved = await writeTenantMode(
+        weaviateService,
+        scoped.scope.tenantId,
+        scoped.scope.userId,
+        mode,
+      );
+
+      logInfo(`\n🔄 Processing mode changed for ${scoped.scope.tenantId}: ${previous} → ${saved}`);
 
       return {
         success: true,
-        mode: runtime.processingMode,
+        mode: saved,
         label:
-          runtime.processingMode === "cloud"
+          saved === "cloud"
             ? "☁️ Online — Gemini 2.0 Flash + Gemini 2.5 Pro"
             : "🖥️ Offline — Qwen 3.5 Flash + Qwen 3.5 Pro (local GPU)",
       };
     },
-    { body: TOGGLE_MODE_BODY },
+    { body: TOGGLE_MODE_BODY, query: MODE_QUERY },
   );
 
   // GET /api/custom/stack-mode — current GPU stack state + control-plane config status
@@ -147,7 +198,7 @@ export const createApiRuntimeRoutes = (
 
     // Warn when both are set — SSH takes precedence, AGENTS_SCRIPT is silently ignored
     if (agentsScript && sshAgentsCmd) {
-      console.warn(
+      logWarn(
         "⚠️  Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set. SSH_AGENTS_CMD takes priority — AGENTS_SCRIPT is ignored.",
       );
     }
@@ -265,7 +316,7 @@ export const createApiRuntimeRoutes = (
 
       // Warn loudly — both set is a misconfiguration (SSH takes precedence, local is ignored)
       if (agentsScript && sshAgentsCmd) {
-        console.warn(
+        logWarn(
           "⚠️  POST /api/custom/stack-mode: Both AGENTS_SCRIPT and SSH_AGENTS_CMD are set. SSH_AGENTS_CMD is used; AGENTS_SCRIPT is ignored.",
         );
       }
@@ -286,7 +337,7 @@ export const createApiRuntimeRoutes = (
               ? (ctrlBody.model_warnings as string[])
               : [];
             if (modelWarnings.length > 0) {
-              console.warn(`⚠️  Stack restart model warnings for mode=${mode}:`, modelWarnings);
+              logWarn(`⚠️  Stack restart model warnings for mode=${mode}:`, modelWarnings);
             }
             return {
               success: true,
@@ -298,11 +349,11 @@ export const createApiRuntimeRoutes = (
               model_warnings: modelWarnings,
             };
           }
-          console.error(
+          logError(
             `⚠️  Router control API returned ${ctrlRes.status} — falling through to SSH/script`,
           );
         } catch (e) {
-          console.error(
+          logError(
             "⚠️  Router control API unreachable — falling through to SSH/script:",
             String(e),
           );
@@ -349,7 +400,7 @@ export const createApiRuntimeRoutes = (
           message: `Stack restarting in ${mode} mode — takes 30–90 s. Poll /api/custom/model-status to track slot readiness.`,
         };
       } catch (err) {
-        console.error("❌ Failed to spawn stack restart:", err);
+        logError("❌ Failed to spawn stack restart:", err);
         set.status = STATUS_BY_CODE.internal;
         return { success: false, spawn_error: String(err), error: String(err) };
       }

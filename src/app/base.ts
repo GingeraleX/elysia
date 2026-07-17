@@ -102,11 +102,16 @@ export interface CreateAppDeps {
    */
   runtime?: RuntimeState;
   /**
-   * Turn knobs the socket inherits. Production leaves them unset, so the WS
-   * handler behaves exactly as before; the frame test overrides the quota and
-   * account lookups to keep the transport test free of PostgreSQL.
+   * Turn dependencies the socket inherits from the composition root. The quota,
+   * account and timeout knobs are test-only — production leaves them unset, so
+   * the WS handler behaves exactly as before and the frame test stays free of
+   * PostgreSQL. `erpApproval` is the exception: the registry binds it in
+   * production so a turn can stage an ERP write for approval.
    */
-  chatTurn?: Pick<ChatTurnDeps, "quotaStore" | "accountStatus" | "streamIdleTimeoutMs">;
+  chatTurn?: Pick<
+    ChatTurnDeps,
+    "quotaStore" | "accountStatus" | "streamIdleTimeoutMs" | "erpApproval"
+  >;
 }
 
 /**
