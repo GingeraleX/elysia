@@ -12,6 +12,10 @@ const sv: Messages = {
     loginFailed: "Inloggningen misslyckades. Försök igen.",
     userHasNoTenants: "Användaren har inga tenants",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPendingInvite:
+      "Kontot har skapats. Arbetsytans administratör måste godkänna det innan du kan logga in.",
+    inviteInvalid:
+      "Den här inbjudningslänken är ogiltig, har gått ut eller har redan använts. Be arbetsytans administratör om en ny.",
     accountPending: "This account is awaiting super-admin approval.",
     accountRejected:
       "Det här kontot godkändes inte. Kontakta administratören om du tror att det är fel.",
@@ -45,18 +49,56 @@ const sv: Messages = {
   chat: {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "Den preseten är inte tillgänglig — standardgrafen används.",
+    statusReadingErp: "Läser Silkode-data…",
+    reasoningErpRead: "Läste {records} resultat från {model} i {connection}.",
+    reasoningErpReadShown: "Visar {shown} av {records} lästa resultat från {model} i {connection}.",
+    statusProposingErp: "Förbereder en Silkode-skrivning för godkännande…",
+    reasoningErpWrite:
+      "Förberedde en skrivning till {model} i {connection} för godkännande: {summary}",
+    erpUnsupported:
+      "Jag kan inte utföra den åtgärden i Silkode – det stöder bara läsningar och godkända skapa/redigera-skrivningar, och endast för de modeller din owner har aktiverat. För att ta bort en post, arkivera den med en redigering (till exempel markera den som inaktiv) eller radera den direkt i ditt CRM.",
+    erpModelUnavailable:
+      "Den Silkode-modellen är inte tillgänglig på din anslutning. Jag kan bara läsa eller föreslå ändringar för de modeller din owner har aktiverat. Fråga efter en tillåten modell, eller be en owner aktivera den här i ERP-inställningarna.",
+    erpWriteProposed:
+      "Jag har förberett den här ändringen i Silkode. Den har inte körts än: godkänn den i godkännandekortet nedan för att köra den, eller avbryt den där.",
+    erpReadFailed:
+      "Jag kunde inte läsa några data från Silkode för den här begäran, så det finns inga poster att visa. Felet nedan förklarar vad som gick fel — prova att omformulera frågan eller fråga efter andra fält.",
+    erpSummaryCreate: "Skapa {model}",
+    erpSummaryCreateNamed: "Skapa {model} '{name}'",
+    erpSummaryUpdate: "Uppdatera {model} {ids} ({fields})",
+    erpSummaryUndo: "Återställ: {summary}",
+    erpDecidedContext:
+      "Användaren har redan beslutat om vissa Silkode-skrivförslag; resultaten listas nedan (executed = ändringen tillämpades, discarded = inget skrevs, failed = ändringen kunde inte tillämpas). Dessa är tidigare beslut, inte väntande. När användaren frågar om en nyligen gjord ändring, svara utifrån dessa resultat och live-ERP-läsningar, inte från tidigare samtalsturer. Du kan inte godkänna, avbryta, köra eller återställa dem själv.",
+    erpPendingContext:
+      "Användaren har Silkode-skrivförslag som väntar på deras beslut i godkännandekortet; inget har utförts ännu. Du kan inte godkänna, avbryta eller utföra dem själv. Om användaren vill ångra, återställa eller avbryta en tidigare ändring, hänvisa till dessa förslag: ett väntande förslag kan avbrytas i godkännandekortet, medan en redan utförd ändring måste återställas manuellt i CRM:et.",
+    erpErrors: {
+      invalid_query: "ERP-frågan var ogiltig",
+      invalid_response: "ERP returnerade ett oläsbart svar",
+      invalid_connection: "ERP-anslutningen är inte korrekt konfigurerad",
+      endpoint_denied: "ERP-slutpunkten är inte tillåten",
+      request_failed: "ERP-begäran misslyckades",
+      request_timed_out: "ERP-begäran överskred tidsgränsen",
+      redirect_refused: "ERP-slutpunkten omdirigerade begäran",
+      access_denied: "ERP nekade åtkomst till denna post",
+      response_too_large: "ERP-svaret var för stort",
+      company_scope_denied: "ERP-företagsomfattningen tillåter inte detta",
+      writes_not_enabled: "ERP-skrivningar är inte aktiverade för denna anslutning",
+      cancelled: "ERP-begäran avbröts",
+    },
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",
     statusVisualizing: "Visualizing…",
     statusRetrieving: "Retrieving…",
     statusQuerying: "Querying…",
+    statusRecalling: "Hämtar konversationen…",
     statusSearchingWeb: "Searching the web…",
     userIdQueryRequired: "user_id and query are required",
     missingApiKey:
       "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
     searchFailed: '⚠ Search failed for collection "{collection}": {error}',
     reasoningAggregated: "Aggregated {records} record(s).",
+    reasoningRecalled: "{turns} tidigare tur(er) hämtade.",
     reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
     reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
     reasoningRetrieved: "Retrieved {records} record(s) from {collections} collection(s).",
@@ -76,16 +118,25 @@ const sv: Messages = {
       "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "Modellen svarade inte i tid. Försök igen.",
     streamCutShort: "Modellen slutade svara i tid, så svaret kan vara ofullständigt.",
+    stopped: "Det här svaret stoppades innan det var klart.",
+    treeTimeout: "Sökningen tog för lång tid och stoppades. Försök med en mer avgränsad fråga.",
+    toolFailed: "{tool} misslyckades: {error}",
+    feedbackReplayedPositive:
+      "Läsaren tyckte att det föregående svaret var användbart. Behåll det som var rätt.",
+    feedbackReplayedNegative:
+      "Läsaren tyckte inte att det föregående svaret var användbart. Rätta det som var fel.",
   },
   graph: {
     root: "Rot",
     answerSuffix: "svar",
     tools: {
       text_response: "Textsvar",
+      recall: "Hämta konversation",
       query: "Sök dokument",
       aggregate: "Aggregera",
       visualize: "Visualisera",
       retrieve_structured: "Strukturerad hämtning",
+      silkode: "Silkode ERP / CRM",
       web_search: "Webbsökning",
     },
     reasoning: {
@@ -103,7 +154,9 @@ const sv: Messages = {
       explicitWeb: "Uttrycklig internetbegäran.",
       internalBusinessData: "Fråga om företagsdata — söker i kunskapsbasen.",
       recoveredNonJson: "Återställd från ett routeringssvar som inte var JSON.",
+      conversationRecall: "Fråga om en tidigare tur — svarar från konversationen.",
       fallbackDocuments: "Reserv — routeringsmodell otillgänglig; söker i kunskapsbasen.",
+      ruleFired: "En regel bestämde detta.",
       fallbackDefault: "Reserv — routeringsmodell otillgänglig.",
     },
   },
@@ -140,6 +193,10 @@ const sv: Messages = {
     roleUpdated: "Role updated.",
     statusUpdated: "Account status updated.",
     invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
+    notYourMember: "Det kontot är inte medlem av din arbetsyta.",
+    memberRoleFixed: "Endast vanliga medlemmar kan hanteras från arbetsytans åtkomstsida.",
+    selfTarget: "Du kan inte göra det med ditt eget konto.",
+    memberRemoved: "Medlemmen har tagits bort.",
   },
 };
 

@@ -12,6 +12,10 @@ const de: Messages = {
     loginFailed: "Anmeldung fehlgeschlagen. Bitte versuchen Sie es erneut.",
     userHasNoTenants: "Der Benutzer hat keine Mandanten",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPendingInvite:
+      "Konto erstellt. Der Workspace-Admin muss es freigeben, bevor du dich anmelden kannst.",
+    inviteInvalid:
+      "Dieser Einladungslink ist ungültig, abgelaufen oder bereits verwendet. Bitte den Workspace-Admin um einen neuen.",
     accountPending: "This account is awaiting super-admin approval.",
     accountRejected:
       "Dieses Konto wurde nicht freigegeben. Wenden Sie sich an den Administrator, wenn Sie dies für einen Fehler halten.",
@@ -43,18 +47,57 @@ const de: Messages = {
   chat: {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "Dieses Preset ist nicht verfügbar — der Standardgraph wird verwendet.",
+    statusReadingErp: "Silkode-Daten werden gelesen…",
+    reasoningErpRead: "{records} Ergebnisse aus {model} in {connection} gelesen.",
+    reasoningErpReadShown:
+      "{shown} von {records} gelesenen Ergebnissen aus {model} in {connection} werden angezeigt.",
+    statusProposingErp: "Silkode-Schreibvorgang zur Genehmigung wird vorbereitet…",
+    reasoningErpWrite:
+      "Schreibvorgang in {model} in {connection} zur Genehmigung vorbereitet: {summary}",
+    erpUnsupported:
+      "Ich kann diesen Vorgang in Silkode nicht ausführen — es unterstützt nur Lesevorgänge und genehmigte Erstell-/Änderungsschreibvorgänge, und nur für die Modelle, die dein Owner freigegeben hat. Um einen Datensatz zu entfernen, archiviere ihn per Änderung (z. B. als inaktiv markieren) oder lösche ihn direkt in deinem CRM.",
+    erpModelUnavailable:
+      "Dieses Silkode-Modell ist auf deiner Verbindung nicht verfügbar. Ich kann nur die Modelle lesen oder Änderungen vorschlagen, die dein Owner freigegeben hat. Frag nach einem freigegebenen Modell oder lass dieses von einem Owner in den ERP-Einstellungen aktivieren.",
+    erpWriteProposed:
+      "Ich habe diese Änderung in Silkode vorbereitet. Sie wurde noch nicht ausgeführt: Genehmigen Sie sie in der Genehmigungskarte unten, um sie auszuführen, oder brechen Sie sie dort ab.",
+    erpReadFailed:
+      "Ich konnte für diese Anfrage keine Daten aus Silkode lesen, daher gibt es keine Datensätze zum Anzeigen. Der Fehler unten erklärt, was schiefgelaufen ist — formulieren Sie die Frage anders oder fragen Sie nach anderen Feldern.",
+    erpSummaryCreate: "{model} anlegen",
+    erpSummaryCreateNamed: "{model} '{name}' anlegen",
+    erpSummaryUpdate: "{model} {ids} aktualisieren ({fields})",
+    erpSummaryUndo: "Wiederherstellen: {summary}",
+    erpDecidedContext:
+      "Der Nutzer hat einige Silkode-Schreibvorschläge bereits entschieden; die Ergebnisse stehen unten (executed = die Änderung wurde angewendet, discarded = es wurde nichts geschrieben, failed = die Änderung konnte nicht angewendet werden). Das sind vergangene Entscheidungen, keine ausstehenden. Wenn der Nutzer nach einer kürzlichen Änderung fragt, antworte anhand dieser Ergebnisse und Live-ERP-Lesevorgängen, nicht aus früheren Gesprächsrunden. Du kannst sie nicht selbst genehmigen, abbrechen, ausführen oder rückgängig machen.",
+    erpPendingContext:
+      "Der Nutzer hat Silkode-Schreibvorschläge, die in der Genehmigungskarte auf seine Entscheidung warten; keiner wurde bisher ausgeführt. Du kannst sie nicht selbst genehmigen, abbrechen oder ausführen. Wenn der Nutzer eine kürzliche Änderung rückgängig machen, widerrufen oder löschen möchte, beziehe dich auf diese Vorschläge: Ein ausstehender Vorschlag kann in der Genehmigungskarte abgebrochen werden, während eine bereits ausgeführte Änderung manuell im CRM rückgängig gemacht werden muss.",
+    erpErrors: {
+      invalid_query: "die ERP-Abfrage war ungültig",
+      invalid_response: "das ERP lieferte eine unlesbare Antwort",
+      invalid_connection: "die ERP-Verbindung ist nicht korrekt konfiguriert",
+      endpoint_denied: "der ERP-Endpunkt ist nicht erlaubt",
+      request_failed: "die ERP-Anfrage ist fehlgeschlagen",
+      request_timed_out: "die ERP-Anfrage hat das Zeitlimit überschritten",
+      redirect_refused: "der ERP-Endpunkt hat die Anfrage weitergeleitet",
+      access_denied: "das ERP hat den Zugriff auf diesen Datensatz verweigert",
+      response_too_large: "die ERP-Antwort war zu groß",
+      company_scope_denied: "der ERP-Unternehmensbereich erlaubt dies nicht",
+      writes_not_enabled: "ERP-Schreibvorgänge sind für diese Verbindung nicht aktiviert",
+      cancelled: "die ERP-Anfrage wurde abgebrochen",
+    },
     statusThinking: "Denke nach…",
     statusWritingResponse: "Antwort wird geschrieben…",
     statusAggregating: "Aggregiere…",
     statusVisualizing: "Visualisiere…",
     statusRetrieving: "Rufe Daten ab…",
     statusQuerying: "Führe Abfrage aus…",
+    statusRecalling: "Rufe den Verlauf auf…",
     statusSearchingWeb: "Websuche läuft…",
     userIdQueryRequired: "user_id und query sind erforderlich",
     missingApiKey:
       "Für den Anbieter **{provider}** ist kein API-Key konfiguriert.\n\nFüge deinen API-Key unter **Einstellungen → KI-Konfiguration** hinzu und versuche es erneut.",
     searchFailed: '⚠ Suche in der Sammlung "{collection}" fehlgeschlagen: {error}',
     reasoningAggregated: "{records} Datensatz(e) aggregiert.",
+    reasoningRecalled: "{turns} frühere Antwort(en) aufgerufen.",
     reasoningVisualized: "{records} Datensatz(e) aus {collections} Sammlung(en) visualisiert.",
     reasoningRetrievedAs: "{records} Datensatz(e) als {type} abgerufen.",
     reasoningRetrieved: "{records} Datensatz(e) aus {collections} Sammlung(en) abgerufen.",
@@ -75,16 +118,26 @@ const de: Messages = {
     modelTimedOut: "Das Modell hat nicht rechtzeitig geantwortet. Bitte versuche es erneut.",
     streamCutShort:
       "Das Modell hat die Antwort zu früh abgebrochen, daher ist diese Antwort möglicherweise unvollständig.",
+    stopped: "Diese Antwort wurde abgebrochen, bevor sie fertig war.",
+    treeTimeout:
+      "Die Suche hat zu lange gedauert und wurde abgebrochen. Versuchen Sie eine gezieltere Frage.",
+    toolFailed: "{tool} fehlgeschlagen: {error}",
+    feedbackReplayedPositive:
+      "Der Leser fand die vorherige Antwort hilfreich. Behalte, was daran richtig war.",
+    feedbackReplayedNegative:
+      "Der Leser fand die vorherige Antwort nicht hilfreich. Korrigiere, was daran falsch war.",
   },
   graph: {
     root: "Wurzel",
     answerSuffix: "Antwort",
     tools: {
       text_response: "Textantwort",
+      recall: "Verlauf abrufen",
       query: "Dokumente durchsuchen",
       aggregate: "Aggregieren",
       visualize: "Visualisieren",
       retrieve_structured: "Strukturiert abrufen",
+      silkode: "Silkode ERP / CRM",
       web_search: "Websuche",
     },
     reasoning: {
@@ -102,8 +155,10 @@ const de: Messages = {
       explicitWeb: "Ausdrückliche Internetanfrage.",
       internalBusinessData: "Frage zu Geschäftsdaten — Suche in der Wissensdatenbank.",
       recoveredNonJson: "Aus einer Nicht-JSON-Routing-Antwort wiederhergestellt.",
+      conversationRecall: "Nachfrage zu einer früheren Antwort — Antwort aus dem Verlauf.",
       fallbackDocuments:
         "Fallback — Routing-Modell nicht verfügbar; Suche in der Wissensdatenbank.",
+      ruleFired: "Eine Regel hat das entschieden.",
       fallbackDefault: "Fallback — Routing-Modell nicht verfügbar.",
     },
   },
@@ -140,6 +195,11 @@ const de: Messages = {
     roleUpdated: "Rolle aktualisiert.",
     statusUpdated: "Account status updated.",
     invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
+    notYourMember: "Dieses Konto ist kein Mitglied deines Workspaces.",
+    memberRoleFixed:
+      "Über die Zugriffsseite des Workspaces lassen sich nur einfache Mitglieder verwalten.",
+    selfTarget: "Das kannst du nicht mit deinem eigenen Konto tun.",
+    memberRemoved: "Mitglied entfernt.",
   },
 };
 

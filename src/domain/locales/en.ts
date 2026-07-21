@@ -12,6 +12,10 @@ const en: Messages = {
     loginFailed: "Login failed. Please try again.",
     userHasNoTenants: "User has no tenants",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPendingInvite:
+      "Account created. The workspace admin must approve it before you can sign in.",
+    inviteInvalid:
+      "This invite link is invalid, expired or already used. Ask the workspace admin for a new one.",
     accountPending: "This account is awaiting super-admin approval.",
     accountRejected:
       "This account was not approved. Contact the administrator if you believe this is a mistake.",
@@ -43,18 +47,56 @@ const en: Messages = {
   chat: {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "That preset is unavailable — using the default graph.",
+    statusReadingErp: "Reading Silkode records…",
+    reasoningErpRead: "Read {records} results from {model} in {connection}.",
+    reasoningErpReadShown:
+      "Showing {shown} of {records} results read from {model} in {connection}.",
+    statusProposingErp: "Preparing a Silkode write for approval…",
+    reasoningErpWrite: "Prepared a write to {model} in {connection} for approval: {summary}",
+    erpUnsupported:
+      "I can't carry out that operation in Silkode — it only supports reads and approved create/edit writes, and only for the models your owner has enabled. To remove a record, archive it with an edit (for example, mark it inactive), or delete it directly in your CRM.",
+    erpModelUnavailable:
+      "That Silkode model isn't available on your connection. I can only read or propose changes for the models your owner has enabled. Ask about a permitted model, or have an owner enable this one in the ERP settings.",
+    erpWriteProposed:
+      "I've prepared this change in Silkode. It hasn't been executed yet — approve it in the approval card below to run it, or cancel it there.",
+    erpReadFailed:
+      "I couldn't read any data from Silkode for this request, so there are no records to show. The error below explains what went wrong — try rephrasing the question or asking about other fields.",
+    erpSummaryCreate: "Create {model}",
+    erpSummaryCreateNamed: "Create {model} '{name}'",
+    erpSummaryUpdate: "Update {model} {ids} ({fields})",
+    erpSummaryUndo: "Undo: {summary}",
+    erpDecidedContext:
+      "The user has already decided some Silkode write proposals; the outcomes are listed below (executed = the change was applied, discarded = nothing was written, failed = the change could not be applied). These are past decisions, not pending ones. When the user asks about a recent change, answer from these outcomes and from live ERP reads, not from earlier conversation turns. You cannot approve, cancel, execute or revert them yourself.",
+    erpPendingContext:
+      "The user has Silkode write proposals waiting for their decision in the approval card; none has been executed yet. You cannot approve, cancel or execute them yourself. If the user asks to undo, revert or cancel a recent change, refer to these proposals: a pending one can be cancelled in the approval card, while an already-executed change must be reverted manually in the CRM.",
+    erpErrors: {
+      invalid_query: "the ERP query was not valid",
+      invalid_response: "the ERP returned an unreadable response",
+      invalid_connection: "the ERP connection is not configured correctly",
+      endpoint_denied: "the ERP endpoint is not allowed",
+      request_failed: "the ERP request failed",
+      request_timed_out: "the ERP request timed out",
+      redirect_refused: "the ERP endpoint redirected the request",
+      access_denied: "the ERP denied access to this record",
+      response_too_large: "the ERP response was too large",
+      company_scope_denied: "the ERP company scope does not permit this",
+      writes_not_enabled: "ERP writes are not enabled for this connection",
+      cancelled: "the ERP request was cancelled",
+    },
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",
     statusVisualizing: "Visualizing…",
     statusRetrieving: "Retrieving…",
     statusQuerying: "Querying…",
+    statusRecalling: "Recalling the conversation…",
     statusSearchingWeb: "Searching the web…",
     userIdQueryRequired: "user_id and query are required",
     missingApiKey:
       "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
     searchFailed: '⚠ Search failed for collection "{collection}": {error}',
     reasoningAggregated: "Aggregated {records} record(s).",
+    reasoningRecalled: "Recalled {turns} earlier turn(s).",
     reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
     reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
     reasoningRetrieved: "Retrieved {records} record(s) from {collections} collection(s).",
@@ -74,16 +116,25 @@ const en: Messages = {
       "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "The model did not respond in time. Please try again.",
     streamCutShort: "The model stopped responding in time, so this answer may be incomplete.",
+    stopped: "This response was stopped before it finished.",
+    treeTimeout: "The search took too long and was stopped. Try a narrower question.",
+    toolFailed: "{tool} failed: {error}",
+    feedbackReplayedPositive:
+      "The reader found the previous answer helpful. Keep what was right about it.",
+    feedbackReplayedNegative:
+      "The reader found the previous answer unhelpful. Correct what was wrong with it.",
   },
   graph: {
     root: "Root",
     answerSuffix: "answer",
     tools: {
       text_response: "Text Response",
+      recall: "Recall Conversation",
       query: "Search Documents",
       aggregate: "Aggregate",
       visualize: "Visualize",
       retrieve_structured: "Retrieve Structured",
+      silkode: "Silkode ERP / CRM",
       web_search: "Web Search",
     },
     reasoning: {
@@ -101,6 +152,8 @@ const en: Messages = {
       explicitWeb: "Explicit internet request.",
       internalBusinessData: "Business data question — searching the knowledge base.",
       recoveredNonJson: "Recovered from a non-JSON routing answer.",
+      conversationRecall: "Follow-up on an earlier turn — answering from the conversation.",
+      ruleFired: "A rule decided this.",
       fallbackDocuments: "Fallback — routing model unavailable; searching the knowledge base.",
       fallbackDefault: "Fallback — routing model unavailable.",
     },
@@ -138,6 +191,10 @@ const en: Messages = {
     roleUpdated: "Role updated.",
     statusUpdated: "Account status updated.",
     invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
+    notYourMember: "That account is not a member of your workspace.",
+    memberRoleFixed: "Only simple members can be managed from the workspace Access page.",
+    selfTarget: "You cannot do that to your own account.",
+    memberRemoved: "Member removed.",
   },
 };
 

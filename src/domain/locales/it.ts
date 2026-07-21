@@ -13,6 +13,10 @@ const it: Messages = {
     userHasNoTenants: "L'utente non ha tenant associati",
     registrationPending:
       "Account creato. Un super-admin deve approvarlo prima che tu possa accedere.",
+    registrationPendingInvite:
+      "Account creato. L'amministratore dello spazio di lavoro deve approvarlo prima che tu possa accedere.",
+    inviteInvalid:
+      "Questo link di invito non è valido, è scaduto o è già stato usato. Chiedine uno nuovo all'amministratore dello spazio di lavoro.",
     accountPending: "Questo account è in attesa di approvazione da parte di un super-admin.",
     accountRejected:
       "Questo account non è stato approvato. Contatta l'amministratore se ritieni che sia un errore.",
@@ -44,18 +48,56 @@ const it: Messages = {
   chat: {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "Quel preset non è disponibile — uso il grafo predefinito.",
+    statusReadingErp: "Lettura dei dati Silkode…",
+    reasoningErpRead: "Letti {records} risultati da {model} in {connection}.",
+    reasoningErpReadShown:
+      "Mostrati {shown} di {records} risultati letti da {model} in {connection}.",
+    statusProposingErp: "Preparo una scrittura Silkode da approvare…",
+    reasoningErpWrite: "Preparata una scrittura su {model} in {connection} da approvare: {summary}",
+    erpUnsupported:
+      "Non posso eseguire questa operazione in Silkode: supporta solo letture e scritture di creazione/modifica approvate, e solo per i modelli abilitati dal tuo owner. Per rimuovere un record, archivialo con una modifica (ad esempio impostandolo come inattivo) oppure eliminalo direttamente nel tuo CRM.",
+    erpModelUnavailable:
+      "Questo modello Silkode non è disponibile sulla tua connessione. Posso leggere o proporre modifiche solo per i modelli abilitati dal tuo owner. Chiedi di un modello consentito, oppure fai abilitare questo modello nelle impostazioni ERP da un owner.",
+    erpWriteProposed:
+      "Ho preparato questa modifica in Silkode. Non è ancora stata eseguita: approvandola nella scheda di approvazione qui sotto la eseguirai, oppure puoi annullarla.",
+    erpReadFailed:
+      "Non sono riuscito a leggere dati da Silkode per questa richiesta, quindi non ci sono record da mostrare. L'errore qui sotto spiega cosa è andato storto: prova a riformulare la domanda o a chiedere altri campi.",
+    erpSummaryCreate: "Crea {model}",
+    erpSummaryCreateNamed: "Crea {model} '{name}'",
+    erpSummaryUpdate: "Aggiorna {model} {ids} ({fields})",
+    erpSummaryUndo: "Ripristino: {summary}",
+    erpDecidedContext:
+      "L'utente ha già deciso alcune proposte di scrittura Silkode; gli esiti sono elencati qui sotto (executed = la modifica è stata applicata, discarded = non è stato scritto nulla, failed = non è stato possibile applicare la modifica). Sono decisioni passate, non in sospeso. Quando l'utente chiede di una modifica recente, rispondi in base a questi esiti e a letture ERP live, non ai turni precedenti della conversazione. Non puoi approvarle, annullarle, eseguirle o ripristinarle tu stesso.",
+    erpPendingContext:
+      "L'utente ha proposte di scrittura Silkode in attesa della sua decisione nella scheda di approvazione; nessuna è stata ancora eseguita. Non puoi approvarle, annullarle o eseguirle tu stesso. Se l'utente chiede di annullare, ripristinare o cancellare una modifica recente, fai riferimento a queste proposte: una in sospeso può essere annullata nella scheda di approvazione, mentre una modifica già eseguita deve essere ripristinata manualmente nel CRM.",
+    erpErrors: {
+      invalid_query: "la query ERP non era valida",
+      invalid_response: "l'ERP ha restituito una risposta illeggibile",
+      invalid_connection: "la connessione ERP non è configurata correttamente",
+      endpoint_denied: "l'endpoint ERP non è consentito",
+      request_failed: "la richiesta ERP non è riuscita",
+      request_timed_out: "la richiesta ERP è scaduta",
+      redirect_refused: "l'endpoint ERP ha reindirizzato la richiesta",
+      access_denied: "l'ERP ha negato l'accesso a questo record",
+      response_too_large: "la risposta ERP era troppo grande",
+      company_scope_denied: "l'ambito aziendale ERP non lo consente",
+      writes_not_enabled: "le scritture ERP non sono abilitate per questa connessione",
+      cancelled: "la richiesta ERP è stata annullata",
+    },
     statusThinking: "Sto pensando…",
     statusWritingResponse: "Sto scrivendo la risposta…",
     statusAggregating: "Aggregazione dati…",
     statusVisualizing: "Visualizzazione…",
     statusRetrieving: "Recupero dati…",
     statusQuerying: "Interrogazione…",
+    statusRecalling: "Richiamo la conversazione…",
     statusSearchingWeb: "Ricerca sul web…",
     userIdQueryRequired: "user_id e query sono obbligatori",
     missingApiKey:
       "Nessuna API key configurata per il provider **{provider}**.\n\nVai in **Impostazioni → Configurazione AI** per aggiungere la tua API key, poi riprova.",
     searchFailed: '⚠ Ricerca fallita nella collezione "{collection}": {error}',
     reasoningAggregated: "Aggregati {records} record.",
+    reasoningRecalled: "Richiamati {turns} turni precedenti.",
     reasoningVisualized: "Visualizzati {records} record da {collections} collezioni.",
     reasoningRetrievedAs: "Recuperati {records} record come {type}.",
     reasoningRetrieved: "Recuperati {records} record da {collections} collezioni.",
@@ -76,16 +118,26 @@ const it: Messages = {
     modelTimedOut: "Il modello non ha risposto in tempo. Riprova.",
     streamCutShort:
       "Il modello ha smesso di rispondere in tempo, quindi questa risposta potrebbe essere incompleta.",
+    stopped: "Questa risposta è stata interrotta prima di essere completata.",
+    treeTimeout:
+      "La ricerca ha richiesto troppo tempo ed è stata interrotta. Prova con una domanda più specifica.",
+    toolFailed: "{tool} non è riuscito: {error}",
+    feedbackReplayedPositive:
+      "Il lettore ha trovato utile la risposta precedente. Mantieni ciò che era giusto.",
+    feedbackReplayedNegative:
+      "Il lettore non ha trovato utile la risposta precedente. Correggi ciò che era sbagliato.",
   },
   graph: {
     root: "Radice",
     answerSuffix: "risposta",
     tools: {
       text_response: "Risposta testuale",
+      recall: "Richiamo conversazione",
       query: "Cerca documenti",
       aggregate: "Aggrega",
       visualize: "Visualizza",
       retrieve_structured: "Recupero strutturato",
+      silkode: "Silkode ERP / CRM",
       web_search: "Ricerca web",
     },
     reasoning: {
@@ -103,8 +155,10 @@ const it: Messages = {
       explicitWeb: "Richiesta esplicita di ricerca su internet.",
       internalBusinessData: "Domanda sui dati aziendali — ricerca nella knowledge base.",
       recoveredNonJson: "Recuperato da una risposta di routing non JSON.",
+      conversationRecall: "Domanda su un turno precedente — rispondo dalla conversazione.",
       fallbackDocuments:
         "Fallback — modello di routing non disponibile; ricerca nella knowledge base.",
+      ruleFired: "Una regola ha deciso questo.",
       fallbackDefault: "Fallback — modello di routing non disponibile.",
     },
   },
@@ -141,6 +195,11 @@ const it: Messages = {
     roleUpdated: "Ruolo aggiornato.",
     statusUpdated: "Stato dell'account aggiornato.",
     invalidStatus: "Stato non valido. Usa APPROVED, PENDING o REJECTED.",
+    notYourMember: "Quell'account non è un membro del tuo spazio di lavoro.",
+    memberRoleFixed:
+      "Dalla pagina Accesso dello spazio di lavoro si possono gestire solo i membri semplici.",
+    selfTarget: "Non puoi farlo sul tuo stesso account.",
+    memberRemoved: "Membro rimosso.",
   },
 };
 

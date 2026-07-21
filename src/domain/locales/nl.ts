@@ -12,6 +12,10 @@ const nl: Messages = {
     loginFailed: "Aanmelding mislukt. Probeer het opnieuw.",
     userHasNoTenants: "De gebruiker heeft geen tenants",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPendingInvite:
+      "Account aangemaakt. De werkruimtebeheerder moet het goedkeuren voordat je kunt inloggen.",
+    inviteInvalid:
+      "Deze uitnodigingslink is ongeldig, verlopen of al gebruikt. Vraag de werkruimtebeheerder om een nieuwe.",
     accountPending: "This account is awaiting super-admin approval.",
     accountRejected:
       "Dit account is niet goedgekeurd. Neem contact op met de beheerder als je denkt dat dit een fout is.",
@@ -45,18 +49,57 @@ const nl: Messages = {
   chat: {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "Die preset is niet beschikbaar — de standaardgraaf wordt gebruikt.",
+    statusReadingErp: "Silkode-gegevens lezen…",
+    reasoningErpRead: "{records} resultaten gelezen uit {model} in {connection}.",
+    reasoningErpReadShown:
+      "{shown} van {records} gelezen resultaten uit {model} in {connection} worden getoond.",
+    statusProposingErp: "Silkode-schrijfactie voorbereiden voor goedkeuring…",
+    reasoningErpWrite:
+      "Schrijfactie voorbereid in {model} in {connection} voor goedkeuring: {summary}",
+    erpUnsupported:
+      "Ik kan deze bewerking niet uitvoeren in Silkode — het ondersteunt alleen leesbewerkingen en goedgekeurde create/edit-schrijfbewerkingen, en alleen voor de modellen die je owner heeft ingeschakeld. Om een record te verwijderen, archiveer het via een bewerking (bijvoorbeeld als inactief markeren) of verwijder het rechtstreeks in uw CRM.",
+    erpModelUnavailable:
+      "Dat Silkode-model is niet beschikbaar op je verbinding. Ik kan alleen modellen lezen of wijzigingen voorstellen die je owner heeft ingeschakeld. Vraag naar een toegestaan model, of laat een owner dit model inschakelen in de ERP-instellingen.",
+    erpWriteProposed:
+      "Ik heb deze wijziging in Silkode voorbereid. Ze is nog niet uitgevoerd: keur ze goed in de goedkeuringskaart hieronder om ze uit te voeren, of annuleer ze daar.",
+    erpReadFailed:
+      "Ik kon voor dit verzoek geen gegevens uit Silkode lezen, dus er zijn geen records om te tonen. De fout hieronder legt uit wat er misging — herformuleer de vraag of vraag naar andere velden.",
+    erpSummaryCreate: "{model} aanmaken",
+    erpSummaryCreateNamed: "{model} '{name}' aanmaken",
+    erpSummaryUpdate: "{model} {ids} bijwerken ({fields})",
+    erpSummaryUndo: "Herstellen: {summary}",
+    erpDecidedContext:
+      "De gebruiker heeft al beslist over sommige Silkode-schrijfvoorstellen; de uitkomsten staan hieronder (executed = de wijziging is toegepast, discarded = er is niets geschreven, failed = de wijziging kon niet worden toegepast). Dit zijn eerdere beslissingen, geen openstaande. Wanneer de gebruiker naar een recente wijziging vraagt, antwoord dan op basis van deze uitkomsten en live ERP-leesbewerkingen, niet op basis van eerdere gespreksbeurten. Je kunt ze niet zelf goedkeuren, annuleren, uitvoeren of terugdraaien.",
+    erpPendingContext:
+      "De gebruiker heeft Silkode-schrijfvoorstellen die in de goedkeuringskaart op zijn beslissing wachten; geen ervan is al uitgevoerd. U kunt ze niet zelf goedkeuren, annuleren of uitvoeren. Als de gebruiker vraagt een recente wijziging ongedaan te maken, terug te draaien of te annuleren, verwijs dan naar deze voorstellen: een openstaand voorstel kan in de goedkeuringskaart worden geannuleerd, terwijl een reeds uitgevoerde wijziging handmatig in het CRM moet worden teruggedraaid.",
+    erpErrors: {
+      invalid_query: "de ERP-query was niet geldig",
+      invalid_response: "het ERP gaf een onleesbaar antwoord terug",
+      invalid_connection: "de ERP-verbinding is niet correct geconfigureerd",
+      endpoint_denied: "het ERP-eindpunt is niet toegestaan",
+      request_failed: "het ERP-verzoek is mislukt",
+      request_timed_out: "het ERP-verzoek duurde te lang",
+      redirect_refused: "het ERP-eindpunt heeft het verzoek doorgestuurd",
+      access_denied: "het ERP heeft toegang tot dit record geweigerd",
+      response_too_large: "het ERP-antwoord was te groot",
+      company_scope_denied: "het ERP-bedrijfsbereik staat dit niet toe",
+      writes_not_enabled: "ERP-schrijfbewerkingen zijn niet ingeschakeld voor deze verbinding",
+      cancelled: "het ERP-verzoek is geannuleerd",
+    },
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",
     statusVisualizing: "Visualizing…",
     statusRetrieving: "Retrieving…",
     statusQuerying: "Querying…",
+    statusRecalling: "Gesprek ophalen…",
     statusSearchingWeb: "Searching the web…",
     userIdQueryRequired: "user_id and query are required",
     missingApiKey:
       "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
     searchFailed: '⚠ Search failed for collection "{collection}": {error}',
     reasoningAggregated: "Aggregated {records} record(s).",
+    reasoningRecalled: "{turns} eerdere beurt(en) opgehaald.",
     reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
     reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
     reasoningRetrieved: "Retrieved {records} record(s) from {collections} collection(s).",
@@ -77,16 +120,24 @@ const nl: Messages = {
     modelTimedOut: "Het model antwoordde niet op tijd. Probeer het opnieuw.",
     streamCutShort:
       "Het model antwoordde niet meer binnen de tijd, dus dit antwoord is mogelijk onvolledig.",
+    stopped: "Dit antwoord is gestopt voordat het af was.",
+    treeTimeout: "Het zoeken duurde te lang en is gestopt. Probeer een gerichter vraag.",
+    toolFailed: "{tool} is mislukt: {error}",
+    feedbackReplayedPositive: "De lezer vond het vorige antwoord nuttig. Behoud wat goed was.",
+    feedbackReplayedNegative:
+      "De lezer vond het vorige antwoord niet nuttig. Corrigeer wat fout was.",
   },
   graph: {
     root: "Wortel",
     answerSuffix: "antwoord",
     tools: {
       text_response: "Tekstantwoord",
+      recall: "Gesprek ophalen",
       query: "Documenten doorzoeken",
       aggregate: "Aggregeren",
       visualize: "Visualiseren",
       retrieve_structured: "Gestructureerd ophalen",
+      silkode: "Silkode ERP / CRM",
       web_search: "Webzoekopdracht",
     },
     reasoning: {
@@ -104,7 +155,9 @@ const nl: Messages = {
       explicitWeb: "Expliciet internetverzoek.",
       internalBusinessData: "Vraag over bedrijfsgegevens — zoeken in de kennisbank.",
       recoveredNonJson: "Hersteld van een niet-JSON-routeringsantwoord.",
+      conversationRecall: "Vraag over een eerdere beurt — antwoord uit het gesprek.",
       fallbackDocuments: "Terugval — routeringsmodel niet beschikbaar; zoeken in de kennisbank.",
+      ruleFired: "Een regel besloot dit.",
       fallbackDefault: "Terugval — routeringsmodel niet beschikbaar.",
     },
   },
@@ -140,6 +193,11 @@ const nl: Messages = {
     roleUpdated: "Role updated.",
     statusUpdated: "Account status updated.",
     invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
+    notYourMember: "Dat account is geen lid van je werkruimte.",
+    memberRoleFixed:
+      "Alleen gewone leden kunnen worden beheerd via de toegangspagina van de werkruimte.",
+    selfTarget: "Dat kun je niet met je eigen account doen.",
+    memberRemoved: "Lid verwijderd.",
   },
 };
 

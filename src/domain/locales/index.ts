@@ -20,7 +20,9 @@
  * types.ts, and register it in the `translations` map below.
  */
 
+import { isLocale } from "@enviria/contracts/locale";
 import type { Locale, Messages } from "./types";
+import { LOCALE_NATIVE_NAMES } from "./native-names";
 import en from "./en";
 import it from "./it";
 import de from "./de";
@@ -33,8 +35,23 @@ import sv from "./sv";
 import zh from "./zh";
 
 export type { Locale, Messages };
+export { LOCALE_NATIVE_NAMES } from "./native-names";
 
 const translations: Record<Locale, Messages> = { en, it, de, fr, es, pt, ja, nl, sv, zh };
+
+/**
+ * The "answer in the reader's language" instruction, resolved for a locale.
+ *
+ * Every auxiliary naming call (pipeline title, /util/title, follow-ups, starters)
+ * appends this same sentence, so it is built here once rather than each caller
+ * repeating the respondInLanguage placeholder substitution.
+ */
+export function languageInstruction(locale: Locale): string {
+  return getMessages(locale).chat.respondInLanguage.replace(
+    "{language}",
+    LOCALE_NATIVE_NAMES[locale] ?? LOCALE_NATIVE_NAMES.en,
+  );
+}
 
 /**
  * Get a single translated string by dot-notation key.
@@ -62,19 +79,39 @@ export function getMessages(locale: Locale): Messages {
 
 /**
  * Detect locale from an Accept-Language header value.
- * Defaults to "en" when the header is absent or unrecognised.
+ *
+ * The header is a ranked list: `en-US,it;q=0.8` is an English reader who also
+ * accepts Italian, not an Italian one. Walking a fixed priority order and
+ * returning the first code found anywhere in the string got that backwards, so
+ * the ranges are parsed, sorted by quality, and matched against the locales we
+ * ship — whole tag first, then its primary subtag.
+ *
+ * Defaults to "en" when the header is absent or offers nothing we can serve.
  */
 export function detectLocale(acceptLanguage?: string): Locale {
   if (!acceptLanguage) return "en";
-  const lower = acceptLanguage.toLowerCase();
-  if (lower.includes("de")) return "de";
-  if (lower.includes("fr")) return "fr";
-  if (lower.includes("es")) return "es";
-  if (lower.includes("pt")) return "pt";
-  if (lower.includes("ja")) return "ja";
-  if (lower.includes("nl")) return "nl";
-  if (lower.includes("sv")) return "sv";
-  if (lower.includes("zh")) return "zh";
-  if (lower.includes("it")) return "it";
+
+  const ranges = acceptLanguage
+    .split(",")
+    .map((part, order) => {
+      const [tag = "", ...parameters] = part.trim().toLowerCase().split(";");
+      const quality = parameters.find((parameter) => parameter.trim().startsWith("q="));
+      const parsed = quality ? Number.parseFloat(quality.trim().slice(2)) : 1;
+      return {
+        tag: tag.trim(),
+        // An unparseable quality is treated as the default rather than dropping
+        // a language the client did ask for.
+        quality: Number.isFinite(parsed) ? parsed : 1,
+        order,
+      };
+    })
+    .filter((range) => range.tag.length > 0 && range.quality > 0)
+    .sort((a, b) => b.quality - a.quality || a.order - b.order);
+
+  for (const { tag } of ranges) {
+    if (isLocale(tag)) return tag;
+    const primary = tag.split("-")[0];
+    if (isLocale(primary)) return primary;
+  }
   return "en";
 }

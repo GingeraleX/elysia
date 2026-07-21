@@ -12,6 +12,10 @@ const ja: Messages = {
     loginFailed: "ログインに失敗しました。再度お試しください。",
     userHasNoTenants: "ユーザーにテナントがありません",
     registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPendingInvite:
+      "アカウントを作成しました。サインインするにはワークスペース管理者の承認が必要です。",
+    inviteInvalid:
+      "この招待リンクは無効か、期限切れか、すでに使用されています。ワークスペース管理者に新しいリンクを依頼してください。",
     accountPending: "This account is awaiting super-admin approval.",
     accountRejected:
       "このアカウントは承認されませんでした。誤りだと思われる場合は管理者に連絡してください。",
@@ -45,18 +49,56 @@ const ja: Messages = {
   chat: {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "そのプリセットは利用できません — デフォルトのグラフを使用します。",
+    statusReadingErp: "Silkodeのデータを読み取り中…",
+    reasoningErpRead: "{connection} の {model} から {records} 件を読み取りました。",
+    reasoningErpReadShown:
+      "{connection} の {model} から読み取った {records} 件のうち {shown} 件を表示しています。",
+    statusProposingErp: "Silkodeの書き込みを承認用に準備中…",
+    reasoningErpWrite: "{connection} の {model} への書き込みを承認用に準備しました: {summary}",
+    erpUnsupported:
+      "Silkode ではこの操作を実行できません。対応しているのは読み取りと承認済みの作成／編集のみで、オーナーが有効にしたモデルに限られます。レコードを削除するには、編集でアーカイブする（例：非アクティブに設定）か、CRM 側で直接削除してください。",
+    erpModelUnavailable:
+      "その Silkode モデルはご利用の接続では利用できません。オーナーが有効にしたモデルのみ読み取りや変更の提案ができます。許可されたモデルについてお尋ねいただくか、オーナーに ERP 設定でこのモデルを有効にしてもらってください。",
+    erpWriteProposed:
+      "Silkode にこの変更を準備しました。まだ実行されていません。下の承認カードで承認すると実行されます。そこでキャンセルすることもできます。",
+    erpReadFailed:
+      "このリクエストでは Silkode からデータを読み取れなかったため、表示できるレコードがありません。下のエラーが原因を説明しています。質問を言い換えるか、他のフィールドについて尋ねてみてください。",
+    erpSummaryCreate: "{model}を作成",
+    erpSummaryCreateNamed: "{model} '{name}'を作成",
+    erpSummaryUpdate: "{model} {ids}を更新（{fields}）",
+    erpSummaryUndo: "元に戻す: {summary}",
+    erpDecidedContext:
+      "ユーザーはすでに一部の Silkode 書き込み提案を決定しています。結果は以下のとおりです（executed = 変更が適用された、discarded = 何も書き込まれなかった、failed = 変更を適用できなかった）。これらは保留中ではなく過去の決定です。ユーザーが最近の変更について尋ねた場合は、以前の会話ターンではなく、これらの結果とライブ ERP 読み取りに基づいて回答してください。あなた自身はそれらを承認、取消、実行、または元に戻すことはできません。",
+    erpPendingContext:
+      "ユーザーには承認カードで決定を待っている Silkode の書き込み提案があります。まだ実行されたものはありません。あなた自身がそれらを承認・取消・実行することはできません。ユーザーが最近の変更を取り消・差し戻し・キャンセルしたいと言った場合は、これらの提案を参照してください。保留中の提案は承認カードで取消でき、すでに実行された変更は CRM 側で手動で差し戻す必要があります。",
+    erpErrors: {
+      invalid_query: "ERP クエリが不正でした",
+      invalid_response: "ERP が読み取れない応答を返しました",
+      invalid_connection: "ERP 接続が正しく構成されていません",
+      endpoint_denied: "ERP エンドポイントは許可されていません",
+      request_failed: "ERP リクエストが失敗しました",
+      request_timed_out: "ERP リクエストがタイムアウトしました",
+      redirect_refused: "ERP エンドポイントがリクエストをリダイレクトしました",
+      access_denied: "ERP がこのレコードへのアクセスを拒否しました",
+      response_too_large: "ERP 応答が大きすぎました",
+      company_scope_denied: "ERP 会社スコープでは許可されていません",
+      writes_not_enabled: "この接続では ERP 書き込みが有効になっていません",
+      cancelled: "ERP リクエストがキャンセルされました",
+    },
     statusThinking: "Thinking…",
     statusWritingResponse: "Writing response…",
     statusAggregating: "Aggregating…",
     statusVisualizing: "Visualizing…",
     statusRetrieving: "Retrieving…",
     statusQuerying: "Querying…",
+    statusRecalling: "会話を呼び出しています…",
     statusSearchingWeb: "Searching the web…",
     userIdQueryRequired: "user_id and query are required",
     missingApiKey:
       "No API key configured for provider **{provider}**.\n\nGo to **Settings → AI Configuration** to add your API key, then try again.",
     searchFailed: '⚠ Search failed for collection "{collection}": {error}',
     reasoningAggregated: "Aggregated {records} record(s).",
+    reasoningRecalled: "過去のやり取り {turns} 件を呼び出しました。",
     reasoningVisualized: "Visualized {records} record(s) from {collections} collection(s).",
     reasoningRetrievedAs: "Retrieved {records} record(s) as {type}.",
     reasoningRetrieved: "Retrieved {records} record(s) from {collections} collection(s).",
@@ -76,16 +118,25 @@ const ja: Messages = {
       "Document ingestion requires an approved account. You can still chat as a guest.",
     modelTimedOut: "モデルが時間内に応答しませんでした。もう一度お試しください。",
     streamCutShort: "モデルが時間内に応答を打ち切ったため、この回答は不完全な可能性があります。",
+    stopped: "この回答は完了前に停止されました。",
+    treeTimeout: "検索に時間がかかりすぎたため中止しました。もう少し絞った質問をお試しください。",
+    toolFailed: "{tool} が失敗しました: {error}",
+    feedbackReplayedPositive:
+      "読者は前回の回答を有益と判断しました。うまくいった点を残してください。",
+    feedbackReplayedNegative:
+      "読者は前回の回答を有益でないと判断しました。間違っている点を直してください。",
   },
   graph: {
     root: "ルート",
     answerSuffix: "の回答",
     tools: {
       text_response: "テキスト回答",
+      recall: "会話の呼び出し",
       query: "ドキュメント検索",
       aggregate: "集計",
       visualize: "可視化",
       retrieve_structured: "構造化取得",
+      silkode: "Silkode ERP / CRM",
       web_search: "ウェブ検索",
     },
     reasoning: {
@@ -103,8 +154,10 @@ const ja: Messages = {
       explicitWeb: "明示的なインターネット検索の要求です。",
       internalBusinessData: "業務データに関する質問のため、ナレッジベースを検索します。",
       recoveredNonJson: "JSON以外のルーティング回答から復元しました。",
+      conversationRecall: "前のやり取りに関する質問 — 会話から回答します。",
       fallbackDocuments:
         "フォールバック — ルーティングモデルを利用できないため、ナレッジベースを検索します。",
+      ruleFired: "ルールによって決定されました。",
       fallbackDefault: "フォールバック — ルーティングモデルを利用できません。",
     },
   },
@@ -140,6 +193,10 @@ const ja: Messages = {
     roleUpdated: "Role updated.",
     statusUpdated: "Account status updated.",
     invalidStatus: "Invalid status. Use APPROVED, PENDING or REJECTED.",
+    notYourMember: "そのアカウントはワークスペースのメンバーではありません。",
+    memberRoleFixed: "ワークスペースのアクセスページで管理できるのは一般メンバーのみです。",
+    selfTarget: "自分のアカウントに対してこの操作はできません。",
+    memberRemoved: "メンバーを削除しました。",
   },
 };
 
