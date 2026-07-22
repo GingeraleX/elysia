@@ -13,12 +13,18 @@ import type { Filter, FilterValue } from "weaviate-client";
 import { logInfo } from "../../shared/pipeline-logger";
 import { toComparable, toProperties } from "./collection-row-fields";
 import type { Row } from "./collection-row-fields";
+import { ChunkCollection } from "./chunk-collection";
 import type { DocumentConfig, FilterConfig } from "./service";
 import type { WeaviateQueryPort } from "./tenant-repository";
 
 /** Reads and writes of the objects a tenant's registry row points at. */
 export class CollectionData {
-  constructor(private readonly port: WeaviateQueryPort) {}
+  /** The class a collection's chunks live in — dropped with the collection. */
+  private readonly chunks: ChunkCollection;
+
+  constructor(private readonly port: WeaviateQueryPort) {
+    this.chunks = new ChunkCollection(port);
+  }
 
   /**
    * One page of a tenant's class, optionally BM25-matched and filtered.
@@ -183,6 +189,10 @@ export class CollectionData {
    */
 
   async deleteWeaviateClass(className: string): Promise<void> {
+    // The chunk class goes first, because it is the class that points at this
+    // one — and a chunk class left behind after its collection is gone is an
+    // orphan that nothing else drops.
+    await this.chunks.drop(className);
     try {
       await (await this.port.v3()).collections.delete(className);
       logInfo(`\u2705 Deleted Weaviate class: ${className}`);

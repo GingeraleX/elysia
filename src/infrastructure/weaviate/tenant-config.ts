@@ -1,4 +1,4 @@
-import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
+import { Filters, type WeaviateClient as V3Client, type WeaviateField } from "weaviate-client";
 import { asBoolean, asIsoString, asRow, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
 import type { BackendConfig, FrontendConfig, Settings } from "../../domain/config/defaults";
@@ -7,6 +7,20 @@ import {
   defaultFrontendConfig,
   defaultSettings,
 } from "../../domain/config/defaults";
+import {
+  decryptFrontendSecrets,
+  decryptSettingsSecrets,
+  encryptFrontendBlob,
+  encryptFrontendSecrets,
+  encryptSettingsBlob,
+  encryptSettingsSecrets,
+  frontendHoldsPlaintextSecrets,
+  restoreMaskedFrontendSecrets,
+  restoreMaskedSecrets,
+  settingsHoldPlaintextSecrets,
+} from "../crypto/secret-settings";
+import { errorMessage } from "./errors";
+import { logWarn } from "../../shared/pipeline-logger";
 
 /**
  * Tenant configs: the BackendConfig + FrontendConfig rows stored in the
@@ -22,6 +36,14 @@ export interface TenantConfigPort {
 
 /** Rows come back as an open record; fields are read through the coercions. */
 type Row = Record<string, WeaviateField>;
+
+/** A loaded config: the two documents plus the row's identity. */
+export interface LoadedTenantConfig {
+  backend: BackendConfig;
+  frontend: FrontendConfig;
+  weaviate_id?: string;
+  created_at?: string;
+}
 
 /** A TenantConfig registry row (list metadata). */
 export interface TenantConfigRow {
@@ -70,10 +92,7 @@ export class TenantConfigStore {
               properties: { is_default: false },
             })
             .catch((e: Error) =>
-              console.warn(
-                `[clearDefaultConfigs] Failed to clear default on ${cfg.uuid}:`,
-                e.message,
-              ),
+              logWarn(`[clearDefaultConfigs] Failed to clear default on ${cfg.uuid}:`, e.message),
             );
         }
       }
@@ -95,18 +114,43 @@ export class TenantConfigStore {
   }
 
   /**
-   * Get a single full config (BackendConfig + FrontendConfig) by config UUID
+   * Get a single full config (BackendConfig + FrontendConfig) by config UUID,
+   * whichever tenant owns it.
+   *
+   * Callers that serve a tenant want {@link getTenantConfigFor} instead: this
+   * one answers for any row in the collection, so a config id on its own is
+   * enough to read another tenant's settings.
    */
-  async getTenantConfig(configId: string): Promise<{
-    backend: BackendConfig;
-    frontend: FrontendConfig;
-    weaviate_id?: string;
-    created_at?: string;
-  } | null> {
+  async getTenantConfig(configId: string): Promise<LoadedTenantConfig | null> {
+    return this.loadConfig(configId);
+  }
+
+  /**
+   * Get a single full config, but only if `tenantId` owns it.
+   *
+   * The tenant is part of the query rather than a check afterwards, so a row
+   * belonging to another tenant is never read at all: there is nothing to
+   * compare, nothing to leak, and the answer is the same "not found" a wrong
+   * id gives.
+   */
+  async getTenantConfigFor(tenantId: string, configId: string): Promise<LoadedTenantConfig | null> {
+    return this.loadConfig(configId, tenantId);
+  }
+
+  /** The one read, with the tenant filter optional. */
+  private async loadConfig(
+    configId: string,
+    tenantId?: string,
+  ): Promise<LoadedTenantConfig | null> {
     return this.port.retry(async () => {
       const collection = (await this.port.v3()).collections.get<Row>("TenantConfig");
+      const byUuid = collection.filter.byProperty("uuid").equal(configId);
+      const filters =
+        tenantId === undefined
+          ? byUuid
+          : Filters.and(byUuid, collection.filter.byProperty("tenant_id").equal(tenantId));
       const { objects } = await collection.query.fetchObjects({
-        filters: collection.filter.byProperty("uuid").equal(configId),
+        filters,
         limit: 1,
       });
 
@@ -115,10 +159,12 @@ export class TenantConfigStore {
       const raw: GraphQLRow = object.properties;
 
       let settings = defaultSettings();
+      let storedSettings: Record<string, unknown> | null = null;
       try {
         const settingsJson = asString(raw, "settings_json");
         const parsed = settingsJson ? asRow(JSON.parse(settingsJson)) : null;
         if (parsed) {
+          storedSettings = parsed;
           settings = { ...settings, ...parsed };
         }
       } catch {
@@ -126,15 +172,28 @@ export class TenantConfigStore {
       }
 
       let frontendCfg = defaultFrontendConfig();
+      let storedFrontend: Record<string, unknown> | null = null;
       try {
         const frontendJson = asString(raw, "frontend_config_json");
         const parsed = frontendJson ? asRow(JSON.parse(frontendJson)) : null;
         if (parsed) {
+          storedFrontend = parsed;
           frontendCfg = { ...frontendCfg, ...parsed };
         }
       } catch {
         /* ignore malformed frontend_config_json */
       }
+
+      // The credentials come back in the clear: the backend has to be able to
+      // call the provider with them. What is stored is a different matter.
+      const decryptedSettings = decryptSettingsSecrets(settings);
+      const decryptedFrontend = decryptFrontendSecrets(frontendCfg);
+
+      // A row written before encryption existed is rewritten the next time it
+      // is read, so a tenant that never re-saves its settings still ends up
+      // encrypted — and the rewrite is a patch of the two properties, not a
+      // replacement of the row.
+      await this.rewritePlaintextSecrets(object.uuid, storedSettings, storedFrontend);
 
       const backend: BackendConfig = {
         id: asString(raw, "uuid") ?? "",
@@ -143,16 +202,57 @@ export class TenantConfigStore {
         agent_description: asString(raw, "agent_description") || "",
         end_goal: asString(raw, "end_goal") || "",
         branch_initialisation: asString(raw, "branch_initialisation") || "one_branch",
-        settings,
+        settings: decryptedSettings,
       };
 
       return {
         backend,
-        frontend: frontendCfg,
+        frontend: decryptedFrontend,
         weaviate_id: object.uuid,
         created_at: asIsoString(raw, "created_at"),
       };
     });
+  }
+
+  /**
+   * Rewrite a row whose credentials are still in the clear.
+   *
+   * The decision is made on what the ROW holds, not on what the merged
+   * settings hold: the defaults carry the deployment's own Weaviate key, and
+   * migrating on that basis would rewrite every row on every read. The
+   * rewrite is a patch of the two properties — the row keeps its identity,
+   * its timestamps and every value it had.
+   */
+  private async rewritePlaintextSecrets(
+    objectId: string | undefined,
+    storedSettings: Record<string, unknown> | null,
+    storedFrontend: Record<string, unknown> | null,
+  ): Promise<void> {
+    if (!objectId) return;
+
+    const settingsArePlain =
+      storedSettings !== null && settingsHoldPlaintextSecrets(storedSettings);
+    const frontendIsPlain =
+      storedFrontend !== null && frontendHoldsPlaintextSecrets(storedFrontend);
+    if (!settingsArePlain && !frontendIsPlain) return;
+
+    try {
+      const collection = (await this.port.v3()).collections.get<Row>("TenantConfig");
+      await collection.data.update({
+        id: objectId,
+        properties: {
+          ...(settingsArePlain
+            ? { settings_json: JSON.stringify(encryptSettingsBlob(storedSettings ?? {})) }
+            : {}),
+          ...(frontendIsPlain
+            ? { frontend_config_json: JSON.stringify(encryptFrontendBlob(storedFrontend ?? {})) }
+            : {}),
+        },
+      });
+    } catch (e: unknown) {
+      // A row that cannot be rewritten still reads. The next save encrypts it.
+      logWarn(`[rewritePlaintextSecrets] Could not rewrite ${objectId}:`, errorMessage(e));
+    }
   }
 
   /**
@@ -194,6 +294,13 @@ export class TenantConfigStore {
         ...(config.frontend || {}),
       };
 
+      // A masked credential means "the user did not change this", not "the user
+      // set the credential to four asterisks". The stored one is put back
+      // before anything is written, so opening the settings screen and saving
+      // it cannot break the tenant's provider access.
+      const settingsToStore = restoreMaskedSecrets(mergedSettings, existingBackend.settings);
+      const frontendToStore = restoreMaskedFrontendSecrets(mergedFrontend, existingFrontend);
+
       if (existing?.weaviate_id) {
         // Delete and recreate, exactly as the v2 flow did: the row is replaced
         // rather than merged, so created_at has to be carried over by hand below.
@@ -212,8 +319,8 @@ export class TenantConfigStore {
         agent_description: mergedBackend.agent_description,
         end_goal: mergedBackend.end_goal,
         branch_initialisation: mergedBackend.branch_initialisation,
-        settings_json: JSON.stringify(mergedBackend.settings),
-        frontend_config_json: JSON.stringify(mergedFrontend),
+        settings_json: JSON.stringify(encryptSettingsSecrets(settingsToStore)),
+        frontend_config_json: JSON.stringify(encryptFrontendSecrets(frontendToStore)),
         // The row is replaced, not patched, so created_at has to be carried over by
         // hand: it is the only record of when the config was first written, and
         // setting it only on create used to re-date every config on every save.

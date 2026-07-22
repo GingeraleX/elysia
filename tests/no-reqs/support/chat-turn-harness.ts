@@ -1,17 +1,22 @@
 import { mock, spyOn } from "bun:test";
 import type { ChatTurnService } from "../../../src/application/chat/chat-turn-port";
+import type { CollectionSearchRequest } from "../../../src/infrastructure/weaviate/collection-search";
+import type { CollectionAggregateRequest } from "../../../src/infrastructure/weaviate/collection-aggregate";
 import type { QuotaStore } from "../../../src/infrastructure/persistence/repositories/quota-repository";
 import type { PresetLookup } from "../../../src/application/presets/preset-resolver";
 
 /**
- * Doubles for a chat turn: the nine-method data port, the guest counter, the
- * account lookup and the model endpoint. Every branch of runChatTurn can be
- * driven through them without a database, Weaviate or a model server.
+ * Doubles for a chat turn: the data port, the guest counter, the account lookup
+ * and the model endpoint. Every branch of runChatTurn can be driven through
+ * them without a database, Weaviate or a model server.
  */
 
 export interface ServiceCalls {
   paginated: { collection_name: string }[];
-  semantic: { collection_name: string }[];
+  /** Every search the turn asked for, in order. */
+  searched: CollectionSearchRequest[];
+  /** Every aggregation the turn asked for, in order. */
+  aggregated: CollectionAggregateRequest[];
   saved: unknown[][];
 }
 
@@ -19,7 +24,7 @@ export function makeService(overrides: Partial<ChatTurnService> = {}): {
   service: ChatTurnService;
   calls: ServiceCalls;
 } {
-  const calls: ServiceCalls = { paginated: [], semantic: [], saved: [] };
+  const calls: ServiceCalls = { paginated: [], searched: [], aggregated: [], saved: [] };
   const service: ChatTurnService = {
     resolveTenantForUser: async () => "tenant-1",
     getTenantCollections: async () => [],
@@ -29,18 +34,43 @@ export function makeService(overrides: Partial<ChatTurnService> = {}): {
       calls.paginated.push(opts as { collection_name: string });
       return { properties: {}, items: [] };
     },
-    semanticSearch: async (opts) => {
-      calls.semantic.push(opts as { collection_name: string });
+    searchCollection: async (request) => {
+      calls.searched.push(request);
       return { items: [] };
     },
-    loadTree: async () => [],
-    loadConversationMeta: async () => ({ title: "", rebuild: [] }),
+    aggregateCollection: async (request) => {
+      calls.aggregated.push(request);
+      return { groups: [] };
+    },
+    collectionPropertyTypes: async () => ({}),
+    isChunkedCollection: async () => false,
+    loadTree: async () => savedTree(calls),
+    // The conversation as it stands: the store answers with what was filed, so
+    // a second turn sees the first one and the transcript grows.
+    loadConversationMeta: async () => ({ title: "", rebuild: savedTree(calls) }),
+    feedbackForConversation: async () => ({}),
     saveTree: async (...args) => {
       calls.saved.push(args);
     },
+    listPendingWrites: async () => [],
+    listDecidedWrites: async () => [],
     ...overrides,
   };
   return { service, calls };
+}
+
+/**
+ * The transcript the conversation was filed with.
+ *
+ * The last save is the whole transcript — the store keeps one record per
+ * conversation — so a turn that runs after another one sees the turns that
+ * came before it. The element type is the caller's: the harness stores what it
+ * was given and does not know what a turn is.
+ */
+export function savedTree<T = unknown>(calls: ServiceCalls): T[] {
+  const saved = calls.saved[calls.saved.length - 1];
+  const tree = saved?.[4];
+  return Array.isArray(tree) ? (tree as T[]) : [];
 }
 
 /** A counter store that always reports the given usage. */
@@ -135,6 +165,126 @@ export function stubModel(
     restore: () => {
       globalThis.fetch = original;
     },
+  };
+}
+
+/**
+ * The sentence the routing prompt opens with.
+ *
+ * Only the router's prompt carries it, so a stub can tell "the router is
+ * asking" from "a tool is asking" without counting calls — and the router is
+ * asked once per hop, so the difference matters.
+ */
+const ROUTING_MARKER = "You are a routing agent for an AI assistant.";
+
+/** The prompt of a request body: the messages it carries, as one text. */
+function promptOf(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { messages?: { content?: string }[] };
+    return (parsed.messages ?? []).map((message) => message.content ?? "").join("\n");
+  } catch {
+    return body;
+  }
+}
+
+/** The tools a routing prompt offers, in the order the prompt lists them. */
+export function routingOfferedTools(prompt: string): string[] {
+  return [...prompt.matchAll(/- "([a-z_]+)":/g)].map((match) => match[1] ?? "");
+}
+
+/**
+ * A model that answers the router, once per hop.
+ *
+ * The router is asked again after every tool, and each ask offers the tools of
+ * the node the walk is at — so the caller answers with the tool to take for the
+ * options it is given, and a multi-hop turn can be driven without a live model.
+ *
+ * Every other call — the shape of a search, the strategy, the aggregation — is
+ * answered with an empty object, which those readers do not understand and
+ * which they each degrade from.
+ */
+export function stubRouter(
+  pieces: string[],
+  choose: (offered: string[], hop: number) => { tool: string; reasoning?: string },
+): {
+  urls: string[];
+  bodies: string[];
+  /** The prompt of each routing call, in the order the calls were made. */
+  routingPrompts: string[];
+  /** The tools each routing call offered. */
+  hops: string[][];
+  restore: () => void;
+} {
+  const urls: string[] = [];
+  const bodies: string[] = [];
+  const routingPrompts: string[] = [];
+  const hops: string[][] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    urls.push(String(input));
+    const body = typeof init?.body === "string" ? init.body : "";
+    bodies.push(body);
+    if (body.includes('"stream":true')) {
+      return new Response(sseBody(pieces), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
+    const prompt = promptOf(body);
+    if (!prompt.includes(ROUTING_MARKER)) {
+      return Response.json({ choices: [{ message: { content: "{}" } }] });
+    }
+    const offered = routingOfferedTools(prompt);
+    routingPrompts.push(prompt);
+    hops.push(offered);
+    const answer = choose(offered, hops.length - 1);
+    return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
+  }) as typeof fetch;
+  return {
+    urls,
+    bodies,
+    routingPrompts,
+    hops,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
+}
+
+/**
+ * A model that answers each turn with a different text.
+ *
+ * The router is answered with a tool it was offered — the answer node where it
+ * is offered, so a turn ends without searching — and only the streamed answer
+ * differs between the turns. That is what lets a test see two answers where a
+ * re-run produced a second one.
+ */
+export function stubAnswers(answers: string[]): { restore: () => void; answered: () => number } {
+  const original = globalThis.fetch;
+  let streamed = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = typeof init?.body === "string" ? init.body : "";
+    if (body.includes('"stream":true')) {
+      const piece = answers[Math.min(streamed, answers.length - 1)] ?? "";
+      streamed += 1;
+      return new Response(sseBody([piece]), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
+    const prompt = promptOf(body);
+    if (prompt.includes(ROUTING_MARKER)) {
+      const offered = routingOfferedTools(prompt);
+      const tool = offered.includes("text_response") ? "text_response" : (offered[0] ?? "");
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ tool }) } }] });
+    }
+    return Response.json({ choices: [{ message: { content: "{}" } }] });
+  }) as typeof fetch;
+  return {
+    restore: () => {
+      globalThis.fetch = original;
+    },
+    answered: () => streamed,
   };
 }
 

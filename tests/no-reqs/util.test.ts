@@ -171,28 +171,6 @@ describe("CollectionAnalysisService — analyseCollection", () => {
   });
 });
 
-// ─── PATCH /user/config/frontend_config — body validation shape ──────────────
-
-describe("PATCH /user/config/frontend_config body shape", () => {
-  it("should accept valid FrontendConfig partial", () => {
-    const body = {
-      save_trees_to_weaviate: true,
-      tree_timeout: 10,
-      client_timeout: 3,
-    };
-    // Validate each field type
-    expect(typeof body.save_trees_to_weaviate).toBe("boolean");
-    expect(typeof body.tree_timeout).toBe("number");
-    expect(typeof body.client_timeout).toBe("number");
-  });
-
-  it("should allow empty body (all fields optional)", () => {
-    const body = {};
-    expect(typeof body).toBe("object");
-    expect(Object.keys(body)).toHaveLength(0);
-  });
-});
-
 // ─── WS /ws/query message contract ───────────────────────────────────────────
 
 describe("WS /ws/query message contract", () => {
