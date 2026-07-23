@@ -118,6 +118,7 @@ export function nodeDecider(deps: NodeDeciderDeps): TraversalDecider {
       userId,
       locale,
       hasPriorTurns: history.trim().length > 0,
+      ...(request.failure ? { recoveringFrom: request.failure.tool } : {}),
       // The node's options are the whole candidate list: a tool the graph
       // does not lead to from here is not on offer.
       presetTools: request.options.map((option) => option.tool),

@@ -48,6 +48,7 @@ import type { AgentDecision } from "./agent-decision";
 import { buildRoutingPrompt } from "./routing-prompt";
 import { extractTool, parseDecision } from "./decision-parser";
 import { looksExternal, looksInternal } from "./vocabulary";
+import { erpRouteIntent } from "../../domain/erp/erp-intent";
 import { callModel, ModelCallError } from "../llm/call-model";
 import { answerField, answerMessage } from "../llm/model-answer";
 import type { ThinkingState, TraceRecorder } from "../../domain/trace";
@@ -79,6 +80,13 @@ export type { ToolName };
  */
 export interface DecisionOptions {
   erp?: boolean;
+  /**
+   * The tool whose failure this decision is recovering from, if any.
+   *
+   * A rule that forces a tool must not force it again right after it failed:
+   * the retry would repeat the same fault until the budget is spent.
+   */
+  recoveringFrom?: string;
   /**
    * Whether this deployment has SearXNG. Nothing in the UI toggles it.
    *
@@ -292,6 +300,17 @@ export async function decideIntent(
         fallback: false,
       };
     }
+  }
+
+  // ── Live business records ───────────────────────────────────────────────
+  // A question that names the ERP, or lists the records it holds, is about
+  // live business data: the sampled router used to send "elenca tutti i
+  // clienti" to a document search. The rule decides the hop without a model
+  // call, and claims only unambiguous shapes — document/chart wording and
+  // write verbs stay with the router. A turn recovering from a failed silkode
+  // hop is left to the model, which can take another road.
+  if (can("silkode") && opts.recoveringFrom !== "silkode" && erpRouteIntent(userQuery) !== null) {
+    return { tool: "silkode", reasoningKey: "ruleFired", reasoning: "", fallback: false };
   }
 
   // ── Internal vocabulary beats the internet ──────────────────────────────
