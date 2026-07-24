@@ -146,4 +146,18 @@ describe("buildRoutingPrompt", () => {
       expect(prompt.user).toContain("what is the refund policy?");
     });
   });
+
+  describe("ERP vocabulary", () => {
+    it("never names silkode or the ERP when the tool is not offered", () => {
+      const offered = registeredTools({ hasCollections: true, webSearch: false });
+      const prompt = buildRoutingPrompt({
+        userQuery: "list all the clients",
+        hasCollections: true,
+        conversationHistory: "",
+        availableTools: offered.map((spec) => spec.id),
+      });
+
+      expect(`${prompt.system}\n${prompt.user}`).not.toMatch(/silkode|odoo|\berp\b|\bcrm\b/i);
+    });
+  });
 });

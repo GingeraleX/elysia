@@ -6,6 +6,7 @@ import type { PresetLookup } from "../../presets/preset-resolver";
 import type { EdgePayload } from "@enviria/contracts";
 import type { ToolName } from "../../../domain/graph/tool-registry";
 import { availableToolNames } from "../../../domain/graph/tool-registry";
+import { narrowGraphToTools } from "../../../domain/graph/graph-model";
 import { isWebSearchConfigured } from "../../../infrastructure/web-search/searxng-service";
 import { plog, logWarn } from "../../../shared/pipeline-logger";
 import type { ChatTurnService } from "../chat-turn-port";
@@ -156,11 +157,13 @@ export async function routeTurn(input: RouteStageInput): Promise<RouteStageResul
   // ── Flow-view protocol: the active graph once, before any hop ─────────
   // The graph is the active preset: synthesized from the registry for
   // canonical, or the tenant's stored nodes/edges re-labelled in the
-  // reader's locale. It is emitted once, before any traversal, so the flow
-  // view can lay out every branch the router could have taken. Decision
-  // reasoning rides on the traversal edges below, never on a node
-  // description; the reasoning panel reads the `metadata.reasoning` lines.
-  const activeGraph = turnPreset.graph;
+  // reader's locale — then narrowed to the tools this turn may run, so a
+  // deployment without ERP never draws a Silkode branch the walk cannot
+  // take. It is emitted once, before any traversal, so the flow view can
+  // lay out every branch the router could have taken. Decision reasoning
+  // rides on the traversal edges below, never on a node description; the
+  // reasoning panel reads the `metadata.reasoning` lines.
+  const activeGraph = narrowGraphToTools(turnPreset.graph, availableTools);
   const activePresetId = turnPreset.presetId;
 
   // The hops this turn actually takes, collected for persistence + replay.

@@ -11,12 +11,13 @@ import { describe, it, expect } from "bun:test";
 import {
   buildAvailableGraph,
   leafNodeId,
+  narrowGraphToTools,
   rootLabel,
   toolNodeLabel,
   leafLabel,
   reasoningText,
 } from "../../src/domain/graph/graph-model";
-import { createToolRegistry } from "../../src/domain/graph/tool-registry";
+import { createToolRegistry, registeredToolNames } from "../../src/domain/graph/tool-registry";
 import { defined } from "../support/narrow";
 
 const ALL = { hasCollections: true, webSearch: true };
@@ -157,5 +158,56 @@ describe("graphModel — localization", () => {
       "Identità o saluto — nessun recupero necessario.",
     );
     expect(reasoningText("aggregateKeyword", "en")).toBe("Aggregation keyword detected.");
+  });
+});
+
+describe("graphModel.narrowGraphToTools", () => {
+  const full = buildAvailableGraph({ hasCollections: true, webSearch: true, erp: true }, "en");
+  const noErp = registeredToolNames({ hasCollections: true, webSearch: true });
+  const custom = {
+    id: "custom",
+    name: "Custom",
+    description: null,
+    instruction: null,
+    is_branch: false,
+    is_root: false,
+  };
+
+  it("drops the silkode branch when ERP is not registered", () => {
+    const g = narrowGraphToTools(full, noErp);
+
+    expect(g.nodes.silkode).toBeUndefined();
+    expect(g.nodes.silkode_text_response).toBeUndefined();
+    expect(g.edges.some(([from, to]) => from === "silkode" || to === "silkode")).toBe(false);
+    expect(g.nodes.root).toBeDefined();
+    expect(g.nodes.query).toBeDefined();
+    expect(g.nodes.query_text_response).toBeDefined();
+  });
+
+  it("keeps the graph whole when every tool is registered", () => {
+    const tools = registeredToolNames({ hasCollections: true, webSearch: true, erp: true });
+
+    expect(narrowGraphToTools(full, tools)).toEqual(full);
+  });
+
+  it("prunes a tenant node orphaned by a removed tool", () => {
+    const graph = {
+      nodes: { ...full.nodes, custom },
+      edges: [...full.edges, ["silkode", "custom"] as [string, string]],
+    };
+
+    expect(narrowGraphToTools(graph, noErp).nodes.custom).toBeUndefined();
+  });
+
+  it("keeps a tenant node under a live tool and preserves the options", () => {
+    const graph = {
+      nodes: { ...full.nodes, custom },
+      edges: [...full.edges, ["query", "custom"] as [string, string]],
+      options: { summarise: false },
+    };
+    const g = narrowGraphToTools(graph, noErp);
+
+    expect(g.nodes.custom).toBeDefined();
+    expect(g.options).toEqual({ summarise: false });
   });
 });

@@ -34,7 +34,6 @@ const TENANT_B = "tenant-b";
 const FLASH_DEFAULT = "Qwen3.5-4B-Q4_K_M.gguf";
 const BRAIN_DEFAULT = "Qwen3.5-9B-Q4_K_M.gguf";
 const FLASH_A = "Qwen3.5-0.8B-Q8_0.gguf"; // gemini-2.5-flash-lite
-const BRAIN_B = "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf"; // deepseek-r1-7b
 
 const USERS = [
   { id: "user-a", role: "MEMBER", status: "APPROVED", tenantId: TENANT_A },

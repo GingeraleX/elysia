@@ -143,6 +143,50 @@ export function localizePresetGraph(
 }
 
 /**
+ * Narrow a preset graph to the tools this turn may actually run.
+ *
+ * The canonical preset describes what the tree *may* contain; a deployment
+ * without ERP (or without collections, or SearXNG) must not draw branches the
+ * walk can never take. Tool nodes and their answer leaves go when the tool is
+ * not offered, edges touching them go with them, and a tenant node left
+ * orphaned by a removal is pruned so the picture stays reachable from the
+ * root. Anything the tenant invented under a live tool is kept, as are the
+ * graph's options.
+ */
+export function narrowGraphToTools(
+  graph: { nodes: Record<string, GraphNode>; edges: [string, string][]; options?: PresetOptions },
+  tools: readonly ToolName[],
+  registry: ToolRegistry = toolRegistry,
+): { nodes: Record<string, GraphNode>; edges: [string, string][]; options?: PresetOptions } {
+  const keep = new Set<string>(["root", ...tools]);
+  for (const tool of tools) {
+    for (const outcome of registry.spec(tool).outcomes) keep.add(outcome);
+  }
+  const nodes: Record<string, GraphNode> = {};
+  for (const [id, node] of Object.entries(graph.nodes)) {
+    const base = id.endsWith("_text_response") ? id.slice(0, -"_text_response".length) : "";
+    const owned = registry.isToolName(id) || registry.isToolName(base);
+    if (!owned || keep.has(id)) nodes[id] = node;
+  }
+  let edges = graph.edges.filter(([from, to]) => from in nodes && to in nodes);
+  const reachable = new Set<string>(["root"]);
+  const queue = ["root"];
+  for (const current of queue) {
+    for (const [from, to] of edges) {
+      if (from === current && !reachable.has(to)) {
+        reachable.add(to);
+        queue.push(to);
+      }
+    }
+  }
+  for (const id of Object.keys(nodes)) {
+    if (!reachable.has(id)) delete nodes[id];
+  }
+  edges = edges.filter(([from, to]) => reachable.has(from) && reachable.has(to));
+  return { nodes, edges, ...(graph.options ? { options: graph.options } : {}) };
+}
+
+/**
  * The complete graph the agent could traverse this turn, built before execution.
  *
  * Shape: `root → tool` for every registered tool, plus `tool → tool_text_response`
