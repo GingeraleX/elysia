@@ -9,7 +9,7 @@
 
 import type { AgentDecision } from "../../../agents/agent-service";
 import type { ErpAccess } from "../../../erp/erp-access";
-import type { ErpWriteQuery } from "../../../../domain/erp/erp-writer";
+import type { ErpWriteBatch } from "../../../../domain/erp/erp-writer";
 import type { PendingWriteRecord } from "../../../../infrastructure/weaviate/erp-pending-write";
 import type { ToolName } from "../../../../domain/graph/tool-registry";
 import type {
@@ -121,7 +121,7 @@ export interface ToolContext {
    */
   proposeErpWrite?: (input: {
     connectionId: string;
-    query: ErpWriteQuery;
+    queries: ErpWriteBatch;
     summary: string;
   }) => Promise<PendingWriteRecord>;
   service: ChatTurnService;
@@ -142,6 +142,13 @@ export interface ToolContext {
    * nothing was there".
    */
   ruleInputs?: Record<string, unknown>;
+  /**
+   * True when this hop is one branch of a parallel fan-out merged with another
+   * source. A tool that renders its own answer still contributes it verbatim:
+   * the walk joins the branches' answers in order, so each source's records
+   * are shown once, labeled by their origin, with no model prose over them.
+   */
+  fanout?: boolean;
   collectionNames: string[];
   locale: Locale;
   messages: Messages;

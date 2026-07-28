@@ -20,8 +20,10 @@ import {
   type TraversalDecider,
 } from "../../src/application/chat/pipeline/traversal-stage";
 import type { AgentDecision } from "../../src/application/agents/agent-service";
+import type { ToolRunResult } from "../../src/application/chat/pipeline/tool-run";
 import type { ToolName } from "../../src/domain/graph/tool-registry";
 import type { PresetGraph } from "../../src/domain/graph/preset-validation";
+import type { ToolFailure } from "@enviria/contracts";
 
 const node = (id: string, isBranch: boolean) => ({
   id,
@@ -295,5 +297,204 @@ describe("runTraversal — the walk", () => {
 
     expect(result.completed).toBe(false);
     expect(result.hops).toBe(0);
+  });
+});
+
+/**
+ * root → { query, silkode }, each tool → its own answer leaf.
+ *
+ * The fan-out shape: an ambiguous listing question gathers from documents and
+ * the ERP at once, so both tools hang off the root and the walk runs them in
+ * parallel rather than choosing one.
+ */
+const fanoutGraph = graphOf(
+  {
+    root: node("root", true),
+    query: node("query", true),
+    silkode: node("silkode", true),
+    query_text_response: node("query_text_response", false),
+    silkode_text_response: node("silkode_text_response", false),
+  },
+  [
+    ["root", "query"],
+    ["root", "silkode"],
+    ["query", "query_text_response"],
+    ["silkode", "silkode_text_response"],
+  ],
+);
+
+const FANOUT_TOOLS: ToolName[] = ["query", "silkode", "text_response"];
+
+/** A system-parts stub carrying the tool's name as its context. */
+const partsOf = (tool: string) => ({
+  instruction: "",
+  identity: "",
+  agent: "",
+  language: "",
+  context: `context of ${tool}`,
+  summary: "",
+  extra: "",
+  text: `context of ${tool}`,
+});
+
+/** A successful run with one record and an optional verbatim answer. */
+const okRun = (tool: ToolName, answer?: string): ToolRunResult => ({
+  completed: true,
+  envRecords: [{ id: `${tool}-1`, collection: "c", text: `${tool} record` }],
+  webResults: [],
+  webSearchError: "",
+  toolMessage: `ran ${tool}`,
+  systemParts: partsOf(tool),
+  ...(answer !== undefined ? { deterministicAnswer: answer } : {}),
+});
+
+describe("runTraversal — parallel fan-out", () => {
+  it("runs both branches and merges their records and contexts", async () => {
+    const { decide, asked } = scriptedDecider(["query"]);
+    const ran: { tool: ToolName; fanout?: boolean }[] = [];
+    const { edges, sendEdge } = edgeRecorder();
+
+    const result = await runTraversal({
+      graph: fanoutGraph,
+      rootId: "root",
+      availableTools: FANOUT_TOOLS,
+      decide,
+      runTool: async (decision, _inputs, fanout) => {
+        ran.push({ tool: decision.tool, ...(fanout ? { fanout } : {}) });
+        return okRun(decision.tool);
+      },
+      sendEdge,
+      sendThinking: noThinking,
+      fanout: { tools: ["query", "silkode"], reasoning: "a rule fired" },
+    });
+
+    // The router is never asked: the rule decided both branches.
+    expect(asked).toHaveLength(0);
+    expect(ran.map((entry) => entry.tool).sort()).toEqual(["query", "silkode"]);
+    expect(ran.every((entry) => entry.fanout === true)).toBe(true);
+    expect(result.completed).toBe(true);
+    expect(result.hops).toBe(2);
+    // The turn knows it was a fan-out: the lead-in is written over what both
+    // branches gathered.
+    expect(result.fanout).toBe(true);
+    expect(result.envRecords).toHaveLength(2);
+    expect(result.systemParts.map((parts) => parts.context).sort()).toEqual([
+      "context of query",
+      "context of silkode",
+    ]);
+    // No verbatim answer: the model writes once over both branches.
+    expect(result.deterministicAnswer).toBeUndefined();
+    expect(edges.map((edge) => `${edge.from}->${edge.to}`)).toEqual([
+      "root->query",
+      "query->query_text_response",
+      "root->silkode",
+      "silkode->silkode_text_response",
+    ]);
+    expect(edges[0]?.reset).toBe(true);
+    expect(edges.slice(1).every((edge) => edge.reset === false)).toBe(true);
+  });
+
+  it("joins the branches' own renderings into one verbatim answer, in branch order", async () => {
+    const { decide } = scriptedDecider(["query"]);
+    const docAnswer = 'Documents counter\n\n```display_payload\n{"type":"document"}\n```';
+    const erpAnswer = 'ERP counter\n\n```display_payload\n{"type":"table"}\n```';
+    const result = await runTraversal({
+      graph: fanoutGraph,
+      rootId: "root",
+      availableTools: FANOUT_TOOLS,
+      decide,
+      runTool: async (decision) =>
+        decision.tool === "silkode" ? okRun("silkode", erpAnswer) : okRun("query", docAnswer),
+      sendEdge: edgeRecorder().sendEdge,
+      sendThinking: noThinking,
+      fanout: { tools: ["query", "silkode"], reasoning: "a rule fired" },
+    });
+
+    // No model prose: each source renders itself, separated by origin.
+    expect(result.deterministicAnswer).toBe(`${docAnswer}\n\n${erpAnswer}`);
+  });
+
+  it("keeps the successful branch when the other fails, and marks the failure recovered", async () => {
+    const { decide, asked } = scriptedDecider(["query"]);
+    const failure: ToolFailure = { tool: "silkode", error: "ERP unreachable", recovered: false };
+    const result = await runTraversal({
+      graph: fanoutGraph,
+      rootId: "root",
+      availableTools: FANOUT_TOOLS,
+      decide,
+      runTool: async (decision) =>
+        decision.tool === "silkode" ? { completed: false, failure } : okRun("query"),
+      sendEdge: edgeRecorder().sendEdge,
+      sendThinking: noThinking,
+      fanout: { tools: ["query", "silkode"], reasoning: "a rule fired" },
+    });
+
+    // No retry: the router is not asked to take another road.
+    expect(asked).toHaveLength(0);
+    expect(result.completed).toBe(true);
+    expect(result.envRecords).toHaveLength(1);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]?.recovered).toBe(true);
+  });
+
+  it("answers with unrecovered failures when both branches fail", async () => {
+    const { decide } = scriptedDecider(["query"]);
+    const result = await runTraversal({
+      graph: fanoutGraph,
+      rootId: "root",
+      availableTools: FANOUT_TOOLS,
+      decide,
+      runTool: async (decision) => ({
+        completed: false,
+        failure: { tool: decision.tool, error: "down", recovered: false },
+      }),
+      sendEdge: edgeRecorder().sendEdge,
+      sendThinking: noThinking,
+      fanout: { tools: ["query", "silkode"], reasoning: "a rule fired" },
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.envRecords).toHaveLength(0);
+    expect(result.failures).toHaveLength(2);
+    expect(result.failures.every((failure) => failure.recovered === false)).toBe(true);
+  });
+
+  it("ends the turn when a branch could not run at all", async () => {
+    const { decide } = scriptedDecider(["query"]);
+    const result = await runTraversal({
+      graph: fanoutGraph,
+      rootId: "root",
+      availableTools: FANOUT_TOOLS,
+      decide,
+      runTool: async (decision) =>
+        decision.tool === "silkode" ? { completed: false } : okRun("query"),
+      sendEdge: edgeRecorder().sendEdge,
+      sendThinking: noThinking,
+      fanout: { tools: ["query", "silkode"], reasoning: "a rule fired" },
+    });
+
+    expect(result.completed).toBe(false);
+  });
+
+  it("falls back to the normal walk when fewer than two branches are offered", async () => {
+    const { decide, asked } = scriptedDecider(["query"]);
+    const { runTool, ran } = scriptedTools();
+    const result = await runTraversal({
+      graph: fanoutGraph,
+      rootId: "root",
+      // silkode is not available, so only one fan-out branch can run.
+      availableTools: ["query", "text_response"],
+      decide,
+      runTool,
+      sendEdge: edgeRecorder().sendEdge,
+      sendThinking: noThinking,
+      fanout: { tools: ["query", "silkode"], reasoning: "a rule fired" },
+    });
+
+    expect(asked).toHaveLength(1);
+    expect(ran).toEqual(["query"]);
+    expect(result.hops).toBe(1);
+    // Not a fan-out: one branch ran, so there is no lead-in to write.
+    expect(result.fanout).toBeUndefined();
   });
 });

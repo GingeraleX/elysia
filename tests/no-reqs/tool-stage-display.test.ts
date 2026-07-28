@@ -9,8 +9,9 @@ describe("displayDirective", () => {
   });
 
   it("says nothing extra for a tool that answers from its records as usual", () => {
-    // silkode writes its own deterministic answer, so the model is never asked
-    // to answer a read and needs no directive.
+    // silkode writes its own deterministic answer — alone or merged with
+    // another source — so the model is never asked to answer a read and needs
+    // no directive.
     for (const tool of [
       "query",
       "text_response",

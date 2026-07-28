@@ -98,6 +98,8 @@ export interface ToolStageInput {
    * inputs, and a tool must not be told otherwise.
    */
   ruleInputs?: Record<string, unknown>;
+  /** True when this hop is one branch of a parallel fan-out merged with another source. */
+  fanout?: boolean;
   collectionNames: string[];
   locale: Locale;
   messages: Messages;
@@ -188,6 +190,7 @@ export async function runToolStage(input: ToolStageInput): Promise<ToolStageResu
     query,
     searchQuery,
     ruleInputs,
+    fanout,
     collectionNames: collection_names,
     locale: uiLocale,
     messages: wsMsg,
@@ -229,6 +232,7 @@ export async function runToolStage(input: ToolStageInput): Promise<ToolStageResu
       recorder,
       ...(signal ? { signal } : {}),
       ...(ruleInputs ? { ruleInputs } : {}),
+      ...(fanout ? { fanout } : {}),
     });
   } catch (error) {
     // A tool that throws has failed — it has not ended the turn. The error
@@ -467,8 +471,9 @@ function contextOptions(
  * rendered, emit no payload, write a concise text-only summary.
  *
  * silkode needs none: it writes its own answer (a deterministic table fence)
- * and the model is never asked to answer a read. Every other tool answers from
- * its records as usual and gets none.
+ * and the model is never asked to answer a read — alone or merged with another
+ * source, whose own rendering is joined beside it. Every other tool answers
+ * from its records as usual and gets none.
  */
 export function displayDirective(tool: ToolName): string {
   if (tool === "retrieve_structured") {

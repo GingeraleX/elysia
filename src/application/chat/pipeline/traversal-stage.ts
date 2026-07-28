@@ -104,9 +104,14 @@ export interface TraversalStageInput {
   rules?: RuleStage;
   /**
    * The tool runner: it runs the tool the router chose — or the tool a rule
-   * decided, with the inputs that rule gave it.
+   * decided, with the inputs that rule gave it. The third argument marks one
+   * branch of a parallel fan-out.
    */
-  runTool: (decision: AgentDecision, inputs?: Record<string, unknown>) => Promise<ToolRunResult>;
+  runTool: (
+    decision: AgentDecision,
+    inputs?: Record<string, unknown>,
+    fanout?: boolean,
+  ) => Promise<ToolRunResult>;
   /** Emit one hop. */
   sendEdge: (from: string, to: string, reasoning: string, resetTree: boolean) => void;
   /** Emit a system trace line for the reasoning panel. */
@@ -128,6 +133,18 @@ export interface TraversalStageInput {
    * lands: the hop finishes, and the walk does not start another.
    */
   signal?: AbortSignal;
+  /**
+   * A parallel fan-out the turn opens with, when a rule decided one.
+   *
+   * An ambiguous listing question gathers from several sources at once — the
+   * documents and the ERP — instead of choosing one. The tools are run in
+   * parallel from the root, their records merged, and each branch's own
+   * rendering joined into one verbatim answer, separated by origin. The
+   * reasoning is already resolved for the reader, since the walk holds no
+   * locale. When fewer than two of the named tools are offered, the walk falls
+   * through to its ordinary sequential path.
+   */
+  fanout?: { tools: readonly ToolName[]; reasoning: string };
 }
 
 export interface TraversalStageResult {
@@ -151,8 +168,9 @@ export interface TraversalStageResult {
   webSearchError: string;
   /**
    * An answer a tool wrote itself, to stream verbatim instead of asking the
-   * model. The last tool that produced one wins, as with toolMessage. Absent
-   * when the model writes the answer from the records the walk gathered.
+   * model. The last tool that produced one wins, as with toolMessage; a
+   * fan-out joins its branches' answers in branch order. Absent when the
+   * model writes the answer from the records the walk gathered.
    */
   deterministicAnswer?: string;
   /** How many tools the turn ran. */
@@ -173,6 +191,15 @@ export interface TraversalStageResult {
    * and a turn with none says nothing about one.
    */
   failures: ToolFailure[];
+  /**
+   * True when the turn ran a parallel fan-out: several sources at once, each
+   * rendering its own records.
+   *
+   * Absent on an ordinary walk. The answer stage reads it to know that the
+   * answer is made of several sources and that a lead-in over them is worth
+   * writing.
+   */
+  fanout?: true;
 }
 
 /**
@@ -210,6 +237,7 @@ export async function runTraversal(input: TraversalStageInput): Promise<Traversa
     budget = HOP_BUDGET,
     retryBudget = RETRY_BUDGET,
     signal,
+    fanout,
   } = input;
 
   // The walk starts at the graph's own root unless it is told otherwise, and
@@ -272,6 +300,105 @@ export async function runTraversal(input: TraversalStageInput): Promise<Traversa
       node = to;
     }
   };
+
+  // A fan-out opens the turn by running several sources at once. The branches
+  // are the named tools the root actually offers and this deployment can run;
+  // with fewer than two there is nothing to merge, so the ordinary walk takes
+  // over (the routing gate has already decided a single-source listing).
+  const rootOptions = optionsAt(graph, start).filter((option) =>
+    availableTools.includes(option.tool),
+  );
+  const branches = fanout
+    ? fanout.tools
+        .map((tool) => rootOptions.find((option) => option.tool === tool))
+        .filter((option): option is TraversalOption => option !== undefined)
+    : [];
+
+  if (fanout && branches.length >= 2) {
+    reasoning = fanout.reasoning;
+    sendThinking(reasoning, "decision");
+    // Every branch is a path of the graph: root → tool → its answer leaf. The
+    // first edge of the turn resets the flow view, the rest extend it.
+    for (const branch of branches) {
+      emitPath(start, branch.path, reasoning);
+      emitPath(branch.tool, answerPathAt(graph, branch.tool), reasoning);
+    }
+
+    const runs = await Promise.all(
+      branches.map((branch) =>
+        runTool({ tool: branch.tool, reasoning: "", fallback: false }, undefined, true),
+      ),
+    );
+
+    const answers: string[] = [];
+    let succeeded = 0;
+    let hardStop = false;
+    runs.forEach((run, index) => {
+      const branch = branches[index];
+      if (!branch) return;
+      if (!run.completed) {
+        // A branch that ran and failed is isolated: the other branches still
+        // answer. A branch that could not run at all ends the turn.
+        if (run.failure) failures.push({ ...run.failure });
+        else hardStop = true;
+        return;
+      }
+      succeeded += 1;
+      if (decision === null) {
+        decision = { tool: branch.tool, reasoning, fallback: false };
+        const leaf = answerPathAt(graph, branch.tool);
+        answeredNodeId = leaf[leaf.length - 1] ?? branch.tool;
+      }
+      toolMessage = run.toolMessage;
+      systemParts.push(run.systemParts);
+      envRecords.push(...run.envRecords);
+      webResults.push(...run.webResults);
+      if (run.webSearchError) webSearchError = run.webSearchError;
+      if (run.deterministicAnswer !== undefined) answers.push(run.deterministicAnswer);
+    });
+
+    // A failure the turn got past — because another branch answered — is
+    // recovered; one where every branch failed is not.
+    for (const failure of failures) failure.recovered = succeeded > 0;
+    hops = branches.length;
+
+    if (hardStop) {
+      return {
+        completed: false,
+        decision: decision ?? ANSWER_ONLY,
+        reasoning,
+        answeredNodeId: null,
+        toolMessage,
+        systemParts,
+        envRecords,
+        webResults,
+        webSearchError,
+        hops,
+        budgetHit,
+        failures,
+        fanout: true,
+      };
+    }
+
+    return {
+      completed: true,
+      decision: decision ?? ANSWER_ONLY,
+      reasoning,
+      answeredNodeId,
+      toolMessage,
+      systemParts,
+      envRecords,
+      webResults,
+      webSearchError,
+      // Each branch renders its own records; the joined answer streams
+      // verbatim, so every source appears once, labeled by its origin.
+      ...(answers.length > 0 ? { deterministicAnswer: answers.join("\n\n") } : {}),
+      hops,
+      budgetHit,
+      failures,
+      fanout: true,
+    };
+  }
 
   while (true) {
     // A cancelled turn does not start another hop. What the walk already found

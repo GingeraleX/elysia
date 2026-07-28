@@ -177,6 +177,15 @@ export function stubModel(
  */
 const ROUTING_MARKER = "You are a routing agent for an AI assistant.";
 
+/**
+ * The sentence the fan-out prose writer's prompt opens with.
+ *
+ * Like the routing marker, it tells one call apart from another without
+ * counting calls: the writer is the only one asked for a lead-in over what a
+ * fan-out gathered.
+ */
+const FANOUT_PROSE_MARKER = "You are reading what a search gathered";
+
 /** The prompt of a request body: the messages it carries, as one text. */
 function promptOf(body: string): string {
   try {
@@ -206,6 +215,7 @@ export function routingOfferedTools(prompt: string): string[] {
 export function stubRouter(
   pieces: string[],
   choose: (offered: string[], hop: number) => { tool: string; reasoning?: string },
+  options: { prose?: string } = {},
 ): {
   urls: string[];
   bodies: string[];
@@ -232,6 +242,12 @@ export function stubRouter(
     }
     const prompt = promptOf(body);
     if (!prompt.includes(ROUTING_MARKER)) {
+      // The fan-out writer asks for one JSON field, like the router.
+      if (options.prose !== undefined && prompt.includes(FANOUT_PROSE_MARKER)) {
+        return Response.json({
+          choices: [{ message: { content: JSON.stringify({ prose: options.prose }) } }],
+        });
+      }
       return Response.json({ choices: [{ message: { content: "{}" } }] });
     }
     const offered = routingOfferedTools(prompt);

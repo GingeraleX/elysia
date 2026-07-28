@@ -49,6 +49,7 @@ import { runToolStage, traceRetrieval } from "./pipeline/tool-stage";
 import type { QueryEmbedder, ToolContext, ToolDispatch } from "./pipeline/tool-stage";
 import { streamAnswer } from "./pipeline/answer-stage";
 import { summariseRecords } from "./pipeline/summarise-stage";
+import { synthesiseFanoutProse } from "./pipeline/fanout-prose";
 import { erpReadFailureAnswer, failureSection } from "./pipeline/tool-failure";
 import { feedbackReplaySection } from "./pipeline/feedback-replay";
 import { pendingWriteSection } from "./pipeline/pending-write-section";
@@ -56,6 +57,8 @@ import { decidedWriteSection, DECIDED_WRITE_SECTION_LIMIT } from "./pipeline/dec
 import type { CallerScope } from "../tenancy/caller-scope";
 import { resolveErpAccess, type ErpReaderFactory } from "../erp/erp-access";
 import type { ErpProposePort } from "../erp/erp-approval-service";
+import { fanoutErpSources } from "../../domain/erp/erp-intent";
+import { reasoningText } from "../../domain/graph/graph-model";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -339,6 +342,7 @@ export async function runChatTurn({
             access: erp,
             ...input,
             conversationId: conversation_id,
+            queryId: query_id,
           })
       : undefined;
   const settingsWithMode = turnSettings(rawSettings, chatConfig?.settings, effectiveMode);
@@ -477,6 +481,15 @@ export async function runChatTurn({
   // The tenant's budget, armed for the walk alone: the answer that follows it
   // keeps its own first-byte and idle policy.
   const budget = armTraversalBudget(treeTimeoutMs, signal);
+  // An ambiguous listing question gathers from documents and the ERP at once,
+  // but only when both sources are configured: with no ERP the turn reads
+  // documents alone, with no collections it reads the ERP alone. The gate
+  // returns null in either case, and the ordinary walk (with its routing rule)
+  // takes over.
+  const fanoutTools = fanoutErpSources(query, {
+    erpAvailable: erp !== undefined,
+    hasCollections: collection_names.length > 0,
+  });
   let traversal: Awaited<ReturnType<typeof runTraversal>>;
   try {
     traversal = await runTraversal({
@@ -499,13 +512,16 @@ export async function runChatTurn({
           ? { thinking: { summaryEndpoint: baseEp } }
           : {}),
       }),
-      runTool: (decision, ruleInputs) =>
+      runTool: (decision, ruleInputs, fanout) =>
         runToolStage({
           service: weaviateService,
           decision,
           // The rule's inputs reach the tool as they were written: a rule that
           // says what its hop is looking for says so in the tool's own context.
           ...(ruleInputs ? { ruleInputs } : {}),
+          // A parallel fan-out branch contributes its answer as a suffix the
+          // model's prose is followed by, rather than streaming it verbatim.
+          ...(fanout ? { fanout } : {}),
           emit: send,
           sendThinking,
           userId: user_id,
@@ -547,6 +563,12 @@ export async function runChatTurn({
       // A caller that states the turn's bound states it here; the walk's own
       // budget is the default.
       ...(hopBudget === undefined ? {} : { budget: hopBudget }),
+      // The parallel fan-out, when the gate decided one: the walk runs both
+      // sources from the root and merges them, with the rule's reason resolved
+      // for the reader (the walk holds no locale).
+      ...(fanoutTools
+        ? { fanout: { tools: fanoutTools, reasoning: reasoningText("ruleFired", uiLocale) } }
+        : {}),
     });
   } finally {
     budget.dispose();
@@ -582,6 +604,42 @@ export async function runChatTurn({
     traversal.failures,
     wsMsg,
   );
+  // A fan-out shows each source in its own rendering, and nothing else: the
+  // reader gets two counters and two tables and has to read them. The lead-in
+  // says what the two together amount to, written over the records both
+  // branches gathered. A turn that cannot be given one keeps its renderings.
+  const fanoutProse =
+    traversal.fanout === true && deterministicAnswer !== undefined
+      ? await synthesiseFanoutProse({
+          endpoint: baseEp,
+          records: envRecords,
+          question: query,
+          locale: uiLocale,
+          recorder,
+          signal,
+        })
+      : { prose: "", called: false, failed: false };
+  if (fanoutProse.called) {
+    plog("FANOUT_PROSE_WRITTEN", { query_id, chars: fanoutProse.prose.length });
+  }
+  // A turn that could not be given its lead-in says so above its renderings:
+  // the records are still there, and the reader is told that what they are
+  // looking at is not the reading the question asked for. A branch the model
+  // could not reach at all is the same fault and carries the same notice.
+  const modelFailed =
+    fanoutProse.failed ||
+    traversal.failures.some((failure) => failure.error === wsMsg.chat.modelBusy);
+  const notice = modelFailed ? wsMsg.chat.modelBusy : "";
+  // A deterministic answer that already carries the notice has told the
+  // reader; the notice is not said twice.
+  const alreadyTold =
+    deterministicAnswer !== undefined && deterministicAnswer.includes(wsMsg.chat.modelBusy);
+  const streamedAnswer =
+    deterministicAnswer === undefined
+      ? undefined
+      : [alreadyTold ? "" : notice, fanoutProse.prose, deterministicAnswer]
+          .filter((part) => part !== "")
+          .join("\n\n");
   // The prompt the tools contributed, written once over every context.
   const systemParts = composeSystemMessage(traversal.systemParts);
 
@@ -654,7 +712,7 @@ export async function runChatTurn({
     messages: wsMsg,
     envRecords,
     // A tool that wrote its own answer: stream it verbatim, no answer model.
-    ...(deterministicAnswer !== undefined ? { deterministicAnswer } : {}),
+    ...(streamedAnswer !== undefined ? { deterministicAnswer: streamedAnswer } : {}),
     streamIdleTimeoutMs,
     signal,
     recorder,
