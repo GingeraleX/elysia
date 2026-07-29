@@ -1,4 +1,6 @@
 import { recordContent, recordTitle } from "../../../domain/brain/environment-context";
+import { chartFieldsOf } from "../../../domain/display/chart-fields";
+import type { Messages } from "../../../domain/locales/types";
 import type {
   AggregateMetricValue,
   CollectionAggregation,
@@ -7,77 +9,163 @@ import { chunkSpansOf } from "../../../domain/retrieval/parent-documents";
 import type { ThreadMessage } from "../../../domain/retrieval/thread-messages";
 import { asText } from "../../../shared/text";
 
-export function tryBuildBarChart(
-  items: unknown[],
-  collectionName: string,
-  query: string,
-): {
+/** The chart a set of records can be drawn as. */
+export interface BarChart {
   title: string;
   description: string;
   x_axis_label: string;
   y_axis_label: string;
   data: { x_labels: (string | number)[]; y_values: { [k: string]: number[] } };
-} | null {
+}
+
+/** The chart a set of records is drawn as, as the payload the answer carries. */
+export interface ChartPayload {
+  type: "bar_chart";
+  objects: Record<string, unknown>[];
+  metadata: {
+    collection_name: string;
+    query_text: string;
+    return_type: string;
+    output_type: string;
+  };
+}
+
+/**
+ * The chart these records can be drawn as, or null when they cannot support
+ * one.
+ *
+ * The fields are chosen by `chartFieldsOf`, which reads them the way a reader
+ * would name them — so a chart of live business records is "the amount, by the
+ * quote's name", not "the row id, by whatever string came first".
+ *
+ * The sentence under the title is written in the reader's language: the chart
+ * is persisted with the turn, so its wording is stored in the language it was
+ * drawn in.
+ */
+export function tryBuildBarChart(
+  items: unknown[],
+  collectionName: string,
+  query: string,
+  messages: Messages,
+): BarChart | null {
   if (!items || items.length === 0) return null;
 
-  const SKIP = new Set(["uuid", "_REF_ID", "ELYSIA_SUMMARY", "chunk_spans", "raw_details"]);
-  const sample = items[0] as Record<string, unknown>;
-  const keys = Object.keys(sample).filter((k) => !SKIP.has(k) && !k.startsWith("_"));
+  const records = items as Record<string, unknown>[];
+  const fields = chartFieldsOf(records);
+  if (fields === null) return null;
+  const { labelKey, valueKey } = fields;
 
-  // Find numeric fields (values that parse as finite numbers)
-  const numericKeys = keys.filter((k) => {
-    const v = sample[k];
-    return typeof v === "number" && isFinite(v as number);
-  });
-
-  // Find short string label fields (categorical, not long-form text)
-  const labelKeys = keys.filter((k) => {
-    const v = sample[k];
-    return typeof v === "string" && (v as string).length <= 60 && (v as string).length > 0;
-  });
-
-  // The first candidates are read once and checked: the index types are
-  // `string | undefined`, and only a present key can name a column.
-  const [labelKey] = labelKeys;
-  const [valueKey] = numericKeys;
-
-  // Strategy 1: label + numeric → scatter/bar of value per label
-  if (labelKey !== undefined && valueKey !== undefined) {
-    const slice = (items as Record<string, unknown>[]).slice(0, 20);
-    const x_labels = slice.map((i) => String(i[labelKey] ?? ""));
+  // Strategy 1: label + numeric → a bar per label, as high as the measure.
+  if (valueKey !== null) {
+    const slice = records.slice(0, 20);
+    const x_labels = slice.map((record) => String(record[labelKey] ?? ""));
     const y_values: { [k: string]: number[] } = {};
-    y_values[valueKey] = slice.map((i) => Number(i[valueKey] ?? 0));
+    y_values[valueKey] = slice.map((record) => Number(record[valueKey] ?? 0));
     return {
       title: query.slice(0, 60),
-      description: `${valueKey} by ${labelKey} from ${collectionName}`,
+      description: chartDescription(messages.chart.measureByLabel, {
+        value: valueKey,
+        label: labelKey,
+        collection: collectionName,
+      }),
       x_axis_label: labelKey,
       y_axis_label: valueKey,
       data: { x_labels, y_values },
     };
   }
 
-  // Strategy 2: count by a categorical label field
-  if (labelKey !== undefined) {
-    const counts: Record<string, number> = {};
-    for (const item of items as Record<string, unknown>[]) {
-      const val = String(item[labelKey] ?? "unknown");
-      counts[val] = (counts[val] ?? 0) + 1;
-    }
-    const sorted = Object.entries(counts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 15);
-    const x_labels = sorted.map(([k]) => k);
-    const y_values: { [k: string]: number[] } = { count: sorted.map(([, v]) => v) };
-    return {
-      title: query.slice(0, 60),
-      description: `Count by ${labelKey} from ${collectionName}`,
-      x_axis_label: labelKey,
-      y_axis_label: "count",
-      data: { x_labels, y_values },
-    };
+  // Strategy 2: count by a categorical label field.
+  const counts: Record<string, number> = {};
+  for (const record of records) {
+    const value = String(record[labelKey] ?? "unknown");
+    counts[value] = (counts[value] ?? 0) + 1;
   }
+  const sorted = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 15);
+  const x_labels = sorted.map(([value]) => value);
+  const y_values: { [k: string]: number[] } = { count: sorted.map(([, count]) => count) };
+  return {
+    title: query.slice(0, 60),
+    description: chartDescription(messages.chart.countByLabel, {
+      value: "count",
+      label: labelKey,
+      collection: collectionName,
+    }),
+    x_axis_label: labelKey,
+    y_axis_label: "count",
+    data: { x_labels, y_values },
+  };
+}
 
-  return null;
+/** The chart's sentence, with the chart's own fields filled into it. */
+function chartDescription(
+  template: string,
+  fields: { value: string; label: string; collection: string },
+): string {
+  return template
+    .replace("{value}", fields.value)
+    .replace("{label}", fields.label)
+    .replace("{collection}", fields.collection);
+}
+
+/**
+ * The durable fence a deterministic answer renders its records in.
+ *
+ * The same ```display_payload``` block the answer model would emit, written by
+ * the tool instead: it is persisted with the turn and re-parsed on reload, and
+ * the origin named in the metadata keeps separated sources labeled.
+ */
+export function displayPayloadFence(
+  type: string,
+  objects: Record<string, unknown>[],
+  origin: { collection_name: string; query_text: string },
+  metadata?: { return_type?: string; output_type?: string },
+): string {
+  const payload = {
+    type,
+    objects,
+    metadata: {
+      ...origin,
+      return_type: metadata?.return_type ?? "objects",
+      output_type: metadata?.output_type ?? "original",
+    },
+  };
+  return `\`\`\`display_payload\n${JSON.stringify(payload)}\n\`\`\``;
+}
+
+/**
+ * The chart these records are drawn as, as the payload the reader's answer
+ * carries it in.
+ *
+ * `null` when the records cannot support a chart: the caller shows the rows
+ * instead, because a reader who asked for a picture of the data is better
+ * served by the data than by a picture of nothing.
+ */
+export function chartPayload(
+  records: readonly Record<string, unknown>[],
+  origin: { collection_name: string; query_text: string },
+  messages: Messages,
+): ChartPayload | null {
+  const chart = tryBuildBarChart([...records], origin.collection_name, origin.query_text, messages);
+  if (!chart) return null;
+  return {
+    type: "bar_chart",
+    objects: [chart as unknown as Record<string, unknown>],
+    metadata: {
+      ...origin,
+      return_type: "visualization",
+      output_type: "chart",
+    },
+  };
+}
+
+/** The chart payload in the fence the answer carries it in. */
+export function chartPayloadFence(payload: ChartPayload): string {
+  return displayPayloadFence(payload.type, payload.objects, payload.metadata, {
+    return_type: payload.metadata.return_type,
+    output_type: payload.metadata.output_type,
+  });
 }
 
 /**
