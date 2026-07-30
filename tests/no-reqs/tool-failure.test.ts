@@ -100,4 +100,10 @@ describe("erpReadFailureAnswer", () => {
   it("says nothing extra for a turn where nothing failed", () => {
     expect(erpReadFailureAnswer(undefined, 0, [], messages)).toBeUndefined();
   });
+
+  it("says the plain busy notice when the model could not be reached", () => {
+    expect(
+      erpReadFailureAnswer(undefined, 0, [failed("silkode", messages.chat.modelBusy)], messages),
+    ).toBe(messages.chat.modelBusy);
+  });
 });

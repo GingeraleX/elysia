@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { createSilkodeTool } from "../../src/application/chat/pipeline/tools/silkode";
 import type { ToolContext } from "../../src/application/chat/pipeline/tools/tool-contract";
 import type { ErpAccess } from "../../src/application/erp/erp-access";
-import type { ErpWriteQuery } from "../../src/domain/erp/erp-writer";
+import type { ErpWriteBatch } from "../../src/domain/erp/erp-writer";
 import type { PendingWriteRecord } from "../../src/infrastructure/weaviate/erp-pending-write";
 import { formatEnvironmentContext } from "../../src/domain/brain/environment-context";
 import { recordDigest } from "../../src/domain/brain/record-digest";
@@ -298,9 +298,8 @@ describe("Silkode read-only tool", () => {
     "retains a reported primary value of %s and source record identity",
     async (primaryValue) => {
       const queries: ErpReadQuery[] = [];
-      let call = 0;
-      const tool = createSilkodeTool(async () =>
-        ++call === 1
+      const tool = createSilkodeTool(async (prompt) =>
+        prompt.includes("Catalog:")
           ? { connectionId: "demo", model: "crm.lead" }
           : {
               model: "crm.lead",
@@ -384,14 +383,58 @@ describe("Silkode read-only tool", () => {
     expect(outcome.deterministicAnswer).toBe(outcome.toolMessage);
     expect(outcome.deterministicAnswer).not.toContain("display_payload");
   });
+
+  it("keeps its verbatim answer when merged with documents", async () => {
+    const record = { id: 7, name: "Solar order", amount_total: 9876.54 };
+    const tool = createSilkodeTool(readAuthor());
+    const outcome = await tool({
+      ...context(),
+      fanout: true,
+      erp: readAccess({ records: [record] }),
+    });
+    // The merged turn streams each branch's rendering verbatim: the ERP
+    // counter and table are its own answer, joined beside the documents'.
+    const answer = outcome.deterministicAnswer ?? "";
+    expect(answer.startsWith(outcome.toolMessage)).toBe(true);
+    expect(answer.split("```display_payload").length - 1).toBe(1);
+    expect(outcome.envRecords).toHaveLength(1);
+  });
+});
+
+describe("Silkode analytical read", () => {
+  it("hands the records to the answer model instead of a deterministic table", async () => {
+    const record = { id: 7, name: "Solar order", amount_total: 9876.54 };
+    const tool = createSilkodeTool(readAuthor());
+    const outcome = await tool({
+      ...context(),
+      query: "how many orders this month",
+      searchQuery: "how many orders this month",
+      erp: readAccess({ records: [record] }),
+    });
+    // The rows are evidence for a prose answer, not the answer itself: no
+    // deterministic fence, so the turn's answer model reasons over them.
+    expect(outcome.envRecords).toHaveLength(1);
+    expect(outcome.toolMessage).toContain("1");
+    expect(outcome.deterministicAnswer).toBeUndefined();
+  });
+
+  it("still renders a plain listing deterministically", async () => {
+    const record = { id: 7, name: "Solar order", amount_total: 9876.54 };
+    const tool = createSilkodeTool(readAuthor());
+    const outcome = await tool({
+      ...context(),
+      query: "list the orders",
+      searchQuery: "list the orders",
+      erp: readAccess({ records: [record] }),
+    });
+    expect(outcome.deterministicAnswer).toContain("display_payload");
+  });
 });
 
 describe("Silkode write proposal", () => {
-  const writeQuery: ErpWriteQuery = {
-    method: "create",
-    model: "crm.lead",
-    vals: { name: "Acme" },
-  };
+  const writeBatch: ErpWriteBatch = [
+    { method: "create", model: "crm.lead", records: [{ name: "Acme" }] },
+  ];
 
   function writeErp(reads: string[], writes: string[]): ErpAccess {
     return {
@@ -427,7 +470,7 @@ describe("Silkode write proposal", () => {
       : {
           method: "create",
           model: "crm.lead",
-          vals: { name: "Acme" },
+          records: [{ name: "Acme" }],
           summary: "Create lead Acme",
         };
 
@@ -438,7 +481,7 @@ describe("Silkode write proposal", () => {
     connection_id: "demo",
     model: "crm.lead",
     method: "create",
-    payload: JSON.stringify(writeQuery),
+    payload: JSON.stringify(writeBatch),
     summary: "Create crm.lead 'Acme'",
     status: "pending",
     result: null,
@@ -446,6 +489,7 @@ describe("Silkode write proposal", () => {
     records: null,
     undo_of: null,
     conversation_id: null,
+    query_id: null,
     created_at: "2026-11-15T00:00:00.000Z",
     expires_at: "2026-11-16T00:00:00.000Z",
     decided_at: null,
@@ -454,11 +498,13 @@ describe("Silkode write proposal", () => {
   it("stages the write for approval, executing and reading nothing", async () => {
     const reads: string[] = [];
     const writes: string[] = [];
-    const proposed: { connectionId: string; query: ErpWriteQuery; summary: string }[] = [];
+    const proposed: { connectionId: string; queries: ErpWriteBatch; summary: string }[] = [];
     const frames: Record<string, unknown>[] = [];
     const tool = createSilkodeTool(author);
     const outcome = await tool({
       ...context(),
+      query: "Add a lead called Acme",
+      searchQuery: "Add a lead called Acme",
       emit: (frame) => {
         frames.push(frame as Record<string, unknown>);
       },
@@ -470,7 +516,7 @@ describe("Silkode write proposal", () => {
     });
 
     expect(proposed).toEqual([
-      { connectionId: "demo", query: writeQuery, summary: "Create crm.lead 'Acme'" },
+      { connectionId: "demo", queries: writeBatch, summary: "Create crm.lead 'Acme'" },
     ]);
     expect(reads).toEqual([]);
     expect(writes).toEqual([]);
@@ -491,10 +537,12 @@ describe("Silkode write proposal", () => {
   it.each(["en", "it"] as const)(
     "announces the staged write deterministically in %s, executing nothing",
     async (locale) => {
-      const proposed: { connectionId: string; query: ErpWriteQuery; summary: string }[] = [];
+      const proposed: { connectionId: string; queries: ErpWriteBatch; summary: string }[] = [];
       const tool = createSilkodeTool(author);
       const outcome = await tool({
         ...context(),
+        query: "Add a lead called Acme",
+        searchQuery: "Add a lead called Acme",
         locale,
         messages: getMessages(locale),
         erp: writeErp([], []),
@@ -517,9 +565,14 @@ describe("Silkode write proposal", () => {
     const reads: string[] = [];
     const writes: string[] = [];
     const tool = createSilkodeTool(author);
-    await expect(tool({ ...context(), erp: writeErp(reads, writes) })).rejects.toThrow(
-      "approved account",
-    );
+    await expect(
+      tool({
+        ...context(),
+        query: "Add a lead called Acme",
+        searchQuery: "Add a lead called Acme",
+        erp: writeErp(reads, writes),
+      }),
+    ).rejects.toThrow("approved account");
     expect(reads).toEqual([]);
     expect(writes).toEqual([]);
   });
@@ -561,17 +614,17 @@ describe("Silkode invalid read repair", () => {
       prompts.push(prompt);
       if (prompt.includes("Catalog:"))
         return { connectionId: "demo", model: "crm.lead", action: "read" };
-      if (prompts.length === 2)
+      if (prompt.includes(rejection))
         return {
           model: "crm.lead",
           method: "search_read",
-          domain: [["stage_id.won_status", "=", "open"]],
+          domain: [["active", "=", true]],
           fields: ["id", "name"],
         };
       return {
         model: "crm.lead",
         method: "search_read",
-        domain: [["active", "=", true]],
+        domain: [["stage_id.won_status", "=", "open"]],
         fields: ["id", "name"],
       };
     };
@@ -583,9 +636,9 @@ describe("Silkode invalid read repair", () => {
     const tool = createSilkodeTool(repairAuthor(prompts));
     const outcome = await tool({ ...context(), erp: repairAccess(reads, false) });
 
-    expect(prompts).toHaveLength(3);
-    expect(prompts[2]).toContain(rejection);
-    expect(prompts[2]).toContain("corrected");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(rejection);
+    expect(prompts[1]).toContain("corrected");
     expect(reads).toHaveLength(2);
     expect(reads[1]?.domain).toEqual([["active", "=", true]]);
     expect(outcome.envRecords).toHaveLength(1);
@@ -605,17 +658,17 @@ describe("Silkode invalid read repair", () => {
       getMessages("en").chat.erpErrors.access_denied,
     );
     expect(reads).toHaveLength(1);
-    expect(prompts).toHaveLength(2);
+    expect(prompts).toHaveLength(1);
   });
 
   it("gives up after one repair when the corrected query is still invalid", async () => {
     const reads: ErpReadQuery[] = [];
     const prompts: string[] = [];
     const tool = createSilkodeTool(repairAuthor(prompts));
-    await expect(
-      tool({ ...context(), erp: repairAccess(reads, true) }),
-    ).rejects.toThrow(getMessages("en").chat.erpErrors.invalid_query);
+    await expect(tool({ ...context(), erp: repairAccess(reads, true) })).rejects.toThrow(
+      getMessages("en").chat.erpErrors.invalid_query,
+    );
     expect(reads).toHaveLength(2);
-    expect(prompts).toHaveLength(3);
+    expect(prompts).toHaveLength(2);
   });
 });

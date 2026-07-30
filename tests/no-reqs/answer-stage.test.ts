@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { runChatTurn } from "../../src/application/chat/chat-turn";
+import { streamAnswer } from "../../src/application/chat/pipeline/answer-stage";
+import { getMessages } from "../../src/domain/locales";
 import { TurnStopped } from "../../src/application/chat/turn-stop";
 import {
   chunkText,
@@ -303,4 +305,33 @@ it("ends a stop with no answer as a stopped card, not a timeout error", async ()
   expect(rec.types()).toContain("completed");
   expect(rec.types()).not.toContain("error");
   expect(rec.types()).not.toContain("text/end");
+});
+
+it("streams a deterministic answer verbatim, with the failure note after it", async () => {
+  const rec = frameRecorder();
+  const result = await streamAnswer({
+    emit: rec.send,
+    userId: "u",
+    conversationId: "c",
+    queryId: "q",
+    query: "list the quotations",
+    systemMessage: "sys",
+    conversationHistory: [],
+    locale: "en",
+    decision: { tool: "silkode", reasoning: "", fallback: false },
+    complexEndpoint: { url: "http://x", apiKey: "k", model: "m", provider: "openai" },
+    messages: getMessages("en"),
+    envRecords: [],
+    deterministicAnswer: 'Counter\n\n```display_payload\n{"type":"table"}\n```',
+    failures: [{ tool: "query", error: "search down", recovered: true }],
+  });
+
+  expect(result.completed).toBe(true);
+  const text = answerChunks(rec).map(chunkText).join("");
+  const fenceAt = text.indexOf("display_payload");
+  const noteAt = text.indexOf("⚠️");
+  expect(fenceAt).toBeGreaterThanOrEqual(0);
+  // The rendering stands alone; the failure banner comes last.
+  expect(noteAt).toBeGreaterThan(fenceAt);
+  if (result.completed) expect(result.fullResponse).toContain("display_payload");
 });

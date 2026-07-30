@@ -1,10 +1,18 @@
 import { authorErpReadQuery, planErpAction, type ErpQueryAuthor } from "../../../erp/erp-query";
+import { isErpAnalytical } from "../../../../domain/erp/erp-intent";
+import { asksForChart } from "../../../../domain/display/chart-request";
 import { erpErrorText } from "../../../erp/erp-error-message";
 import { SafeErpError } from "../../../../domain/erp/erp-error";
 import type { ErpReadResult } from "../../../../domain/erp/erp-reader";
 import { erpWriteSummary } from "../../../../domain/erp/erp-summary";
-import { callModel, type JsonCallOptions, type JsonCallResult } from "../../../llm/call-model";
+import {
+  callModel,
+  ModelCallError,
+  type JsonCallOptions,
+  type JsonCallResult,
+} from "../../../llm/call-model";
 import { answerText, jsonObject } from "../../../llm/model-answer";
+import { chartPayload, chartPayloadFence, displayPayloadFence } from "../payload-builders";
 import { nothing, type ToolHandler } from "./tool-contract";
 import type { ModelEndpoint } from "../../../../domain/inference/model-registry";
 import type { TraceRecorder } from "../../../../domain/trace";
@@ -50,7 +58,7 @@ export function createSilkodeTool(
   author?: ErpQueryAuthor,
   call: SilkodeModelCall = callModel,
 ): ToolHandler {
-  return async (ctx) => {
+  const handler: ToolHandler = async (ctx) => {
     if (!ctx.erp) throw new Error("No permitted Silkode access is configured for this account.");
     const erp = ctx.erp;
     const emitStatus = (text: string) =>
@@ -76,9 +84,24 @@ export function createSilkodeTool(
     };
     const authorFn =
       author ?? createSilkodeAuthor(ctx.baseEndpoint, call, ctx.recorder, ctx.signal);
-    const plan = await adapter(() => planErpAction(erp, ctx.searchQuery, authorFn, ctx.signal));
+    // A model that could not be reached is not a Silkode fault: the reader is
+    // told, in their own language, that the model is busy, and the walk takes
+    // another road instead of dying on a transport's words. The cause stays on
+    // the error, so the trace keeps the reason the call failed.
+    const modelOrBusy = async <T>(work: () => Promise<T>): Promise<T> => {
+      try {
+        return await work();
+      } catch (error) {
+        if (error instanceof ModelCallError) {
+          throw new Error(ctx.messages.chat.modelBusy, { cause: error });
+        }
+        throw error;
+      }
+    };
+    const plan = await modelOrBusy(() =>
+      adapter(() => planErpAction(erp, ctx.searchQuery, authorFn, ctx.signal)),
+    );
     ctx.signal?.throwIfAborted();
-
     // An operation Silkode does not offer is not an error. The model also
     // mis-flags a restricted read as unsupported, so the refusal explains the
     // enabled-model restriction generally rather than naming only delete/send/
@@ -98,19 +121,30 @@ export function createSilkodeTool(
       return { ...nothing(), toolMessage: refusal, deterministicAnswer: refusal };
     }
 
+    // A create is missing a required link the question did not name (or named
+    // ambiguously). Nothing is staged: ask for the value in the reader's
+    // language, deterministically, so no doomed proposal reaches the card.
+    if (plan.kind === "needs_input") {
+      const labels = plan.fields.map((field) => field.label).join(", ");
+      const answer = ctx.messages.chat.erpNeedsInput.replace("{fields}", labels);
+      return { ...nothing(), toolMessage: answer, deterministicAnswer: answer };
+    }
+
     // A write is staged for a human decision, never executed here. The model
     // cannot reach the approval endpoint, so proposing is the most it can do.
     if (plan.kind === "write") {
       if (!ctx.proposeErpWrite)
         throw new Error("Silkode writes require an approved account to propose them.");
+      const query = plan.queries[0];
+      if (!query) throw new Error("The ERP write query was not valid.");
       emitStatus(ctx.messages.chat.statusProposingErp);
       const proposal = await ctx.proposeErpWrite({
         connectionId: plan.connection.id,
-        query: plan.query,
-        summary: erpWriteSummary(plan.query, ctx.messages),
+        queries: plan.queries,
+        summary: erpWriteSummary(query, ctx.messages),
       });
       const toolMessage = ctx.messages.chat.reasoningErpWrite
-        .replace("{model}", plan.query.model)
+        .replace("{model}", query.model)
         .replace("{connection}", plan.connection.name)
         .replace("{summary}", proposal.summary);
       emitStatus(ctx.messages.chat.statusWritingResponse);
@@ -144,13 +178,15 @@ export function createSilkodeTool(
         const schema = await adapter(() =>
           plan.connection.reader.describe(plan.query.model, ctx.signal),
         );
-        readQuery = await authorErpReadQuery(
-          plan.connection,
-          plan.query.model,
-          schema,
-          ctx.searchQuery,
-          authorFn,
-          safe.message,
+        readQuery = await modelOrBusy(() =>
+          authorErpReadQuery(
+            plan.connection,
+            plan.query.model,
+            schema,
+            ctx.searchQuery,
+            authorFn,
+            safe.message,
+          ),
         );
         result = await adapter(() => plan.connection.reader.read(readQuery, ctx.signal));
       } else {
@@ -185,18 +221,51 @@ export function createSilkodeTool(
       .replace("{model}", readQuery.model)
       .replace("{connection}", plan.connection.name);
     emitStatus(ctx.messages.chat.statusWritingResponse);
+    // A listing renders its rows once, deterministically, as a table fence: a
+    // fence is persisted with the turn and re-parsed on reload (a live result
+    // frame is not), and the model is never asked to answer it — so it cannot
+    // enumerate the same rows in prose a second time. An analytical question
+    // (a count, a cause, a comparison, a superlative pick) instead hands its
+    // records to the answer model, which reasons over them in prose; the rows
+    // are the evidence, not the answer.
+    //
+    // A chart is asked for before either: the reader wants the records drawn,
+    // and a chart is drawn from the very rows a table would list. Rows that
+    // cannot support a chart fall back to the table — the reader asked for a
+    // picture of the data, and the data is better than a picture of nothing.
+    if (asksForChart(ctx.query)) {
+      const chart = chartPayload(
+        result.records,
+        {
+          collection_name: source,
+          query_text: ctx.query,
+        },
+        ctx.messages,
+      );
+      if (chart) {
+        return {
+          ...nothing(),
+          envRecords,
+          toolMessage,
+          deterministicAnswer: `${toolMessage}\n\n${chartPayloadFence(chart)}`,
+        };
+      }
+    }
+    if (isErpAnalytical(ctx.query)) {
+      return { ...nothing(), envRecords, toolMessage };
+    }
     return {
       ...nothing(),
       envRecords,
       toolMessage,
-      // The rows are rendered once, deterministically, as a table fence in the
-      // answer itself. A fence is persisted with the turn and re-parsed on
-      // reload (a live result frame is not), and the model is never asked to
-      // answer a read — so it cannot enumerate the same rows in prose a second
-      // time. The brief summary is the tool's own localized line: count + source.
       deterministicAnswer: erpReadAnswer(toolMessage, source, ctx.query, result.records),
     };
   };
+
+  // A fan-out branch keeps its verbatim answer: the walk joins the branches'
+  // renderings in order, so the ERP table stands beside the documents' cards,
+  // each labeled by its own origin, with no model prose over either.
+  return handler;
 }
 
 /** The rows one table fence carries; a longer read is sliced, and the caption says so. */
@@ -223,17 +292,11 @@ function erpReadAnswer(
 ): string {
   const objects = records.slice(0, ERP_TABLE_ROWS).map((record) => ({ ...record }));
   if (objects.length === 0) return summary;
-  const payload = {
-    type: "table",
-    objects,
-    metadata: {
-      collection_name: source,
-      query_text: query,
-      return_type: "objects",
-      output_type: "original",
-    },
-  };
-  return `${summary}\n\n\`\`\`display_payload\n${JSON.stringify(payload)}\n\`\`\``;
+  const fence = displayPayloadFence("table", objects, {
+    collection_name: source,
+    query_text: query,
+  });
+  return `${summary}\n\n${fence}`;
 }
 
 export const silkodeTool = createSilkodeTool();

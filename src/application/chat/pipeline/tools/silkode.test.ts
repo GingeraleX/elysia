@@ -25,6 +25,22 @@ const jsonResult = (content: string): JsonCallResult => ({
 const messagesOf = (options: JsonCallOptions) =>
   options.body.messages as { role: string; content: string }[];
 
+const selectionReply = '{"connectionId":"conn-1","model":"res.partner","action":"read"}';
+const readReply = '{"model":"res.partner","method":"search_read","domain":[],"fields":["id","name"]}';
+
+/**
+ * The fake model answers the prompt it is given: the selection hop asks for a
+ * connection and a model, the read hop for a query. A question that pins one
+ * kind of record skips the selection hop, so the reply follows the prompt
+ * rather than the order of the calls.
+ */
+const modelAnswering = (): SilkodeModelCall => async (options) => {
+  const prompt = messagesOf(options)
+    .map((message) => message.content)
+    .join("\n");
+  return jsonResult(prompt.includes("Choose one connection and model") ? selectionReply : readReply);
+};
+
 describe("createSilkodeAuthor", () => {
   it("sends the prompt in a user turn alongside a system turn", async () => {
     // A system-only array is rejected by local chat templates ("No user query
@@ -105,13 +121,7 @@ describe("createSilkodeTool default author", () => {
 describe("createSilkodeTool cap transparency", () => {
   const rows = Array.from({ length: 60 }, (_, index) => ({ id: index + 1, name: `Row ${index}` }));
   const harness = (read: ErpReader["read"]) => {
-    let calls = 0;
-    const call: SilkodeModelCall = async () =>
-      jsonResult(
-        ++calls === 1
-          ? '{"connectionId":"conn-1","model":"res.partner","action":"read"}'
-          : '{"model":"res.partner","method":"search_read","domain":[],"fields":["id","name"]}',
-      );
+    const call = modelAnswering();
     const erp: ErpAccess = {
       connections: [
         {
@@ -176,13 +186,7 @@ describe("createSilkodeTool cap transparency", () => {
 
 describe("createSilkodeTool transient read retry", () => {
   const harness = (read: ErpReader["read"]) => {
-    let calls = 0;
-    const call: SilkodeModelCall = async () =>
-      jsonResult(
-        ++calls === 1
-          ? '{"connectionId":"conn-1","model":"res.partner","action":"read"}'
-          : '{"model":"res.partner","method":"search_read","domain":[],"fields":["id","name"]}',
-      );
+    const call = modelAnswering();
     const erp: ErpAccess = {
       connections: [
         {

@@ -111,5 +111,11 @@ export function erpReadFailureAnswer(
 ): string | undefined {
   if (deterministicAnswer !== undefined || recordCount > 0) return deterministicAnswer;
   const erpFailed = failures.some((failure) => failure.tool === "silkode" && !failure.recovered);
-  return erpFailed ? messages.chat.erpReadFailed : undefined;
+  if (!erpFailed) return undefined;
+  // A model that could not be reached is not a Silkode fault, and the ERP
+  // failure text promises an error below that the reader never sees: the plain
+  // notice is the whole answer.
+  return failures.some((failure) => failure.error === messages.chat.modelBusy)
+    ? messages.chat.modelBusy
+    : messages.chat.erpReadFailed;
 }
