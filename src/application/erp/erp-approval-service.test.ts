@@ -1,7 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import type { CallerScope } from "../tenancy/caller-scope";
 import type { ErpField, ErpReadQuery, ErpReader } from "../../domain/erp/erp-reader";
-import type { ErpWriteQuery, ErpWriteResult, ErpWriter } from "../../domain/erp/erp-writer";
+import type {
+  ErpWriteBatch,
+  ErpWriteQuery,
+  ErpWriteResult,
+  ErpWriter,
+} from "../../domain/erp/erp-writer";
 import { isAppError, type AppError, type ErrorCode } from "../../domain/errors";
 import { SafeErpError } from "../../domain/erp/erp-error";
 import { getMessages } from "../../domain/locales";
@@ -25,7 +30,11 @@ const scope = (patch: Partial<CallerScope> = {}): CallerScope => ({
   ...patch,
 });
 
-const create: ErpWriteQuery = { method: "create", model: "project.task", vals: { name: "Todo" } };
+const create: ErpWriteQuery = {
+  method: "create",
+  model: "project.task",
+  records: [{ name: "Todo" }],
+};
 const update: ErpWriteQuery = {
   method: "write",
   model: "project.task",
@@ -71,17 +80,18 @@ function fakeStore() {
       const row = rows.get(id);
       return row ? { ...row } : null;
     },
-    listPending: async (tenantId, userId, conversationId) =>
+    listPending: async (tenantId, userId, conversationId, queryId) =>
       [...rows.values()]
         .filter(
           (r) =>
             r.tenant_id === tenantId &&
             r.user_id === userId &&
             r.status === "pending" &&
-            (conversationId === undefined || r.conversation_id === conversationId),
+            (conversationId === undefined || r.conversation_id === conversationId) &&
+            (queryId === undefined || r.query_id === queryId),
         )
         .map((r) => ({ ...r })),
-    listDecided: async (tenantId, userId, limit, conversationId) =>
+    listDecided: async (tenantId, userId, limit, conversationId, queryId) =>
       [...rows.values()]
         .filter(
           (r) =>
@@ -89,7 +99,8 @@ function fakeStore() {
             r.user_id === userId &&
             r.decided_at !== null &&
             (r.status === "executed" || r.status === "failed" || r.status === "discarded") &&
-            (conversationId === undefined || r.conversation_id === conversationId),
+            (conversationId === undefined || r.conversation_id === conversationId) &&
+            (queryId === undefined || r.query_id === queryId),
         )
         .sort((a, b) => (b.decided_at ?? "").localeCompare(a.decided_at ?? ""))
         .slice(0, limit)
@@ -163,7 +174,7 @@ describe("ERP approval service — propose", () => {
       scope: scope(),
       access: access(fakeWriter().writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "Add a todo",
     });
     expect(record.status).toBe("pending");
@@ -174,7 +185,7 @@ describe("ERP approval service — propose", () => {
     expect(record.method).toBe("create");
     expect(record.result).toBeNull();
     expect(record.decided_at).toBeNull();
-    expect(JSON.parse(record.payload)).toEqual(create);
+    expect(JSON.parse(record.payload)).toEqual([create]);
     expect(Date.parse(record.expires_at) - Date.parse(record.created_at)).toBe(24 * 60 * 60 * 1000);
     expect(store.rows.get(record.id)).toEqual(record);
   });
@@ -185,13 +196,15 @@ describe("ERP approval service — propose", () => {
       scope: scope(),
       access: access(fakeWriter().writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     };
     expect((await service.propose({ ...base, conversationId: "conv-1" })).conversation_id).toBe(
       "conv-1",
     );
     expect((await service.propose(base)).conversation_id).toBeNull();
+    expect((await service.propose({ ...base, queryId: "q-1" })).query_id).toBe("q-1");
+    expect((await service.propose(base)).query_id).toBeNull();
   });
 
   it("refuses a connection that has not opted into writes, storing nothing", async () => {
@@ -201,7 +214,7 @@ describe("ERP approval service — propose", () => {
         scope: scope(),
         access: access(undefined),
         connectionId: "odoo",
-        query: create,
+        queries: [create],
         summary: "x",
       }),
       "forbidden",
@@ -216,7 +229,7 @@ describe("ERP approval service — propose", () => {
         scope: scope(),
         access: access(fakeWriter().writer, ["res.partner"]),
         connectionId: "odoo",
-        query: create,
+        queries: [create],
         summary: "x",
       }),
       "invalid_input",
@@ -226,12 +239,12 @@ describe("ERP approval service — propose", () => {
   it("refuses an unknown connection and an invalid query", async () => {
     const { service } = setup();
     const base = { scope: scope(), access: access(fakeWriter().writer), summary: "x" };
-    await denial(service.propose({ ...base, connectionId: "other", query: create }), "forbidden");
+    await denial(service.propose({ ...base, connectionId: "other", queries: [create] }), "forbidden");
     await denial(
       service.propose({
         ...base,
         connectionId: "odoo",
-        query: { method: "create", model: "project.task", vals: {} } as ErpWriteQuery,
+        queries: [{ method: "create", model: "project.task", records: [] }] as ErpWriteBatch,
       }),
       "invalid_input",
     );
@@ -242,7 +255,7 @@ describe("ERP approval service — propose", () => {
     const input = {
       access: access(fakeWriter().writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     };
     await denial(service.propose({ ...input, scope: scope({ guest: true }) }), "forbidden");
@@ -259,7 +272,7 @@ describe("ERP approval service — propose", () => {
       scope: scope(),
       access: access(fakeWriter().writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
     };
     const blank = await service.propose({ ...base, summary: "   " });
     expect(blank.summary).toBe("create project.task");
@@ -276,7 +289,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: update,
+      queries: [update],
       summary: "Mark done",
     });
     const decided = await service.approve(scope(), record.id);
@@ -287,6 +300,27 @@ describe("ERP approval service — approve", () => {
     expect(store.rows.get(record.id)?.status).toBe("executed");
   });
 
+  it("creates a bulk of records in one call, so they land together", async () => {
+    const writer = fakeWriter(async () => ({ ids: [1, 2, 3] }));
+    const { service } = setup(writer.writer);
+    const bulk: ErpWriteQuery = {
+      method: "create",
+      model: "project.task",
+      records: [{ name: "First" }, { name: "Second" }, { name: "Third" }],
+    };
+    const record = await service.propose({
+      scope: scope(),
+      access: access(writer.writer),
+      connectionId: "odoo",
+      queries: [bulk],
+      summary: "Add three todos",
+    });
+    const decided = await service.approve(scope(), record.id);
+    expect(decided.status).toBe("executed");
+    expect(JSON.parse(decided.result ?? "{}")).toEqual({ ids: [1, 2, 3] });
+    expect(writer.calls).toEqual([bulk]);
+  });
+
   it("returns the stored result on a replayed approval without writing again", async () => {
     const writer = fakeWriter();
     const { service } = setup(writer.writer);
@@ -294,7 +328,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     const first = await service.approve(scope(), record.id);
@@ -316,7 +350,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: update,
+      queries: [update],
       summary: "Mark done",
     });
     const decided = await service.approve(scope(), record.id);
@@ -326,7 +360,7 @@ describe("ERP approval service — approve", () => {
       {
         method: "search_read",
         model: "project.task",
-        domain: [["id", "=", 136]],
+        domain: [["id", "in", [136]]],
         fields: ["name"],
         limit: 1,
       },
@@ -355,7 +389,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: update,
+      queries: [update],
       summary: "Mark done",
     });
     await service.approve(scope(), record.id);
@@ -377,7 +411,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     await service.approve(scope(), record.id);
@@ -398,7 +432,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     const decided = await service.approve(scope(), record.id);
@@ -414,7 +448,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     const [a, b] = await Promise.all([
@@ -433,7 +467,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     await denial(service.approve(scope({ userId: "user-2" }), record.id), "not_found");
@@ -453,7 +487,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     await denial(service.approve(scope(), record.id), "forbidden");
@@ -468,7 +502,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     await denial(service.approve(scope(), record.id), "forbidden");
@@ -482,7 +516,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     store.rows.get(record.id)!.expires_at = new Date(Date.now() - 1000).toISOString();
@@ -498,7 +532,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     for (const status of ["discarded", "failed", "executing"] as PendingWriteStatus[]) {
@@ -517,7 +551,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     const decided = await service.approve(scope(), record.id);
@@ -535,7 +569,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     const decided = await service.approve(scope(), record.id);
@@ -551,12 +585,12 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     store.rows.get(record.id)!.payload = "{not json";
     await denial(service.approve(scope(), record.id), "invalid_input");
-    store.rows.get(record.id)!.payload = JSON.stringify({ ...create, model: "res.partner" });
+    store.rows.get(record.id)!.payload = JSON.stringify([{ ...create, model: "res.partner" }]);
     await denial(service.approve(scope(), record.id), "invalid_input");
     expect(writer.calls).toHaveLength(0);
   });
@@ -568,7 +602,7 @@ describe("ERP approval service — approve", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     await service.cancel(scope(), record.id);
@@ -584,7 +618,7 @@ describe("ERP approval service — cancel and list", () => {
       scope: scope(),
       access: access(fakeWriter().writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     const cancelled = await service.cancel(scope(), record.id);
@@ -600,7 +634,7 @@ describe("ERP approval service — cancel and list", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     await service.approve(scope(), record.id);
@@ -615,21 +649,21 @@ describe("ERP approval service — cancel and list", () => {
       scope: scope(),
       access: access(writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "mine",
     });
     await service.propose({
       scope: scope({ userId: "user-2" }),
       access: access(writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "theirs",
     });
     const executed = await service.propose({
       scope: scope(),
       access: access(writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "done",
     });
     await service.approve(scope(), executed.id);
@@ -649,7 +683,7 @@ describe("ERP approval service — cancel and list", () => {
   it("lists the caller's decided proposals, newest decision first, up to the limit", async () => {
     const writer = fakeWriter().writer;
     const { store, service } = setup(writer);
-    const base = { scope: scope(), access: access(writer), connectionId: "odoo", query: create };
+    const base = { scope: scope(), access: access(writer), connectionId: "odoo", queries: [create] };
     const approved = await service.propose({ ...base, summary: "approved" });
     const cancelled = await service.propose({ ...base, summary: "cancelled" });
     await service.propose({ ...base, summary: "still pending" });
@@ -665,7 +699,7 @@ describe("ERP approval service — cancel and list", () => {
   it("scopes the pending queue and decided trace to one conversation", async () => {
     const writer = fakeWriter().writer;
     const { store, service } = setup(writer);
-    const base = { scope: scope(), access: access(writer), connectionId: "odoo", query: create };
+    const base = { scope: scope(), access: access(writer), connectionId: "odoo", queries: [create] };
     const pendingHere = await service.propose({ ...base, summary: "here", conversationId: "c1" });
     const decidedHere = await service.propose({ ...base, summary: "done", conversationId: "c1" });
     await service.propose({ ...base, summary: "elsewhere", conversationId: "c2" });
@@ -674,6 +708,31 @@ describe("ERP approval service — cancel and list", () => {
     store.rows.get(decidedHere.id)!.decided_at = "2026-11-15T10:00:00.000Z";
     expect((await service.list(scope(), "c1")).map((r) => r.id)).toEqual([pendingHere.id]);
     expect((await service.listDecided(scope(), 10, "c1")).map((r) => r.id)).toEqual([
+      decidedHere.id,
+    ]);
+  });
+
+  it("scopes the pending queue and decided trace to one turn within a conversation", async () => {
+    const writer = fakeWriter().writer;
+    const { store, service } = setup(writer);
+    const base = { scope: scope(), access: access(writer), connectionId: "odoo", queries: [create] };
+    const pendingHere = await service.propose({
+      ...base,
+      summary: "here",
+      conversationId: "c1",
+      queryId: "q1",
+    });
+    const decidedHere = await service.propose({
+      ...base,
+      summary: "done",
+      conversationId: "c1",
+      queryId: "q1",
+    });
+    await service.propose({ ...base, summary: "other turn", conversationId: "c1", queryId: "q2" });
+    await service.approve(scope(), decidedHere.id);
+    store.rows.get(decidedHere.id)!.decided_at = "2026-11-15T10:00:00.000Z";
+    expect((await service.list(scope(), "c1", "q1")).map((r) => r.id)).toEqual([pendingHere.id]);
+    expect((await service.listDecided(scope(), 10, "c1", "q1")).map((r) => r.id)).toEqual([
       decidedHere.id,
     ]);
   });
@@ -704,7 +763,7 @@ describe("ERP approval service — undo", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: update,
+      queries: [update],
       summary: "Mark done",
     });
     await service.approve(scope(), record.id);
@@ -712,12 +771,14 @@ describe("ERP approval service — undo", () => {
     expect(reverse.status).toBe("pending");
     expect(reverse.undo_of).toBe(record.id);
     expect(reverse.summary).toBe("Undo: Mark done");
-    expect(JSON.parse(reverse.payload)).toEqual({
-      method: "write",
-      model: "project.task",
-      ids: [136],
-      vals: { name: "Old" },
-    });
+    expect(JSON.parse(reverse.payload)).toEqual([
+      {
+        method: "write",
+        model: "project.task",
+        ids: [136],
+        vals: { name: "Old" },
+      },
+    ]);
     // Undo only stages; it never executes the reverse itself.
     expect(writer.calls).toEqual([update]);
   });
@@ -731,20 +792,84 @@ describe("ERP approval service — undo", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "Add a todo",
     });
     await service.approve(scope(), record.id);
     const reverse = await service.undo(scope(), record.id, getMessages("en"));
     expect(reverse.status).toBe("pending");
     expect(reverse.undo_of).toBe(record.id);
-    expect(JSON.parse(reverse.payload)).toEqual({
+    expect(JSON.parse(reverse.payload)).toEqual([
+      {
+        method: "write",
+        model: "project.task",
+        ids: [64],
+        vals: { active: false },
+      },
+    ]);
+    expect(writer.calls).toEqual([create]);
+  });
+
+  it("reverses a bulk edit record by record, each with its own before-image", async () => {
+    const writer = fakeWriter(async () => ({ ids: [136, 137] }));
+    const { service } = undoSetup(
+      writer.writer,
+      [
+        { id: 136, name: "First" },
+        { id: 137, name: "Second" },
+      ],
+      { name: { label: "Name", type: "char" } },
+    );
+    const bulk: ErpWriteQuery = {
       method: "write",
       model: "project.task",
-      ids: [64],
-      vals: { active: false },
+      ids: [136, 137],
+      vals: { name: "Done" },
+    };
+    const record = await service.propose({
+      scope: scope(),
+      access: access(writer.writer),
+      connectionId: "odoo",
+      queries: [bulk],
+      summary: "Mark both done",
     });
-    expect(writer.calls).toEqual([create]);
+    await service.approve(scope(), record.id);
+    const reverse = await service.undo(scope(), record.id, getMessages("en"));
+    expect(reverse.status).toBe("pending");
+    expect(JSON.parse(reverse.payload)).toEqual([
+      { method: "write", model: "project.task", ids: [136], vals: { name: "First" } },
+      { method: "write", model: "project.task", ids: [137], vals: { name: "Second" } },
+    ]);
+  });
+
+  it("restores in one write the records that shared a before-image", async () => {
+    const writer = fakeWriter(async () => ({ ids: [136, 137] }));
+    const { service } = undoSetup(
+      writer.writer,
+      [
+        { id: 136, name: "Same" },
+        { id: 137, name: "Same" },
+      ],
+      { name: { label: "Name", type: "char" } },
+    );
+    const bulk: ErpWriteQuery = {
+      method: "write",
+      model: "project.task",
+      ids: [136, 137],
+      vals: { name: "Done" },
+    };
+    const record = await service.propose({
+      scope: scope(),
+      access: access(writer.writer),
+      connectionId: "odoo",
+      queries: [bulk],
+      summary: "Mark both done",
+    });
+    await service.approve(scope(), record.id);
+    const reverse = await service.undo(scope(), record.id, getMessages("en"));
+    expect(JSON.parse(reverse.payload)).toEqual([
+      { method: "write", model: "project.task", ids: [136, 137], vals: { name: "Same" } },
+    ]);
   });
 
   it("binds the reverse to the conversation of the write it undoes", async () => {
@@ -756,13 +881,15 @@ describe("ERP approval service — undo", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: update,
+      queries: [update],
       summary: "Mark done",
       conversationId: "conv-1",
+      queryId: "q-1",
     });
     await service.approve(scope(), record.id);
     const reverse = await service.undo(scope(), record.id, getMessages("en"));
     expect(reverse.conversation_id).toBe("conv-1");
+    expect(reverse.query_id).toBe("q-1");
     expect(reverse.undo_of).toBe(record.id);
   });
 
@@ -775,7 +902,7 @@ describe("ERP approval service — undo", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: update,
+      queries: [update],
       summary: "Mark done",
     });
     await service.approve(scope(), record.id);
@@ -790,7 +917,7 @@ describe("ERP approval service — undo", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     await denial(service.undo(scope(), record.id, getMessages("en")), "conflict");
@@ -809,7 +936,7 @@ describe("ERP approval service — undo", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: update,
+      queries: [update],
       summary: "x",
     });
     await service.approve(scope(), record.id);
@@ -825,7 +952,7 @@ describe("ERP approval service — undo", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "x",
     });
     await service.approve(scope(), record.id);
@@ -841,7 +968,7 @@ describe("ERP approval service — undo", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: update,
+      queries: [update],
       summary: "x",
     });
     await service.approve(scope(), record.id);
@@ -860,7 +987,7 @@ describe("ERP approval service — undo", () => {
       scope: scope(),
       access: access(writer.writer),
       connectionId: "odoo",
-      query: update,
+      queries: [update],
       summary: "x",
     });
     await service.approve(scope(), record.id);

@@ -1,7 +1,7 @@
 import { t } from "elysia";
 import type { DecoratedApp } from "../../app/base";
 import type { DecidedWrite, ErpDecisionPort } from "../../application/erp/erp-approval-service";
-import type { ErpWriteQuery, ErpWriteResult } from "../../domain/erp/erp-writer";
+import type { ErpWriteBatch, ErpWriteResult } from "../../domain/erp/erp-writer";
 import { resolveCallerScope, type ScopeDeps } from "../../application/tenancy/caller-scope";
 import { extractToken } from "../middleware/tenancy";
 import { denialResponse } from "../http/denial";
@@ -23,7 +23,7 @@ import { detectLocale, getMessages } from "../../domain/locales";
 /** How many recent decisions the card keeps as a visible trace of what was decided. */
 const DECIDED_WRITE_TRACE_LIMIT = 10;
 
-/** A proposal as the approval card reads it: the query parsed, the result typed by status. */
+/** A proposal as the approval card reads it: the writes parsed, the result typed by status. */
 function proposalResponse(record: DecidedWrite) {
   return {
     id: record.id,
@@ -32,7 +32,7 @@ function proposalResponse(record: DecidedWrite) {
     method: record.method,
     summary: record.summary,
     status: record.status,
-    query: JSON.parse(record.payload) as ErpWriteQuery,
+    queries: JSON.parse(record.payload) as ErpWriteBatch,
     // Executed carries JSON {ids}; failed carries a safe message; undecided carries null.
     result:
       record.status === "executed" && record.result
@@ -62,11 +62,12 @@ export function createErpApprovalRoutes(
             deps.scope,
           );
           if (!scoped.ok) return denialResponse(scoped.denial);
-          const pending = await deps.approvals.list(scoped.scope, query.conversation);
+          const pending = await deps.approvals.list(scoped.scope, query.conversation, query.query);
           const decided = await deps.approvals.listDecided(
             scoped.scope,
             DECIDED_WRITE_TRACE_LIMIT,
             query.conversation,
+            query.query,
           );
           return {
             writes: pending.map(proposalResponse),
@@ -79,7 +80,12 @@ export function createErpApprovalRoutes(
           );
         }
       },
-      { query: t.Object({ conversation: t.Optional(t.String({ maxLength: 64 })) }) },
+      {
+        query: t.Object({
+          conversation: t.Optional(t.String({ maxLength: 64 })),
+          query: t.Optional(t.String({ maxLength: 64 })),
+        }),
+      },
     )
     .post(
       "/erp/writes/:id/approve",

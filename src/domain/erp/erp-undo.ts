@@ -1,13 +1,14 @@
-import type { ErpWriteQuery, ErpWriteValue } from "./erp-writer";
+import type { ErpWriteBatch, ErpWriteValue } from "./erp-writer";
 
 /**
  * What an executed write left behind that a reverse can rely on:
- * the ids a create produced, the field values an edit overwrote, and whether
+ * the ids a create produced, the values each edited record held, and whether
  * the model exposes an `active` field to archive through.
  */
 export interface UndoEvidence {
   createdIds: number[];
-  before: Record<string, ErpWriteValue> | null;
+  /** The values each edited record held before the write, keyed by record id. */
+  before: Record<string, Record<string, ErpWriteValue>>;
   hasActiveField: boolean;
 }
 
@@ -17,39 +18,70 @@ export interface UndoEvidence {
  * the caller can tell the user why an undo is not offered.
  */
 export type Compensation =
-  | { kind: "reverse"; query: ErpWriteQuery }
+  | { kind: "reverse"; queries: ErpWriteBatch }
   | {
       kind: "unavailable";
-      reason: "no_before_image" | "multi_target_edit" | "no_active_field" | "no_created_ids";
+      reason: "no_before_image" | "no_active_field" | "no_created_ids";
     };
 
+/** The key two before-images share when they are the same image. */
+function imageKey(image: Record<string, ErpWriteValue>): string {
+  return JSON.stringify(Object.entries(image).sort(([left], [right]) => (left < right ? -1 : 1)));
+}
+
 /**
- * The compensating write for an executed proposal. An edit is reversed by
- * restoring the before-image to the single record it changed; a create is
- * reversed by archiving the records it produced. Neither deletes: both stay
- * inside the create/edit boundary the adapter already enforces.
+ * The compensating writes for an executed proposal.
+ *
+ * A create is reversed by archiving every record it produced. An edit is
+ * reversed by restoring each record's own before-image — the records that
+ * shared one image are restored together, in a single write, and the records
+ * that held different ones are restored one write each. A record whose image
+ * is missing makes the whole reverse unavailable: a half-restored edit is
+ * worse than an edit that cannot be undone.
  */
-export function compensatingWrite(original: ErpWriteQuery, evidence: UndoEvidence): Compensation {
-  if (original.method === "write") {
-    if (original.ids.length !== 1) return { kind: "unavailable", reason: "multi_target_edit" };
-    const before = evidence.before;
-    if (!before || Object.keys(before).length === 0)
-      return { kind: "unavailable", reason: "no_before_image" };
+export function compensatingWrite(
+  original: ErpWriteBatch,
+  evidence: UndoEvidence,
+): Compensation {
+  const first = original[0];
+  if (!first) return { kind: "unavailable", reason: "no_before_image" };
+  if (first.method === "create") {
+    if (evidence.createdIds.length === 0) return { kind: "unavailable", reason: "no_created_ids" };
+    if (!evidence.hasActiveField) return { kind: "unavailable", reason: "no_active_field" };
     return {
       kind: "reverse",
-      query: { method: "write", model: original.model, ids: original.ids, vals: before },
+      queries: [
+        {
+          method: "write",
+          model: first.model,
+          ids: [...evidence.createdIds],
+          vals: { active: false },
+        },
+      ],
     };
   }
-  if (evidence.createdIds.length === 0) return { kind: "unavailable", reason: "no_created_ids" };
-  if (!evidence.hasActiveField) return { kind: "unavailable", reason: "no_active_field" };
+  const groups = new Map<string, { ids: number[]; vals: Record<string, ErpWriteValue> }>();
+  for (const query of original) {
+    if (query.method !== "write") continue;
+    for (const id of query.ids) {
+      const image = evidence.before[String(id)];
+      if (!image || Object.keys(image).length === 0)
+        return { kind: "unavailable", reason: "no_before_image" };
+      const key = imageKey(image);
+      const group = groups.get(key);
+      if (group) group.ids.push(id);
+      else groups.set(key, { ids: [id], vals: image });
+    }
+  }
+  if (groups.size === 0) return { kind: "unavailable", reason: "no_before_image" };
   return {
     kind: "reverse",
-    query: {
+    queries: [...groups.values()].map((group) => ({
       method: "write",
-      model: original.model,
-      ids: evidence.createdIds,
-      vals: { active: false },
-    },
+      model: first.model,
+      ids: group.ids,
+      vals: group.vals,
+    })),
   };
 }
 

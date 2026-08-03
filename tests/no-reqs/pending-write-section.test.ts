@@ -21,6 +21,7 @@ const proposal = (summary: string, over: Partial<PendingWriteRecord> = {}): Pend
   records: null,
   undo_of: null,
   conversation_id: null,
+  query_id: null,
   created_at: "2026-11-15T00:00:00.000Z",
   expires_at: "2026-11-16T00:00:00.000Z",
   decided_at: null,

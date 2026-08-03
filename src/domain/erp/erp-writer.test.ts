@@ -1,7 +1,16 @@
 import { describe, expect, it } from "bun:test";
-import { parseErpWriteQuery, type ErpWriteQuery } from "./erp-writer";
+import {
+  parseErpWriteBatch,
+  parseErpWriteQuery,
+  type ErpWriteBatch,
+  type ErpWriteQuery,
+} from "./erp-writer";
 
-const create: ErpWriteQuery = { method: "create", model: "crm.lead", vals: { name: "New lead" } };
+const create: ErpWriteQuery = {
+  method: "create",
+  model: "crm.lead",
+  records: [{ name: "New lead" }],
+};
 const write: ErpWriteQuery = { method: "write", model: "crm.lead", ids: [7], vals: { name: "Renamed" } };
 
 describe("ERP write runtime boundary", () => {
@@ -9,19 +18,36 @@ describe("ERP write runtime boundary", () => {
     const query: ErpWriteQuery = {
       method: "create",
       model: "x_silkode.job",
-      vals: {
-        name: "Job",
-        active: true,
-        priority: 3,
-        partner_id: 12,
-        tag_ids: [1, 2, 3],
-        user_id: null,
-        category_ids: [],
-      },
+      records: [
+        {
+          name: "Job",
+          active: true,
+          priority: 3,
+          partner_id: 12,
+          tag_ids: [1, 2, 3],
+          user_id: null,
+          category_ids: [],
+        },
+      ],
     };
     expect(parseErpWriteQuery(query)).toEqual(query);
     expect(parseErpWriteQuery(create)).toEqual(create);
     expect(parseErpWriteQuery(write)).toEqual(write);
+  });
+
+  it("creates several records in one write, which is what a bulk action is", () => {
+    const bulk: ErpWriteQuery = {
+      method: "create",
+      model: "crm.lead",
+      records: [{ name: "First" }, { name: "Second" }, { name: "Third" }],
+    };
+    expect(parseErpWriteQuery(bulk)).toEqual(bulk);
+  });
+
+  it("refuses a create with no records, or with more records than a card can show", () => {
+    expect(parseErpWriteQuery({ ...create, records: [] })).toBeNull();
+    const many = Array.from({ length: 51 }, (_, index) => ({ name: `Lead ${index}` }));
+    expect(parseErpWriteQuery({ ...create, records: many })).toBeNull();
   });
 
   for (const method of [
@@ -54,6 +80,7 @@ describe("ERP write runtime boundary", () => {
     "limit",
     "fields",
     "offset",
+    "vals",
   ]) {
     it(`rejects override ${key}`, () =>
       expect(parseErpWriteQuery({ ...create, [key]: {} })).toBeNull());
@@ -85,7 +112,7 @@ describe("ERP write runtime boundary", () => {
     "partner_id.name",
   ]) {
     it(`rejects secret, magic or dotted field ${field}`, () =>
-      expect(parseErpWriteQuery({ ...create, vals: { [field]: "x" } })).toBeNull());
+      expect(parseErpWriteQuery({ ...create, records: [{ [field]: "x" }] })).toBeNull());
   }
 
   for (const patch of [
@@ -113,6 +140,28 @@ describe("ERP write runtime boundary", () => {
       expect(parseErpWriteQuery({ ...write, ...patch })).toBeNull());
   }
 
+  for (const records of [
+    [],
+    [{}],
+    [{ name: { nested: true } }],
+    [{ name: ["a", "b"] }],
+    [{ name: [1, "a"] }],
+    [{ name: [1, 1] }],
+    [{ name: [-1] }],
+    [{ name: [0] }],
+    [{ name: [1.5] }],
+    [{ name: Number.NaN }],
+    [{ name: Number.POSITIVE_INFINITY }],
+    [{ name: "x".repeat(2001) }],
+    [{ name: () => "x" }],
+    [{ name: "a" }, {}],
+    "not a list",
+    { name: "a" },
+  ]) {
+    it(`rejects malformed records ${JSON.stringify(records)}`, () =>
+      expect(parseErpWriteQuery({ ...create, records })).toBeNull());
+  }
+
   it("requires ids for write and forbids them for create", () => {
     expect(parseErpWriteQuery({ method: "write", model: "crm.lead", vals: { name: "x" } })).toBeNull();
     expect(parseErpWriteQuery({ ...create, ids: [1] })).toBeNull();
@@ -120,32 +169,70 @@ describe("ERP write runtime boundary", () => {
 
   it("rejects non-JSON nested accessors and serialization overrides", () => {
     const vals = Object.assign({}, { toJSON: () => ({ password: "x" }) });
-    expect(parseErpWriteQuery({ ...create, vals })).toBeNull();
+    expect(parseErpWriteQuery({ ...create, records: [vals] })).toBeNull();
     const ids = [7];
     Object.defineProperty(ids, "0", { get: () => 99 });
     expect(parseErpWriteQuery({ ...write, ids })).toBeNull();
     const value = [1];
     value.length = 2;
-    expect(parseErpWriteQuery({ ...create, vals: { tag_ids: value } })).toBeNull();
+    expect(parseErpWriteQuery({ ...create, records: [{ tag_ids: value }] })).toBeNull();
   });
 
   it("rejects prototypes, cycles, excessive sizes, and returns a detached JSON query", () => {
     expect(
-      parseErpWriteQuery(JSON.parse('{"method":"create","model":"crm.lead","vals":{},"__proto__":{}}')),
+      parseErpWriteQuery(
+        JSON.parse('{"method":"create","model":"crm.lead","records":[{}],"__proto__":{}}'),
+      ),
     ).toBeNull();
     expect(parseErpWriteQuery(Object.create(create))).toBeNull();
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;
-    expect(parseErpWriteQuery({ ...create, vals: cycle })).toBeNull();
+    expect(parseErpWriteQuery({ ...create, records: [cycle] })).toBeNull();
     expect(
       parseErpWriteQuery({
         ...write,
         ids: Array.from({ length: 101 }, (_, index) => index + 1),
       }),
     ).toBeNull();
-    const input = { ...create, vals: { name: "before" } };
+    const input = { ...create, records: [{ name: "before" }] };
     const parsed = parseErpWriteQuery(input);
-    input.vals.name = "after";
-    expect(parsed?.vals).toEqual({ name: "before" });
+    input.records[0]!.name = "after";
+    expect(parsed?.method === "create" ? parsed.records : undefined).toEqual([{ name: "before" }]);
+  });
+});
+
+describe("ERP write batches", () => {
+  it("carries the writes of one proposal, on one model", () => {
+    const batch: ErpWriteBatch = [
+      { method: "write", model: "crm.lead", ids: [1], vals: { name: "Old" } },
+      { method: "write", model: "crm.lead", ids: [2], vals: { name: "Older" } },
+    ];
+    expect(parseErpWriteBatch(batch)).toEqual(batch);
+    expect(parseErpWriteBatch([create])).toEqual([create]);
+  });
+
+  it("refuses an empty batch, and one that is not a list", () => {
+    expect(parseErpWriteBatch([])).toBeNull();
+    expect(parseErpWriteBatch(create)).toBeNull();
+    expect(parseErpWriteBatch(null)).toBeNull();
+  });
+
+  it("refuses a batch that reaches for two models or two methods", () => {
+    expect(parseErpWriteBatch([create, { ...create, model: "res.partner" }])).toBeNull();
+    expect(parseErpWriteBatch([create, write])).toBeNull();
+  });
+
+  it("refuses a batch longer than a card can carry", () => {
+    const long = Array.from({ length: 51 }, (_, index) => ({
+      method: "write" as const,
+      model: "crm.lead",
+      ids: [index + 1],
+      vals: { name: "x" },
+    }));
+    expect(parseErpWriteBatch(long)).toBeNull();
+  });
+
+  it("refuses a batch that holds a malformed write", () => {
+    expect(parseErpWriteBatch([{ method: "write", model: "crm.lead", ids: [], vals: {} }])).toBeNull();
   });
 });

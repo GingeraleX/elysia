@@ -1,73 +1,115 @@
 import { describe, expect, it } from "bun:test";
 import { beforeImage, compensatingWrite, type UndoEvidence } from "./erp-undo";
-import type { ErpWriteQuery } from "./erp-writer";
+import type { ErpWriteBatch } from "./erp-writer";
 
 const evidence: UndoEvidence = {
   createdIds: [],
-  before: null,
+  before: {},
   hasActiveField: false,
 };
 
 describe("compensatingWrite", () => {
   it("reverses a single-target edit by restoring the before-image", () => {
-    const edit: ErpWriteQuery = {
-      method: "write",
-      model: "crm.lead",
-      ids: [42],
-      vals: { name: "New", priority: "1" },
-    };
-    const plan = compensatingWrite(edit, {
-      ...evidence,
-      before: { name: "Old", priority: "0" },
-    });
-    expect(plan).toEqual({
-      kind: "reverse",
-      query: {
+    const edit: ErpWriteBatch = [
+      {
         method: "write",
         model: "crm.lead",
         ids: [42],
-        vals: { name: "Old", priority: "0" },
+        vals: { name: "New", priority: "1" },
       },
+    ];
+    const plan = compensatingWrite(edit, {
+      ...evidence,
+      before: { "42": { name: "Old", priority: "0" } },
+    });
+    expect(plan).toEqual({
+      kind: "reverse",
+      queries: [
+        {
+          method: "write",
+          model: "crm.lead",
+          ids: [42],
+          vals: { name: "Old", priority: "0" },
+        },
+      ],
+    });
+  });
+
+  it("reverses a bulk edit record by record, each with its own before-image", () => {
+    const edit: ErpWriteBatch = [
+      { method: "write", model: "crm.lead", ids: [1, 2], vals: { stage_id: "3" } },
+    ];
+    const plan = compensatingWrite(edit, {
+      ...evidence,
+      before: { "1": { stage_id: "1" }, "2": { stage_id: "2" } },
+    });
+    expect(plan).toEqual({
+      kind: "reverse",
+      queries: [
+        { method: "write", model: "crm.lead", ids: [1], vals: { stage_id: "1" } },
+        { method: "write", model: "crm.lead", ids: [2], vals: { stage_id: "2" } },
+      ],
+    });
+  });
+
+  it("restores in one write the records that shared a before-image", () => {
+    const edit: ErpWriteBatch = [
+      { method: "write", model: "crm.lead", ids: [1, 2, 3], vals: { stage_id: "3" } },
+    ];
+    const plan = compensatingWrite(edit, {
+      ...evidence,
+      before: { "1": { stage_id: "1" }, "2": { stage_id: "1" }, "3": { stage_id: "2" } },
+    });
+    expect(plan).toEqual({
+      kind: "reverse",
+      queries: [
+        { method: "write", model: "crm.lead", ids: [1, 2], vals: { stage_id: "1" } },
+        { method: "write", model: "crm.lead", ids: [3], vals: { stage_id: "2" } },
+      ],
     });
   });
 
   it("refuses an edit with no before-image to restore", () => {
-    const edit: ErpWriteQuery = {
-      method: "write",
-      model: "crm.lead",
-      ids: [42],
-      vals: { name: "New" },
-    };
+    const edit: ErpWriteBatch = [
+      { method: "write", model: "crm.lead", ids: [42], vals: { name: "New" } },
+    ];
     expect(compensatingWrite(edit, evidence)).toEqual({
       kind: "unavailable",
       reason: "no_before_image",
     });
   });
 
-  it("refuses a multi-target edit rather than restore one image to many records", () => {
-    const edit: ErpWriteQuery = {
-      method: "write",
-      model: "crm.lead",
-      ids: [1, 2],
-      vals: { name: "New" },
-    };
-    expect(compensatingWrite(edit, { ...evidence, before: { name: "Old" } })).toEqual({
+  it("refuses a bulk edit when one record's before-image is missing", () => {
+    const edit: ErpWriteBatch = [
+      { method: "write", model: "crm.lead", ids: [1, 2], vals: { name: "New" } },
+    ];
+    expect(compensatingWrite(edit, { ...evidence, before: { "1": { name: "Old" } } })).toEqual({
       kind: "unavailable",
-      reason: "multi_target_edit",
+      reason: "no_before_image",
     });
   });
 
-  it("reverses a create by archiving the records it produced", () => {
-    const create: ErpWriteQuery = { method: "create", model: "crm.lead", vals: { name: "Acme" } };
-    const plan = compensatingWrite(create, { ...evidence, createdIds: [64], hasActiveField: true });
+  it("reverses a create by archiving every record it produced", () => {
+    const create: ErpWriteBatch = [
+      { method: "create", model: "crm.lead", records: [{ name: "Acme" }, { name: "Beta" }] },
+    ];
+    const plan = compensatingWrite(create, {
+      ...evidence,
+      createdIds: [64, 65],
+      hasActiveField: true,
+    });
     expect(plan).toEqual({
       kind: "reverse",
-      query: { method: "write", model: "crm.lead", ids: [64], vals: { active: false } },
+      queries: [
+        { method: "write", model: "crm.lead", ids: [64, 65], vals: { active: false } },
+      ],
     });
   });
 
   it("refuses to archive a create on a model with no active field", () => {
-    const create: ErpWriteQuery = { method: "create", model: "crm.lead", vals: { name: "Acme" } };
+    const create: ErpWriteBatch = [
+      { method: "create", model: "crm.lead", records: [{ name: "Acme" }] },
+    ];
     expect(compensatingWrite(create, { ...evidence, createdIds: [64] })).toEqual({
       kind: "unavailable",
       reason: "no_active_field",
@@ -75,7 +117,9 @@ describe("compensatingWrite", () => {
   });
 
   it("refuses a create whose executed result carried no ids", () => {
-    const create: ErpWriteQuery = { method: "create", model: "crm.lead", vals: { name: "Acme" } };
+    const create: ErpWriteBatch = [
+      { method: "create", model: "crm.lead", records: [{ name: "Acme" }] },
+    ];
     expect(compensatingWrite(create, { ...evidence, hasActiveField: true })).toEqual({
       kind: "unavailable",
       reason: "no_created_ids",

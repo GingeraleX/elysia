@@ -12,10 +12,22 @@ import type { ErpWriteQuery } from "./erp-writer";
  */
 export function erpWriteSummary(query: ErpWriteQuery, messages: Messages): string {
   if (query.method === "create") {
-    const name = query.vals.name;
+    if (query.records.length > 1) {
+      return messages.chat.erpSummaryCreateMany
+        .replace("{count}", String(query.records.length))
+        .replace("{model}", query.model);
+    }
+    const record = query.records[0] ?? {};
+    const name = record.name;
     return typeof name === "string"
       ? messages.chat.erpSummaryCreateNamed.replace("{model}", query.model).replace("{name}", name)
       : messages.chat.erpSummaryCreate.replace("{model}", query.model);
+  }
+  if (query.ids.length > 1) {
+    return messages.chat.erpSummaryUpdateMany
+      .replace("{count}", String(query.ids.length))
+      .replace("{model}", query.model)
+      .replace("{fields}", Object.keys(query.vals).join(", "));
   }
   return messages.chat.erpSummaryUpdate
     .replace("{model}", query.model)

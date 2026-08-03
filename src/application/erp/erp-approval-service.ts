@@ -1,7 +1,7 @@
 import type { CallerScope } from "../tenancy/caller-scope";
 import {
-  parseErpWriteQuery,
-  type ErpWriteQuery,
+  parseErpWriteBatch,
+  type ErpWriteBatch,
   type ErpWriteValue,
 } from "../../domain/erp/erp-writer";
 import { beforeImage, compensatingWrite, type UndoEvidence } from "../../domain/erp/erp-undo";
@@ -82,17 +82,27 @@ export interface ProposeWriteInput {
   scope: CallerScope;
   access: ErpAccess;
   connectionId: string;
-  query: ErpWriteQuery;
+  /**
+   * The writes the proposal carries.
+   *
+   * A proposal is one decision, so they are all on one model and of one
+   * method: a single write for an ordinary change, and one write per record
+   * for the reverse of a bulk edit.
+   */
+  queries: ErpWriteBatch;
   summary: string;
   /** Set when this proposal reverses an executed write; null for an original. */
   undoOf?: string | null;
   /** The conversation the turn proposed this in; null when none is bound. */
   conversationId?: string | null;
+  /** The turn (query) that proposed this; null when none is bound. */
+  queryId?: string | null;
 }
 
-function summarize(summary: string, query: ErpWriteQuery): string {
+function summarize(summary: string, queries: ErpWriteBatch): string {
   const text = summary.trim().slice(0, 500);
-  return text || `${query.method} ${query.model}`;
+  const first = queries[0];
+  return text || (first ? `${first.method} ${first.model}` : "");
 }
 
 /**
@@ -103,17 +113,22 @@ function summarize(summary: string, query: ErpWriteQuery): string {
  */
 async function readBackRecords(
   connection: ErpConnectionAccess,
-  query: ErpWriteQuery,
+  queries: ErpWriteBatch,
   ids: number[],
 ): Promise<Record<string, unknown>[]> {
-  if (ids.length === 0) return [];
-  const fields = [...new Set(["id", "display_name", ...Object.keys(query.vals)])];
+  const first = queries[0];
+  if (!first || ids.length === 0) return [];
+  const fields = new Set(["id", "display_name"]);
+  for (const query of queries) {
+    if (query.method !== "write") continue;
+    for (const field of Object.keys(query.vals)) fields.add(field);
+  }
   try {
     const result = await connection.reader.read({
       method: "search_read",
-      model: query.model,
+      model: first.model,
       domain: [["id", "in", ids]],
-      fields,
+      fields: [...fields],
       limit: ids.length,
     });
     return result.records;
@@ -123,33 +138,55 @@ async function readBackRecords(
 }
 
 /**
- * Read the values a single-record edit is about to overwrite, so a later undo
- * can restore them. Best-effort: a read the ACLs refuse leaves no before-image,
- * which simply means the edit cannot be undone — it never blocks the write.
+ * Read the values each edited record is about to overwrite, so a later undo
+ * can restore them. Best-effort: a read the ACLs refuse leaves no
+ * before-image, which simply means the edit cannot be undone — it never blocks
+ * the write. A bulk edit is captured for every record it touches, because
+ * every record held its own values.
  */
-async function captureBeforeImage(
+async function captureBeforeImages(
   connection: ErpConnectionAccess,
-  query: ErpWriteQuery,
-): Promise<Record<string, ErpWriteValue> | null> {
-  if (query.method !== "write" || query.ids.length !== 1) return null;
-  const id = query.ids[0];
-  if (id === undefined) return null;
-  const fields = Object.keys(query.vals);
+  queries: ErpWriteBatch,
+): Promise<Record<string, Record<string, ErpWriteValue>>> {
+  const first = queries[0];
+  if (!first) return {};
+  const fieldsById = new Map<number, string[]>();
+  for (const query of queries) {
+    if (query.method !== "write") continue;
+    for (const id of query.ids) {
+      const fields = fieldsById.get(id) ?? [];
+      for (const field of Object.keys(query.vals)) {
+        if (!fields.includes(field)) fields.push(field);
+      }
+      fieldsById.set(id, fields);
+    }
+  }
+  if (fieldsById.size === 0) return {};
+  const ids = [...fieldsById.keys()];
   try {
-    const description = await connection.reader.describe(query.model);
+    const description = await connection.reader.describe(first.model);
     const types: Record<string, string> = {};
     for (const [name, field] of Object.entries(description)) types[name] = field.type;
+    const fields = [...new Set(ids.flatMap((id) => fieldsById.get(id) ?? []))];
     const result = await connection.reader.read({
       method: "search_read",
-      model: query.model,
-      domain: [["id", "=", id]],
+      model: first.model,
+      domain: [["id", "in", ids]],
       fields,
-      limit: 1,
+      limit: ids.length,
     });
-    const record = result.records[0];
-    return record ? beforeImage(types, record, fields) : null;
+    const images: Record<string, Record<string, ErpWriteValue>> = {};
+    for (const record of result.records) {
+      const id = record.id;
+      if (typeof id !== "number") continue;
+      const recordFields = fieldsById.get(id);
+      if (!recordFields) continue;
+      const image = beforeImage(types, record, recordFields);
+      if (image) images[String(id)] = image;
+    }
+    return images;
   } catch {
-    return null;
+    return {};
   }
 }
 
@@ -164,8 +201,9 @@ export class ErpApprovalService {
     const tenantId = this.assertActor(scope);
     const connection = access.connections.find((candidate) => candidate.id === connectionId);
     if (!connection?.writer) throw forbidden("ERP writes are not enabled for this connection");
-    const query = parseErpWriteQuery(input.query);
-    if (!query || !connection.models.includes(query.model))
+    const queries = parseErpWriteBatch(input.queries);
+    const first = queries?.[0];
+    if (!queries || !first || !connection.models.includes(first.model))
       throw invalidInput("The ERP write is not permitted");
 
     const now = new Date();
@@ -174,16 +212,17 @@ export class ErpApprovalService {
       tenant_id: tenantId,
       user_id: scope.userId,
       connection_id: connection.id,
-      model: query.model,
-      method: query.method,
-      payload: JSON.stringify(query),
-      summary: summarize(summary, query),
+      model: first.model,
+      method: first.method,
+      payload: JSON.stringify(queries),
+      summary: summarize(summary, queries),
       status: "pending",
       result: null,
       before: null,
       records: null,
       undo_of: input.undoOf ?? null,
       conversation_id: input.conversationId ?? null,
+      query_id: input.queryId ?? null,
       created_at: now.toISOString(),
       expires_at: new Date(now.getTime() + PROPOSAL_TTL_MS).toISOString(),
       decided_at: null,
@@ -210,21 +249,27 @@ export class ErpApprovalService {
       );
       if (!connection?.writer)
         throw forbidden("ERP writes are no longer enabled for this connection");
-      const query = this.payload(row);
-      if (!connection.models.includes(query.model)) throw forbidden("ERP model access denied");
+      const queries = this.payload(row);
+      const first = queries[0];
+      if (!first) throw invalidInput("Stored write is invalid");
+      if (!connection.models.includes(first.model)) throw forbidden("ERP model access denied");
 
       // Claim before executing: a crash here leaves `executing`, never `pending`.
       await this.deps.store.setStatus(id, "executing");
       const decidedAt = new Date().toISOString();
       try {
-        // Capture the before-image while the record still holds its old values.
-        const before = await captureBeforeImage(connection, query);
-        const beforeEncoded = before ? JSON.stringify(before) : null;
-        const result = await connection.writer.write(query);
-        const encoded = JSON.stringify(result);
+        // Capture the before-image while the records still hold their old values.
+        const before = await captureBeforeImages(connection, queries);
+        const beforeEncoded = Object.keys(before).length > 0 ? JSON.stringify(before) : null;
+        const ids: number[] = [];
+        for (const query of queries) {
+          const result = await connection.writer.write(query);
+          ids.push(...result.ids);
+        }
+        const encoded = JSON.stringify({ ids });
         // Read back before storing the outcome, so the records the card shows
         // are persisted with it and survive every later read of the queue.
-        const records = await readBackRecords(connection, query, result.ids);
+        const records = await readBackRecords(connection, queries, ids);
         const recordsEncoded = records.length > 0 ? JSON.stringify(records) : null;
         await this.deps.store.setStatus(id, "executed", encoded, beforeEncoded, recordsEncoded);
         return {
@@ -278,11 +323,13 @@ export class ErpApprovalService {
       const connection = access.connections.find((candidate) => candidate.id === row.connection_id);
       if (!connection?.writer)
         throw forbidden("ERP writes are no longer enabled for this connection");
-      const query = this.payload(row);
-      if (!connection.models.includes(query.model)) throw forbidden("ERP model access denied");
+      const queries = this.payload(row);
+      const first = queries[0];
+      if (!first) throw invalidInput("Stored write is invalid");
+      if (!connection.models.includes(first.model)) throw forbidden("ERP model access denied");
 
-      const evidence = await this.undoEvidence(connection, row, query);
-      const plan = compensatingWrite(query, evidence);
+      const evidence = await this.undoEvidence(connection, row, queries);
+      const plan = compensatingWrite(queries, evidence);
       if (plan.kind === "unavailable")
         throw conflict(`This write cannot be undone: ${plan.reason}`);
       return withRecords(
@@ -290,18 +337,23 @@ export class ErpApprovalService {
           scope,
           access,
           connectionId: connection.id,
-          query: plan.query,
+          queries: plan.queries,
           summary: erpUndoSummary(row.summary, messages),
           undoOf: row.id,
           conversationId: row.conversation_id,
+          queryId: row.query_id,
         }),
       );
     });
   }
 
-  async list(scope: CallerScope, conversationId?: string): Promise<DecidedWrite[]> {
+  async list(
+    scope: CallerScope,
+    conversationId?: string,
+    queryId?: string,
+  ): Promise<DecidedWrite[]> {
     const tenantId = this.assertActor(scope);
-    const rows = await this.deps.store.listPending(tenantId, scope.userId, conversationId);
+    const rows = await this.deps.store.listPending(tenantId, scope.userId, conversationId, queryId);
     return rows.map(withRecords);
   }
 
@@ -309,9 +361,16 @@ export class ErpApprovalService {
     scope: CallerScope,
     limit: number,
     conversationId?: string,
+    queryId?: string,
   ): Promise<DecidedWrite[]> {
     const tenantId = this.assertActor(scope);
-    const rows = await this.deps.store.listDecided(tenantId, scope.userId, limit, conversationId);
+    const rows = await this.deps.store.listDecided(
+      tenantId,
+      scope.userId,
+      limit,
+      conversationId,
+      queryId,
+    );
     return rows.map(withRecords);
   }
 
@@ -334,35 +393,40 @@ export class ErpApprovalService {
     return row;
   }
 
-  /** The stored query, re-validated against the row it was staged with. */
-  private payload(row: PendingWriteRecord): ErpWriteQuery {
+  /** The stored writes, re-validated against the row they were staged with. */
+  private payload(row: PendingWriteRecord): ErpWriteBatch {
     let parsed: unknown;
     try {
       parsed = JSON.parse(row.payload);
     } catch {
       throw invalidInput("Stored write is invalid");
     }
-    const query = parseErpWriteQuery(parsed);
-    if (!query || query.model !== row.model || query.method !== row.method)
+    const queries = parseErpWriteBatch(parsed);
+    const first = queries?.[0];
+    if (!queries || !first || first.model !== row.model || first.method !== row.method)
       throw invalidInput("Stored write is invalid");
-    return query;
+    return queries;
   }
 
-  /** What the reverse needs: an edit's stored before-image, or a create's ids + active field. */
+  /** What the reverse needs: an edit's stored before-images, or a create's ids + active field. */
   private async undoEvidence(
     connection: ErpConnectionAccess,
     row: PendingWriteRecord,
-    query: ErpWriteQuery,
+    queries: ErpWriteBatch,
   ): Promise<UndoEvidence> {
-    if (query.method === "write") {
-      const before = row.before ? (JSON.parse(row.before) as Record<string, ErpWriteValue>) : null;
+    const first = queries[0];
+    if (!first) return { createdIds: [], before: {}, hasActiveField: false };
+    if (first.method === "write") {
+      const before = row.before
+        ? (JSON.parse(row.before) as Record<string, Record<string, ErpWriteValue>>)
+        : {};
       return { createdIds: [], before, hasActiveField: false };
     }
     const hasActiveField = await connection.reader
-      .describe(query.model)
+      .describe(first.model)
       .then((description) => description.active?.type === "boolean")
       .catch(() => false);
-    return { createdIds: this.executedIds(row), before: null, hasActiveField };
+    return { createdIds: this.executedIds(row), before: {}, hasActiveField };
   }
 
   /** The ids an executed create produced, read from its stored {ids} result. */
@@ -438,10 +502,10 @@ export function createErpApprovalService(service: ErpApprovalServicePort): ErpAp
   const store: ErpPendingWritePort = {
     create: (record) => service.createPendingWrite(record),
     find: (id) => service.findPendingWrite(id),
-    listPending: (tenantId, userId, conversationId) =>
-      service.listPendingWrites(tenantId, userId, conversationId),
-    listDecided: (tenantId, userId, limit, conversationId) =>
-      service.listDecidedWrites(tenantId, userId, limit, conversationId),
+    listPending: (tenantId, userId, conversationId, queryId) =>
+      service.listPendingWrites(tenantId, userId, conversationId, queryId),
+    listDecided: (tenantId, userId, limit, conversationId, queryId) =>
+      service.listDecidedWrites(tenantId, userId, limit, conversationId, queryId),
     setStatus: (id, status, result, before, records) =>
       service.setPendingWriteStatus(id, status, result, before, records),
   };

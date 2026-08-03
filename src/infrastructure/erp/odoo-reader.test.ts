@@ -390,6 +390,38 @@ describe("Odoo native JSON2 read-only adapter", () => {
       expect(io.calls).toHaveLength(1);
     });
   }
+  it("logs the remote's reason for a refusal, without the key", async () => {
+    const io = stub(
+      () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 500,
+              message: "Internal Server Error",
+              data: {
+                name: "psycopg2.errors.NotNullViolation",
+                message: `null value in column "name" ${KEY}`,
+                debug: "Traceback (most recent call last): ...",
+              },
+            },
+          }),
+          { status: 500 },
+        ),
+    );
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await failure(createOdooClient(config(), KEY, io.fetcher).read(query()));
+      // The refusal is swallowed into a code, so the operator's log is the only
+      // place the remote's own reason can still be read.
+      const line = warn.mock.calls.map((call) => call.map(String).join(" ")).join("\n");
+      expect(line).toContain("NotNullViolation");
+      expect(line).toContain("null value in column");
+      expect(line).not.toContain(KEY);
+      expect(line).not.toContain("Traceback");
+    } finally {
+      warn.mockRestore();
+    }
+  });
   it("sanitizes fetch rejection, malformed JSON, JSON-RPC and malformed method shapes", async () => {
     for (const reply of [
       () => {
@@ -752,17 +784,17 @@ describe("Odoo native JSON2 write adapter", () => {
     user_id: { string: "User", type: "many2one", relation: "res.users" },
     x_api_key: { string: "API Key", type: "char" },
   };
-  const writeIo = (reply?: (call: Call) => Response) =>
+  const writeIo = (reply?: (call: Call) => Response, created: unknown = [136]) =>
     stub((call) => {
       if (reply) return reply(call);
       if (call.url.endsWith("/context_get")) return json({ uid: 17, allowed_company_ids: [2, 3] });
       if (call.url.endsWith("/fields_get")) return json(writeSchema);
-      if (call.url.endsWith("/create")) return json([136]);
+      if (call.url.endsWith("/create")) return json(created);
       if (call.url.endsWith("/write")) return json(true);
       return json({});
     });
   const create = (vals: Record<string, unknown>) =>
-    ({ method: "create", model: "sale.order", vals }) as never;
+    ({ method: "create", model: "sale.order", records: [vals] }) as never;
 
   it("creates with verified identity, scoped context and type-coerced values", async () => {
     const io = writeIo();
@@ -779,6 +811,25 @@ describe("Odoo native JSON2 write adapter", () => {
     expect(sent?.url).toBe("http://odoo:8069/json/2/sale.order/create");
     expect(sent?.body).toEqual({
       vals_list: [{ name: "Job", partner_id: 12, tag_ids: [6, 0, [1, 2]], active: true }],
+      context: { allowed_company_ids: [2, 3] },
+    });
+  });
+
+  it("creates a bulk of records in one call, so they land together", async () => {
+    const io = writeIo(undefined, [136, 137]);
+    const result = await createOdooClient(writeConfig(), KEY, io.fetcher).write({
+      method: "create",
+      model: "sale.order",
+      records: [{ name: "First" }, { name: "Second", partner_id: 12 }],
+    });
+    expect(result).toEqual({ ids: [136, 137] });
+    expect(io.calls.map((call) => call.url.split("/").pop())).toEqual([
+      "context_get",
+      "fields_get",
+      "create",
+    ]);
+    expect(io.calls[2]?.body).toEqual({
+      vals_list: [{ name: "First" }, { name: "Second", partner_id: 12 }],
       context: { allowed_company_ids: [2, 3] },
     });
   });
@@ -814,7 +865,7 @@ describe("Odoo native JSON2 write adapter", () => {
       createOdooClient(writeConfig(), KEY, io.fetcher).write({
         method: "create",
         model: "crm.lead",
-        vals: { name: "x" },
+        records: [{ name: "x" }],
       }),
     );
     expect(io.calls).toHaveLength(0);

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import type { WeaviateClient as V3Client } from "weaviate-client";
-import type { ErpWriteQuery } from "../../domain/erp/erp-writer";
+import type { ErpWriteBatch } from "../../domain/erp/erp-writer";
 import { ErpPendingWriteStore, type PendingWriteRecord } from "./erp-pending-write";
 
-const create: ErpWriteQuery = { method: "create", model: "project.task", vals: { name: "Todo" } };
+const create: ErpWriteBatch = [
+  { method: "create", model: "project.task", records: [{ name: "Todo" }] },
+];
 
 const record = (patch: Partial<PendingWriteRecord> = {}): PendingWriteRecord => ({
   id: "11111111-1111-4111-8111-111111111111",
@@ -20,6 +22,7 @@ const record = (patch: Partial<PendingWriteRecord> = {}): PendingWriteRecord => 
   records: null,
   undo_of: null,
   conversation_id: null,
+  query_id: null,
   created_at: "2026-11-15T10:00:00.000Z",
   expires_at: "2026-11-16T10:00:00.000Z",
   decided_at: null,
@@ -102,6 +105,7 @@ describe("ErpPendingWriteStore", () => {
       records: "",
       undo_of: "",
       conversation_id: "",
+      query_id: "",
       created_at: row.created_at,
       expires_at: row.expires_at,
     });
@@ -296,6 +300,50 @@ describe("ErpPendingWriteStore", () => {
     ]);
     // No conversation filter keeps every row for the user, including legacy ones.
     expect((await store.listPending("tenant-1", "user-1")).map((r) => r.id)).toContain(legacy.id);
+  });
+
+  it("scopes pending and decided lists to one turn within a conversation", async () => {
+    // Two writes staged in the same chat but different turns: each card reads
+    // only its own turn, so a later proposal never pollutes an earlier turn.
+    const { store, inserts } = fakeClient();
+    const here = record({
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      conversation_id: "conv-1",
+      query_id: "q-1",
+    });
+    const otherTurn = record({
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      conversation_id: "conv-1",
+      query_id: "q-2",
+    });
+    const decidedHere = record({
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      conversation_id: "conv-1",
+      query_id: "q-1",
+      status: "executed",
+      result: JSON.stringify({ ids: [136] }),
+      decided_at: "2026-11-15T11:00:00.000Z",
+    });
+    const decidedOtherTurn = record({
+      id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      conversation_id: "conv-1",
+      query_id: "q-2",
+      status: "discarded",
+      decided_at: "2026-11-15T12:00:00.000Z",
+    });
+    for (const row of [here, otherTurn, decidedHere, decidedOtherTurn]) await store.create(row);
+    expect(inserts[0]?.properties.query_id).toBe("q-1");
+    expect(
+      (await store.listPending("tenant-1", "user-1", "conv-1", "q-1")).map((r) => r.id),
+    ).toEqual([here.id]);
+    expect(
+      (await store.listDecided("tenant-1", "user-1", 10, "conv-1", "q-1")).map((r) => r.id),
+    ).toEqual([decidedHere.id]);
+    // The conversation alone still returns both turns' rows.
+    expect((await store.listPending("tenant-1", "user-1", "conv-1")).map((r) => r.id)).toEqual([
+      here.id,
+      otherTurn.id,
+    ]);
   });
 
   it("claims and completes by updating status, result and decided_at without clobbering the payload", async () => {

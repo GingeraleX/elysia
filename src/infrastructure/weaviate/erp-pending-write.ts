@@ -42,7 +42,7 @@ export interface PendingWriteRecord {
   connection_id: string;
   model: string;
   method: "create" | "write";
-  /** The validated ErpWriteQuery, as JSON text. Re-parsed before it is executed. */
+  /** The validated ErpWriteBatch, as JSON text. Re-parsed before it is executed. */
   payload: string;
   summary: string;
   status: PendingWriteStatus;
@@ -56,6 +56,8 @@ export interface PendingWriteRecord {
   undo_of: string | null;
   /** The conversation this write was proposed in; null for a legacy row. */
   conversation_id: string | null;
+  /** The turn (query) this write was proposed in; null for a legacy row. */
+  query_id: string | null;
   created_at: string;
   expires_at: string;
   decided_at: string | null;
@@ -70,6 +72,7 @@ export interface ErpPendingWritePort {
     tenantId: string,
     userId: string,
     conversationId?: string,
+    queryId?: string,
   ): Promise<PendingWriteRecord[]>;
   /** The proposer's decided proposals, newest decision first, up to `limit`. */
   listDecided(
@@ -77,6 +80,7 @@ export interface ErpPendingWritePort {
     userId: string,
     limit: number,
     conversationId?: string,
+    queryId?: string,
   ): Promise<PendingWriteRecord[]>;
   setStatus(
     id: string,
@@ -110,6 +114,7 @@ const PROPERTIES = [
   "records",
   "undo_of",
   "conversation_id",
+  "query_id",
   "created_at",
   "expires_at",
   "decided_at",
@@ -156,6 +161,7 @@ function toRecord(row: GraphQLRow): PendingWriteRecord | null {
     records: asString(row, "records") || null,
     undo_of: asString(row, "undo_of") || null,
     conversation_id: asString(row, "conversation_id") || null,
+    query_id: asString(row, "query_id") || null,
     created_at,
     expires_at,
     decided_at: asIsoString(row, "decided_at") || null,
@@ -189,6 +195,7 @@ export class ErpPendingWriteStore implements ErpPendingWritePort {
         records: record.records ?? "",
         undo_of: record.undo_of ?? "",
         conversation_id: record.conversation_id ?? "",
+        query_id: record.query_id ?? "",
         created_at: record.created_at,
         expires_at: record.expires_at,
         // A date property rejects ""; an undecided proposal leaves it absent.
@@ -214,6 +221,7 @@ export class ErpPendingWriteStore implements ErpPendingWritePort {
     tenantId: string,
     userId: string,
     conversationId?: string,
+    queryId?: string,
   ): Promise<PendingWriteRecord[]> {
     return this.port.retry(async () => {
       const collection = await this.collection();
@@ -225,6 +233,7 @@ export class ErpPendingWriteStore implements ErpPendingWritePort {
           ...(conversationId
             ? [collection.filter.byProperty("conversation_id").equal(conversationId)]
             : []),
+          ...(queryId ? [collection.filter.byProperty("query_id").equal(queryId)] : []),
         ),
         limit: 100,
         returnProperties: [...PROPERTIES],
@@ -242,6 +251,7 @@ export class ErpPendingWriteStore implements ErpPendingWritePort {
     userId: string,
     limit: number,
     conversationId?: string,
+    queryId?: string,
   ): Promise<PendingWriteRecord[]> {
     return this.port.retry(async () => {
       const collection = await this.collection();
@@ -252,6 +262,7 @@ export class ErpPendingWriteStore implements ErpPendingWritePort {
           ...(conversationId
             ? [collection.filter.byProperty("conversation_id").equal(conversationId)]
             : []),
+          ...(queryId ? [collection.filter.byProperty("query_id").equal(queryId)] : []),
         ),
         limit: 100,
         returnProperties: [...PROPERTIES],

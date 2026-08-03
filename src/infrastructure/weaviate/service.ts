@@ -395,16 +395,18 @@ export class WeaviateService {
     tenantId: string,
     userId: string,
     conversationId?: string,
+    queryId?: string,
   ): Promise<PendingWriteRecord[]> {
-    return this.pendingWrites.listPending(tenantId, userId, conversationId);
+    return this.pendingWrites.listPending(tenantId, userId, conversationId, queryId);
   }
   async listDecidedWrites(
     tenantId: string,
     userId: string,
     limit: number,
     conversationId?: string,
+    queryId?: string,
   ): Promise<PendingWriteRecord[]> {
-    return this.pendingWrites.listDecided(tenantId, userId, limit, conversationId);
+    return this.pendingWrites.listDecided(tenantId, userId, limit, conversationId, queryId);
   }
   async setPendingWriteStatus(
     id: string,

@@ -11,6 +11,16 @@ export interface ErpField {
   label: string;
   type: string;
   relation?: string;
+  /** Odoo requires a value before the record can be created. */
+  required?: boolean;
+  /** Odoo locks the field; a write must not set it. */
+  readonly?: boolean;
+  /**
+   * Odoo derives the field from others (non-empty depends). A derived link is
+   * Odoo's to fill; a derived scalar the reader supplies is Odoo's only when
+   * nothing sets it.
+   */
+  computed?: boolean;
 }
 
 export type ErpScalar = string | number | boolean | null;

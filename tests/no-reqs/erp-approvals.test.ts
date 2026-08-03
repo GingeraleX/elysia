@@ -24,7 +24,11 @@ const caller = (patch: Partial<CallerScope> = {}): CallerScope => ({
   ...patch,
 });
 
-const create: ErpWriteQuery = { method: "create", model: "project.task", vals: { name: "Todo" } };
+const create: ErpWriteQuery = {
+  method: "create",
+  model: "project.task",
+  records: [{ name: "Todo" }],
+};
 const reader = {} as ErpReader;
 
 function fakeStore() {
@@ -37,17 +41,18 @@ function fakeStore() {
       const row = rows.get(id);
       return row ? { ...row } : null;
     },
-    listPending: async (tenantId, userId, conversationId) =>
+    listPending: async (tenantId, userId, conversationId, queryId) =>
       [...rows.values()]
         .filter(
           (r) =>
             r.tenant_id === tenantId &&
             r.user_id === userId &&
             r.status === "pending" &&
-            (conversationId === undefined || r.conversation_id === conversationId),
+            (conversationId === undefined || r.conversation_id === conversationId) &&
+            (queryId === undefined || r.query_id === queryId),
         )
         .map((r) => ({ ...r })),
-    listDecided: async (tenantId, userId, limit, conversationId) =>
+    listDecided: async (tenantId, userId, limit, conversationId, queryId) =>
       [...rows.values()]
         .filter(
           (r) =>
@@ -55,7 +60,8 @@ function fakeStore() {
             r.user_id === userId &&
             r.decided_at !== null &&
             (r.status === "executed" || r.status === "failed" || r.status === "discarded") &&
-            (conversationId === undefined || r.conversation_id === conversationId),
+            (conversationId === undefined || r.conversation_id === conversationId) &&
+            (queryId === undefined || r.query_id === queryId),
         )
         .sort((a, b) => (b.decided_at ?? "").localeCompare(a.decided_at ?? ""))
         .slice(0, limit)
@@ -127,14 +133,15 @@ function harness(
         headers: authorization ? { authorization } : {},
       }),
     );
-  const stage = (patch: Partial<CallerScope> = {}, conversationId?: string) =>
+  const stage = (patch: Partial<CallerScope> = {}, conversationId?: string, queryId?: string) =>
     service.propose({
       scope: caller(patch),
       access: access(writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "Add a todo",
       conversationId,
+      queryId,
     });
   return { request, store, calls, service, stage };
 }
@@ -154,7 +161,7 @@ describe("ERP approval routes", () => {
       method: "create",
       summary: "Add a todo",
       status: "pending",
-      query: create,
+      queries: [create],
       result: null,
     });
   });
@@ -189,6 +196,23 @@ describe("ERP approval routes", () => {
     await h.request("POST", `/erp/writes/${decidedHere.id}/approve`);
     h.store.rows.get(decidedHere.id)!.decided_at = "2026-11-15T10:00:00.000Z";
     const response = await h.request("GET", "/erp/writes?conversation=conv-1");
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      writes: Record<string, unknown>[];
+      decided: Record<string, unknown>[];
+    };
+    expect(body.writes.map((w) => w.id)).toEqual([pendingHere.id]);
+    expect(body.decided.map((w) => w.id)).toEqual([decidedHere.id]);
+  });
+
+  it("filters the queue and trace to one turn within a conversation", async () => {
+    const h = harness();
+    const pendingHere = await h.stage({}, "conv-1", "q-1");
+    const decidedHere = await h.stage({}, "conv-1", "q-1");
+    await h.stage({}, "conv-1", "q-2"); // another turn of the same chat
+    await h.request("POST", `/erp/writes/${decidedHere.id}/approve`);
+    h.store.rows.get(decidedHere.id)!.decided_at = "2026-11-15T10:00:00.000Z";
+    const response = await h.request("GET", "/erp/writes?conversation=conv-1&query=q-1");
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       writes: Record<string, unknown>[];
@@ -253,7 +277,7 @@ describe("ERP approval routes", () => {
       scope: caller(),
       access: access(writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "Add a todo",
     });
     const response = await app.handle(
@@ -322,7 +346,7 @@ describe("ERP approval routes", () => {
       scope: caller(),
       access: access(writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "Add a todo",
     });
     const handle = (path: string) =>
@@ -339,7 +363,7 @@ describe("ERP approval routes", () => {
     expect(body.write).toMatchObject({
       status: "pending",
       undoOf: record.id,
-      query: { method: "write", model: "project.task", ids: [64], vals: { active: false } },
+      queries: [{ method: "write", model: "project.task", ids: [64], vals: { active: false } }],
     });
     // The reverse is staged, not run: only the original create executed.
     expect(calls).toEqual([create]);
@@ -429,7 +453,7 @@ describe("ERP approval routes", () => {
       scope: caller(),
       access: access(writer),
       connectionId: "odoo",
-      query: create,
+      queries: [create],
       summary: "Add a todo",
     });
     const response = await app.handle(

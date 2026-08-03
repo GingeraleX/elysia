@@ -23,6 +23,7 @@ import {
   isSafeErpModel,
 } from "../../domain/erp/erp-policy";
 import { SafeErpError } from "../../domain/erp/erp-error";
+import { logInfo, logWarn } from "../../shared/pipeline-logger";
 import { validateErpAddress, validateErpEndpoint, validateErpHost } from "./endpoint";
 
 export { validateErpEndpoint } from "./endpoint";
@@ -89,8 +90,68 @@ function cancelled(): SafeErpError {
 function assertActive(signal?: AbortSignal): void {
   if (signal?.aborted) throw cancelled();
 }
+/** How much of a refusal body the operator's log may quote. */
+const REASON_BYTES = 8192;
+/**
+ * The remote's own words for a refusal: the error's name and message, with its
+ * traceback dropped and our key redacted. The reader never sees this — it is the
+ * operator's log, so a refusal the adapter turns into a code stays diagnosable.
+ */
+function remoteReason(text: string, apiKey: string): string {
+  let reason = "";
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (object(parsed)) {
+      const error = object(parsed.error) ? parsed.error : undefined;
+      if (error) {
+        const data = object(error.data) ? error.data : undefined;
+        const message =
+          data && typeof data.message === "string"
+            ? data.message
+            : typeof error.message === "string"
+              ? error.message
+              : "";
+        const name = data && typeof data.name === "string" ? data.name : "";
+        reason = [name, message].filter(Boolean).join(": ");
+      }
+    }
+  } catch {
+    reason = "";
+  }
+  if (!reason) reason = text;
+  return reason.split(apiKey).join("[redacted]").replace(/\s+/g, " ").slice(0, 400);
+}
+/** Read at most `max` bytes of a refusal body, so a huge body cannot be quoted. */
+async function readReason(response: Response, max: number): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let text = "";
+  let size = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      text += decoder.decode(chunk.value, { stream: true });
+      if (size >= max) break;
+    }
+    text += decoder.decode();
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return text;
+}
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+/**
+ * A scalar Odoo derives from other fields and still demands: the reader sets
+ * it, because nothing else would. A derived link is Odoo's alone.
+ */
+function isRequiredScalar(field: ErpField): boolean {
+  return field.required === true && !RELATIONS.has(field.type);
 }
 function ids(value: unknown): value is number[] {
   return (
@@ -261,7 +322,16 @@ export function createOdooClient(
         throw new SafeErpError("redirect_refused", "ERP redirect refused");
       if (response.status === 401 || response.status === 403)
         throw new SafeErpError("access_denied", "ERP access denied");
-      if (!response.ok) throw new SafeErpError("request_failed", "ERP request failed");
+      if (!response.ok) {
+        let reason: string;
+        try {
+          reason = remoteReason(await readReason(response, REASON_BYTES), apiKey);
+        } catch {
+          reason = "body unreadable";
+        }
+        logWarn(`ERP request failed status=${response.status} reason=${reason}`);
+        throw new SafeErpError("request_failed", "ERP request failed");
+      }
       const contentLength = response.headers.get("content-length");
       if (contentLength && Number(contentLength) > MAX_BYTES)
         throw new SafeErpError("response_too_large", "ERP response too large");
@@ -280,7 +350,16 @@ export function createOdooClient(
         text += decoder.decode(chunk.value, { stream: true });
       }
       text += decoder.decode();
-      const result: unknown = JSON.parse(text);
+      let result: unknown;
+      try {
+        result = JSON.parse(text);
+      } catch {
+        logWarn(`ERP response unparseable reason=${remoteReason(text, apiKey)}`);
+        throw new SafeErpError("request_failed", "ERP request failed");
+      }
+      // A refusal the remote reports with a success status still has to be loggable.
+      if (object(result) && object(result.error))
+        logWarn(`ERP request refused reason=${remoteReason(text, apiKey)}`);
       // Successful payloads must not echo credentials or remote tracebacks either.
       const decoded = JSON.stringify(result);
       if (text.includes(apiKey) || decoded.includes(apiKey) || /traceback/i.test(decoded))
@@ -330,7 +409,7 @@ export function createOdooClient(
     const value = await scoped(
       model,
       "fields_get",
-      { attributes: ["string", "type", "relation"] },
+      { attributes: ["string", "type", "relation", "required", "readonly", "depends"] },
       signal,
     );
     assertActive(signal);
@@ -356,6 +435,12 @@ export function createOdooClient(
         label: field.string,
         type: field.type,
         ...(typeof relation === "string" ? { relation } : {}),
+        // Only the true flags matter to the write guard; a non-boolean is noise.
+        ...(field.required === true ? { required: true } : {}),
+        ...(field.readonly === true ? { readonly: true } : {}),
+        // A non-empty depends marks a field Odoo computes from others: it reports
+        // readonly:false yet rejects a direct write, so the guard treats it as locked.
+        ...(Array.isArray(field.depends) && field.depends.length > 0 ? { computed: true } : {}),
       };
     }
     return fields;
@@ -577,18 +662,37 @@ export function createOdooClient(
     assertActive(signal);
     const fields = await describe(query.model, signal);
     assertActive(signal);
-    const vals: Record<string, unknown> = {};
-    for (const [name, value] of Object.entries(query.vals)) {
-      const field = fields[name];
-      if (!field || !Object.prototype.hasOwnProperty.call(fields, name)) invalid();
-      vals[name] = coerceWriteValue(field, value);
-    }
+    // One record's values, checked against the field's live type. A readonly
+    // field is Odoo's alone. A link Odoo derives from another record (the
+    // invoice address from the customer) is rejected when sent. A computed
+    // scalar is content the reader gave: Odoo derives it only when nothing
+    // sets it, and a required one it cannot derive (a lead's title) is refused
+    // unless the reader sets it.
+    const coerce = (values: Record<string, ErpWriteValue>): Record<string, unknown> => {
+      const coerced: Record<string, unknown> = {};
+      for (const [name, value] of Object.entries(values)) {
+        const field = fields[name];
+        if (!field || !Object.prototype.hasOwnProperty.call(fields, name)) invalid();
+        if (field.readonly === true) continue;
+        if (field.computed === true && !isRequiredScalar(field)) {
+          logInfo(
+            `ERP write dropped field=${name} required=${field.required === true} type=${field.type}`,
+          );
+          continue;
+        }
+        coerced[name] = coerceWriteValue(field, value);
+      }
+      return coerced;
+    };
     if (query.method === "create") {
-      const value = await scoped(query.model, "create", { vals_list: [vals] }, signal);
+      // A bulk create is one call: the records land together or not at all.
+      const valsList = query.records.map((record) => coerce(record));
+      const value = await scoped(query.model, "create", { vals_list: valsList }, signal);
       assertActive(signal);
-      if (!Array.isArray(value) || value.length !== 1 || !ids(value)) malformed();
+      if (!Array.isArray(value) || value.length !== valsList.length || !ids(value)) malformed();
       return { ids: [...value] };
     }
+    const vals = coerce(query.vals);
     const value = await scoped(query.model, "write", { ids: query.ids, vals }, signal);
     assertActive(signal);
     if (value !== true) malformed();

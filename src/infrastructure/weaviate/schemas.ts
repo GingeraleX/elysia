@@ -400,7 +400,7 @@ export const WEAVIATE_CLASSES: Record<string, ClassDefinition> = {
         name: "payload",
         dataType: ["text"],
         tokenization: "word",
-        description: "JSON: the validated ErpWriteQuery",
+        description: "JSON: the validated ErpWriteBatch",
       },
       { name: "summary", dataType: ["text"], tokenization: "word" },
       {
@@ -438,6 +438,12 @@ export const WEAVIATE_CLASSES: Record<string, ClassDefinition> = {
         dataType: ["text"],
         tokenization: "field",
         description: "The conversation this write was proposed in",
+      },
+      {
+        name: "query_id",
+        dataType: ["text"],
+        tokenization: "field",
+        description: "The turn (query) this write was proposed in",
       },
       { name: "created_at", dataType: ["date"] },
       { name: "expires_at", dataType: ["date"] },
