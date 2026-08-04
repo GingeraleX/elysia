@@ -9,9 +9,9 @@ import { detectLocale, getMessages } from "../../../domain/locales";
 import { logInfo, logError } from "../../../shared/pipeline-logger";
 import type { ConfigPort, ConversationPort, TenantPort } from "../route-deps";
 import { callLLM, loadSettingsForUser } from "./llm";
-import { parseQuestionList } from "../../../application/llm/question-list";
+import { parseSuggestionList } from "../../../application/llm/question-list";
 import {
-  digestTableFences,
+  digestDisplayFences,
   followUpSystemPrompt,
 } from "../../../application/chat/follow-up-context";
 
@@ -48,7 +48,7 @@ export default function createUtilFollowUpRoutes(
                 historyText = recent
                   .map((t: { role?: string; type?: string; content?: string; text?: string }) => {
                     const role = t?.role ?? t?.type ?? "user";
-                    const content = digestTableFences(t?.content ?? t?.text ?? "");
+                    const content = digestDisplayFences(t?.content ?? t?.text ?? "");
                     return `${role}: ${content}`;
                   })
                   .filter(Boolean)
@@ -66,8 +66,8 @@ export default function createUtilFollowUpRoutes(
 
             // /no_think: prevents Qwen3 thinking chain from consuming all tokens.
             const userPrompt = historyText
-              ? `/no_think\nConversation:\n${historyText}${collectionCtx}\n\nSuggest 3 follow-up questions.`
-              : `/no_think\nSuggest 3 useful follow-up questions for a business data assistant.${collectionCtx}`;
+              ? `/no_think\nConversation:\n${historyText}${collectionCtx}\n\nSuggest 3 follow-up items in the user's own voice.`
+              : `/no_think\nSuggest 3 useful follow-up items in the user's own voice for a business data assistant.${collectionCtx}`;
 
             const raw = await callLLM(
               [
@@ -82,9 +82,10 @@ export default function createUtilFollowUpRoutes(
               `[follow_up_suggestions] raw output (${raw.length} chars): ${raw.slice(0, 300)}`,
             );
 
-            // Only real questions: a model that reasons before answering must not
-            // have its preamble served to the reader as a suggestion.
-            const suggestions = parseQuestionList(raw).slice(0, 3);
+            // Commands and questions alike, but never a reasoning preamble:
+            // a model that thinks before answering must not have its chain of
+            // thought served to the reader as a suggestion.
+            const suggestions = parseSuggestionList(raw).slice(0, 3);
 
             logInfo(`[follow_up_suggestions] parsed ${suggestions.length} suggestions`);
 

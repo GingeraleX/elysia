@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { parseQuestionList } from "../../src/application/llm/question-list";
+import { parseQuestionList, parseSuggestionList } from "../../src/application/llm/question-list";
 
 describe("parseQuestionList", () => {
   it("keeps a clean numbered list of questions", () => {
@@ -57,6 +57,79 @@ describe("parseQuestionList", () => {
 
   it("drops lines that are too short to be a question", () => {
     expect(parseQuestionList("1. ok?\n2. Quali lead sono caldi?")).toEqual([
+      "Quali lead sono caldi?",
+    ]);
+  });
+});
+
+describe("parseSuggestionList", () => {
+  it("keeps numbered commands and questions in the user's own voice", () => {
+    const raw = [
+      "1. Crea una task per il file upload in chat.",
+      "2. Mostrami le task aperte assegnate a me.",
+      "3. Quali preventivi menzionano la fornitura di caffè?",
+    ].join("\n");
+    expect(parseSuggestionList(raw)).toEqual([
+      "Crea una task per il file upload in chat.",
+      "Mostrami le task aperte assegnate a me.",
+      "Quali preventivi menzionano la fornitura di caffè?",
+    ]);
+  });
+
+  it("keeps numbered commands without a closing period", () => {
+    const raw = "1. Crea una task per il file upload\n2. Aggiorna la descrizione della task";
+    expect(parseSuggestionList(raw)).toEqual([
+      "Crea una task per il file upload",
+      "Aggiorna la descrizione della task",
+    ]);
+  });
+
+  it("drops a reasoning preamble and keeps the numbered commands after it", () => {
+    const raw = [
+      "**Analyze the Request:**",
+      "",
+      '* Input: Conversation history (user asked "sei sicuro?", assistant confirmed).',
+      "* Knowledge base collections available: Analisi_competenze_e_gap.",
+      "",
+      "1. Crea una task per il file upload in chat.",
+      "2. Mostrami le task aperte assegnate a me.",
+      "3. Quali preventivi sono in bozza?",
+    ].join("\n");
+    expect(parseSuggestionList(raw)).toEqual([
+      "Crea una task per il file upload in chat.",
+      "Mostrami le task aperte assegnate a me.",
+      "Quali preventivi sono in bozza?",
+    ]);
+  });
+
+  it("drops unnumbered prose bullets even when they end in a period", () => {
+    const raw = "* Knowledge base collections available: Preventivi.\n- Input: conversation history.";
+    expect(parseSuggestionList(raw)).toEqual([]);
+  });
+
+  it("drops numbered headings that end in a colon", () => {
+    const raw = "1. Analyze the request:\n2. Crea una task per il file upload in chat.";
+    expect(parseSuggestionList(raw)).toEqual(["Crea una task per il file upload in chat."]);
+  });
+
+  it("reads a JSON array of commands and questions", () => {
+    const raw = '["Crea una task per il file upload.", "Quali lead sono caldi?"]';
+    expect(parseSuggestionList(raw)).toEqual([
+      "Crea una task per il file upload.",
+      "Quali lead sono caldi?",
+    ]);
+  });
+
+  it("drops lines that are too short to be a suggestion", () => {
+    expect(parseSuggestionList("1. ok.\n2. Mostrami le task aperte assegnate a me.")).toEqual([
+      "Mostrami le task aperte assegnate a me.",
+    ]);
+  });
+
+  it("ignores fences around the list", () => {
+    const raw = "```\n1. Crea una task per il file upload.\n2. Quali lead sono caldi?\n```";
+    expect(parseSuggestionList(raw)).toEqual([
+      "Crea una task per il file upload.",
       "Quali lead sono caldi?",
     ]);
   });
