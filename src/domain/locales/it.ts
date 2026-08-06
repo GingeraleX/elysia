@@ -58,13 +58,17 @@ const it: Messages = {
       "Non posso eseguire questa operazione in Silkode: supporta solo letture e scritture di creazione/modifica approvate, e solo per i modelli abilitati dal tuo owner. Per rimuovere un record, archivialo con una modifica (ad esempio impostandolo come inattivo) oppure eliminalo direttamente nel tuo CRM.",
     erpModelUnavailable:
       "Questo modello Silkode non è disponibile sulla tua connessione. Posso leggere o proporre modifiche solo per i modelli abilitati dal tuo owner. Chiedi di un modello consentito, oppure fai abilitare questo modello nelle impostazioni ERP da un owner.",
+    erpNeedsInput:
+      "Per preparare questa modifica mi serve ancora: {fields}. Indicami il valore (per un cliente o un altro record collegato, il suo nome) e richiedimelo.",
     erpWriteProposed:
       "Ho preparato questa modifica in Silkode. Non è ancora stata eseguita: approvandola nella scheda di approvazione qui sotto la eseguirai, oppure puoi annullarla.",
     erpReadFailed:
       "Non sono riuscito a leggere dati da Silkode per questa richiesta, quindi non ci sono record da mostrare. L'errore qui sotto spiega cosa è andato storto: prova a riformulare la domanda o a chiedere altri campi.",
     erpSummaryCreate: "Crea {model}",
     erpSummaryCreateNamed: "Crea {model} '{name}'",
+    erpSummaryCreateMany: "Crea {count} record in {model}",
     erpSummaryUpdate: "Aggiorna {model} {ids} ({fields})",
+    erpSummaryUpdateMany: "Aggiorna {count} record in {model} ({fields})",
     erpSummaryUndo: "Ripristino: {summary}",
     erpDecidedContext:
       "L'utente ha già deciso alcune proposte di scrittura Silkode; gli esiti sono elencati qui sotto (executed = la modifica è stata applicata, discarded = non è stato scritto nulla, failed = non è stato possibile applicare la modifica). Sono decisioni passate, non in sospeso. Quando l'utente chiede di una modifica recente, rispondi in base a questi esiti e a letture ERP live, non ai turni precedenti della conversazione. Non puoi approvarle, annullarle, eseguirle o ripristinarle tu stesso.",
@@ -115,6 +119,8 @@ const it: Messages = {
       "Hai esaurito i {limit} messaggi guest di oggi. Si azzera alle {resets} (UTC). Crea un account per continuare.",
     guestIngestionBlocked:
       "L'importazione di documenti richiede un account approvato. Puoi comunque chattare come guest.",
+    modelBusy:
+      "L'AI è occupata in questo momento, quindi questa risposta è incompleta. Riprova tra un momento.",
     modelTimedOut: "Il modello non ha risposto in tempo. Riprova.",
     streamCutShort:
       "Il modello ha smesso di rispondere in tempo, quindi questa risposta potrebbe essere incompleta.",
@@ -161,6 +167,10 @@ const it: Messages = {
       ruleFired: "Una regola ha deciso questo.",
       fallbackDefault: "Fallback — modello di routing non disponibile.",
     },
+  },
+  chart: {
+    measureByLabel: "{value} per {label} da {collection}",
+    countByLabel: "Conteggio per {label} da {collection}",
   },
   audit: {
     signInRequired: "L'audit grezzo è disponibile solo per account autenticati e approvati.",

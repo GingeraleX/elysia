@@ -58,13 +58,17 @@ const fr: Messages = {
       "Je ne peux pas effectuer cette opération dans Silkode — il ne prend en charge que les lectures et les écritures de création/modification approuvées, et uniquement pour les modèles activés par votre owner. Pour retirer un enregistrement, archivez-le via une modification (par exemple en le marquant inactif) ou supprimez-le directement dans votre CRM.",
     erpModelUnavailable:
       "Ce modèle Silkode n'est pas disponible sur votre connexion. Je ne peux lire ou proposer des modifications que pour les modèles activés par votre owner. Demandez un modèle autorisé, ou faites activer celui-ci par un owner dans les paramètres ERP.",
+    erpNeedsInput:
+      "Pour préparer cette modification, il me manque encore : {fields}. Indiquez-moi la valeur (pour un client ou un autre enregistrement lié, son nom) et demandez-le-moi à nouveau.",
     erpWriteProposed:
       "J'ai préparé cette modification dans Silkode. Elle n'a pas encore été exécutée : approuvez-la dans la carte d'approbation ci-dessous pour l'exécuter, ou annulez-la là.",
     erpReadFailed:
       "Je n'ai pu lire aucune donnée dans Silkode pour cette demande, il n'y a donc aucun enregistrement à afficher. L'erreur ci-dessous explique ce qui s'est mal passé — reformulez la question ou demandez d'autres champs.",
     erpSummaryCreate: "Créer {model}",
     erpSummaryCreateNamed: "Créer {model} '{name}'",
+    erpSummaryCreateMany: "Créer {count} enregistrements dans {model}",
     erpSummaryUpdate: "Modifier {model} {ids} ({fields})",
+    erpSummaryUpdateMany: "Modifier {count} enregistrements dans {model} ({fields})",
     erpSummaryUndo: "Restauration : {summary}",
     erpDecidedContext:
       "L'utilisateur a déjà décidé certaines propositions d'écriture Silkode ; les résultats sont listés ci-dessous (executed = la modification a été appliquée, discarded = rien n'a été écrit, failed = la modification n'a pas pu être appliquée). Ce sont des décisions passées, pas en attente. Lorsque l'utilisateur interroge sur une modification récente, réponds à partir de ces résultats et de lectures ERP en direct, pas des tours précédents de la conversation. Tu ne peux ni les approuver, ni les annuler, ni les exécuter, ni les rétablir toi-même.",
@@ -117,6 +121,8 @@ const fr: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelBusy:
+      "L'IA est occupée en ce moment, cette réponse est donc incomplète. Réessayez dans un instant.",
     modelTimedOut: "Le modèle n'a pas répondu à temps. Veuillez réessayer.",
     streamCutShort:
       "Le modèle a cessé de répondre à temps, cette réponse est peut-être incomplète.",
@@ -164,6 +170,10 @@ const fr: Messages = {
       ruleFired: "Une règle a décidé cela.",
       fallbackDefault: "Repli — modèle de routage indisponible.",
     },
+  },
+  chart: {
+    measureByLabel: "{value} par {label} de {collection}",
+    countByLabel: "Nombre par {label} de {collection}",
   },
   audit: {
     signInRequired: "L'audit brut est réservé aux comptes connectés et approuvés.",

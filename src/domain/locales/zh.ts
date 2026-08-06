@@ -55,13 +55,17 @@ const zh: Messages = {
       "我无法在 Silkode 中执行该操作——它仅支持读取以及经批准的创建／编辑写入，且仅限您的所有者已启用的模型。要移除某条记录，请通过编辑将其归档（例如设为停用），或直接在您的 CRM 中删除。",
     erpModelUnavailable:
       "该 Silkode 模型在您的连接上不可用。我只能读取或提议更改您的所有者已启用的模型。请询问一个允许的模型，或让所有者在 ERP 设置中启用此模型。",
+    erpNeedsInput:
+      "要准备此更改，我还需要：{fields}。请告诉我相应的值（客户或其他关联记录则提供其名称），然后再次提出请求。",
     erpWriteProposed:
       "我已在 Silkode 中准备好此更改。它尚未执行——在下方的审批卡片中批准即可执行，也可以在那里取消。",
     erpReadFailed:
       "我无法为此请求从 Silkode 读取任何数据，因此没有可显示的记录。下方的错误说明了问题所在——请尝试换一种问法，或询问其他字段。",
     erpSummaryCreate: "创建{model}",
     erpSummaryCreateNamed: "创建{model} '{name}'",
+    erpSummaryCreateMany: "在{model}中创建{count}条记录",
     erpSummaryUpdate: "更新{model} {ids}（{fields}）",
+    erpSummaryUpdateMany: "更新{model}中的{count}条记录（{fields}）",
     erpSummaryUndo: "撤销：{summary}",
     erpDecidedContext:
       "用户已经决定了一些 Silkode 写入提案；结果如下所列（executed = 更改已应用，discarded = 未写入任何内容，failed = 无法应用更改）。这些是过去的决定，而非待处理。当用户询问最近的更改时，请根据这些结果和实时 ERP 读取来回答，而不是依据之前的对话轮次。你自己无法批准、取消、执行或撤销它们。",
@@ -112,6 +116,7 @@ const zh: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelBusy: "AI 目前正忙，因此此回答不完整。请稍后再试。",
     modelTimedOut: "模型未能及时响应，请重试。",
     streamCutShort: "模型未能及时完成响应，此回答可能不完整。",
     stopped: "此回答在完成前已停止。",
@@ -153,6 +158,10 @@ const zh: Messages = {
       ruleFired: "由规则决定。",
       fallbackDefault: "回退 — 路由模型不可用。",
     },
+  },
+  chart: {
+    measureByLabel: "{collection} 的 {value}（按 {label}）",
+    countByLabel: "{collection} 的计数（按 {label}）",
   },
   audit: {
     signInRequired: "原始审计仅对已登录且已批准的账户开放。",

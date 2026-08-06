@@ -57,13 +57,17 @@ const es: Messages = {
       "No puedo realizar esta operación en Silkode: solo admite lecturas y escrituras de creación/edición aprobadas, y solo para los modelos que tu owner haya habilitado. Para quitar un registro, archívalo con una edición (por ejemplo, márcalo como inactivo) o elimínalo directamente en tu CRM.",
     erpModelUnavailable:
       "Ese modelo de Silkode no está disponible en tu conexión. Solo puedo leer o proponer cambios en los modelos que tu owner haya habilitado. Pregunta por un modelo permitido o haz que un owner habilite este en la configuración de ERP.",
+    erpNeedsInput:
+      "Para preparar este cambio todavía necesito: {fields}. Dime el valor (para un cliente u otro registro vinculado, su nombre) y vuelve a pedírmelo.",
     erpWriteProposed:
       "He preparado este cambio en Silkode. Aún no se ha ejecutado: apruébalo en la tarjeta de aprobación de abajo para ejecutarlo, o cancélalo allí.",
     erpReadFailed:
       "No he podido leer datos de Silkode para esta solicitud, así que no hay registros que mostrar. El error de abajo explica qué ha fallado: prueba a reformular la pregunta o a pedir otros campos.",
     erpSummaryCreate: "Crear {model}",
     erpSummaryCreateNamed: "Crear {model} '{name}'",
+    erpSummaryCreateMany: "Crear {count} registros en {model}",
     erpSummaryUpdate: "Actualizar {model} {ids} ({fields})",
+    erpSummaryUpdateMany: "Actualizar {count} registros en {model} ({fields})",
     erpSummaryUndo: "Restaurar: {summary}",
     erpDecidedContext:
       "El usuario ya ha decidido algunas propuestas de escritura de Silkode; los resultados se enumeran abajo (executed = el cambio se aplicó, discarded = no se escribió nada, failed = no se pudo aplicar el cambio). Son decisiones pasadas, no pendientes. Cuando el usuario pregunte por un cambio reciente, responde a partir de estos resultados y de lecturas ERP en vivo, no de turnos anteriores de la conversación. No puedes aprobarlas, cancelarlas, ejecutarlas ni revertirlas tú mismo.",
@@ -114,6 +118,8 @@ const es: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelBusy:
+      "La IA está ocupada ahora mismo, por lo que esta respuesta está incompleta. Inténtalo de nuevo en un momento.",
     modelTimedOut: "El modelo no respondió a tiempo. Inténtalo de nuevo.",
     streamCutShort:
       "El modelo dejó de responder a tiempo, así que esta respuesta puede estar incompleta.",
@@ -160,6 +166,10 @@ const es: Messages = {
       ruleFired: "Una regla decidió esto.",
       fallbackDefault: "Alternativa — modelo de enrutamiento no disponible.",
     },
+  },
+  chart: {
+    measureByLabel: "{value} por {label} de {collection}",
+    countByLabel: "Recuento por {label} de {collection}",
   },
   audit: {
     signInRequired:

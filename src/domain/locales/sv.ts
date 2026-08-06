@@ -59,13 +59,17 @@ const sv: Messages = {
       "Jag kan inte utföra den åtgärden i Silkode – det stöder bara läsningar och godkända skapa/redigera-skrivningar, och endast för de modeller din owner har aktiverat. För att ta bort en post, arkivera den med en redigering (till exempel markera den som inaktiv) eller radera den direkt i ditt CRM.",
     erpModelUnavailable:
       "Den Silkode-modellen är inte tillgänglig på din anslutning. Jag kan bara läsa eller föreslå ändringar för de modeller din owner har aktiverat. Fråga efter en tillåten modell, eller be en owner aktivera den här i ERP-inställningarna.",
+    erpNeedsInput:
+      "För att förbereda den här ändringen saknar jag fortfarande: {fields}. Ange värdet (för en kund eller annan kopplad post, dess namn) och fråga igen.",
     erpWriteProposed:
       "Jag har förberett den här ändringen i Silkode. Den har inte körts än: godkänn den i godkännandekortet nedan för att köra den, eller avbryt den där.",
     erpReadFailed:
       "Jag kunde inte läsa några data från Silkode för den här begäran, så det finns inga poster att visa. Felet nedan förklarar vad som gick fel — prova att omformulera frågan eller fråga efter andra fält.",
     erpSummaryCreate: "Skapa {model}",
     erpSummaryCreateNamed: "Skapa {model} '{name}'",
+    erpSummaryCreateMany: "Skapa {count} poster i {model}",
     erpSummaryUpdate: "Uppdatera {model} {ids} ({fields})",
+    erpSummaryUpdateMany: "Uppdatera {count} poster i {model} ({fields})",
     erpSummaryUndo: "Återställ: {summary}",
     erpDecidedContext:
       "Användaren har redan beslutat om vissa Silkode-skrivförslag; resultaten listas nedan (executed = ändringen tillämpades, discarded = inget skrevs, failed = ändringen kunde inte tillämpas). Dessa är tidigare beslut, inte väntande. När användaren frågar om en nyligen gjord ändring, svara utifrån dessa resultat och live-ERP-läsningar, inte från tidigare samtalsturer. Du kan inte godkänna, avbryta, köra eller återställa dem själv.",
@@ -116,6 +120,7 @@ const sv: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelBusy: "AI:n är upptagen just nu, så svaret är ofullständigt. Försök igen om en stund.",
     modelTimedOut: "Modellen svarade inte i tid. Försök igen.",
     streamCutShort: "Modellen slutade svara i tid, så svaret kan vara ofullständigt.",
     stopped: "Det här svaret stoppades innan det var klart.",
@@ -159,6 +164,10 @@ const sv: Messages = {
       ruleFired: "En regel bestämde detta.",
       fallbackDefault: "Reserv — routeringsmodell otillgänglig.",
     },
+  },
+  chart: {
+    measureByLabel: "{value} per {label} från {collection}",
+    countByLabel: "Antal per {label} från {collection}",
   },
   audit: {
     signInRequired: "Rårevision är endast tillgänglig för inloggade, godkända konton.",

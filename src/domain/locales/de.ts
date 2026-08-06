@@ -58,13 +58,17 @@ const de: Messages = {
       "Ich kann diesen Vorgang in Silkode nicht ausführen — es unterstützt nur Lesevorgänge und genehmigte Erstell-/Änderungsschreibvorgänge, und nur für die Modelle, die dein Owner freigegeben hat. Um einen Datensatz zu entfernen, archiviere ihn per Änderung (z. B. als inaktiv markieren) oder lösche ihn direkt in deinem CRM.",
     erpModelUnavailable:
       "Dieses Silkode-Modell ist auf deiner Verbindung nicht verfügbar. Ich kann nur die Modelle lesen oder Änderungen vorschlagen, die dein Owner freigegeben hat. Frag nach einem freigegebenen Modell oder lass dieses von einem Owner in den ERP-Einstellungen aktivieren.",
+    erpNeedsInput:
+      "Um diese Änderung vorzubereiten, fehlt mir noch: {fields}. Nenne mir den Wert (bei einem Kunden oder einem anderen verknüpften Datensatz dessen Namen) und frag erneut.",
     erpWriteProposed:
       "Ich habe diese Änderung in Silkode vorbereitet. Sie wurde noch nicht ausgeführt: Genehmigen Sie sie in der Genehmigungskarte unten, um sie auszuführen, oder brechen Sie sie dort ab.",
     erpReadFailed:
       "Ich konnte für diese Anfrage keine Daten aus Silkode lesen, daher gibt es keine Datensätze zum Anzeigen. Der Fehler unten erklärt, was schiefgelaufen ist — formulieren Sie die Frage anders oder fragen Sie nach anderen Feldern.",
     erpSummaryCreate: "{model} anlegen",
     erpSummaryCreateNamed: "{model} '{name}' anlegen",
+    erpSummaryCreateMany: "{count} Datensätze in {model} anlegen",
     erpSummaryUpdate: "{model} {ids} aktualisieren ({fields})",
+    erpSummaryUpdateMany: "{count} Datensätze in {model} aktualisieren ({fields})",
     erpSummaryUndo: "Wiederherstellen: {summary}",
     erpDecidedContext:
       "Der Nutzer hat einige Silkode-Schreibvorschläge bereits entschieden; die Ergebnisse stehen unten (executed = die Änderung wurde angewendet, discarded = es wurde nichts geschrieben, failed = die Änderung konnte nicht angewendet werden). Das sind vergangene Entscheidungen, keine ausstehenden. Wenn der Nutzer nach einer kürzlichen Änderung fragt, antworte anhand dieser Ergebnisse und Live-ERP-Lesevorgängen, nicht aus früheren Gesprächsrunden. Du kannst sie nicht selbst genehmigen, abbrechen, ausführen oder rückgängig machen.",
@@ -115,6 +119,8 @@ const de: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelBusy:
+      "Die KI ist gerade ausgelastet, daher ist diese Antwort unvollständig. Bitte versuche es gleich noch einmal.",
     modelTimedOut: "Das Modell hat nicht rechtzeitig geantwortet. Bitte versuche es erneut.",
     streamCutShort:
       "Das Modell hat die Antwort zu früh abgebrochen, daher ist diese Antwort möglicherweise unvollständig.",
@@ -161,6 +167,10 @@ const de: Messages = {
       ruleFired: "Eine Regel hat das entschieden.",
       fallbackDefault: "Fallback — Routing-Modell nicht verfügbar.",
     },
+  },
+  chart: {
+    measureByLabel: "{value} nach {label} aus {collection}",
+    countByLabel: "Anzahl nach {label} aus {collection}",
   },
   audit: {
     signInRequired: "Rohe Audits sind nur für angemeldete, freigegebene Konten verfügbar.",

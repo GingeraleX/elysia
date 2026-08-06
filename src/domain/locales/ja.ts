@@ -59,13 +59,17 @@ const ja: Messages = {
       "Silkode ではこの操作を実行できません。対応しているのは読み取りと承認済みの作成／編集のみで、オーナーが有効にしたモデルに限られます。レコードを削除するには、編集でアーカイブする（例：非アクティブに設定）か、CRM 側で直接削除してください。",
     erpModelUnavailable:
       "その Silkode モデルはご利用の接続では利用できません。オーナーが有効にしたモデルのみ読み取りや変更の提案ができます。許可されたモデルについてお尋ねいただくか、オーナーに ERP 設定でこのモデルを有効にしてもらってください。",
+    erpNeedsInput:
+      "この変更を準備するには、まだ次の情報が必要です: {fields}。値（顧客などの関連レコードの場合はその名前）を教えて、再度ご依頼ください。",
     erpWriteProposed:
       "Silkode にこの変更を準備しました。まだ実行されていません。下の承認カードで承認すると実行されます。そこでキャンセルすることもできます。",
     erpReadFailed:
       "このリクエストでは Silkode からデータを読み取れなかったため、表示できるレコードがありません。下のエラーが原因を説明しています。質問を言い換えるか、他のフィールドについて尋ねてみてください。",
     erpSummaryCreate: "{model}を作成",
     erpSummaryCreateNamed: "{model} '{name}'を作成",
+    erpSummaryCreateMany: "{model}に{count}件のレコードを作成",
     erpSummaryUpdate: "{model} {ids}を更新（{fields}）",
+    erpSummaryUpdateMany: "{model}の{count}件のレコードを更新（{fields}）",
     erpSummaryUndo: "元に戻す: {summary}",
     erpDecidedContext:
       "ユーザーはすでに一部の Silkode 書き込み提案を決定しています。結果は以下のとおりです（executed = 変更が適用された、discarded = 何も書き込まれなかった、failed = 変更を適用できなかった）。これらは保留中ではなく過去の決定です。ユーザーが最近の変更について尋ねた場合は、以前の会話ターンではなく、これらの結果とライブ ERP 読み取りに基づいて回答してください。あなた自身はそれらを承認、取消、実行、または元に戻すことはできません。",
@@ -116,6 +120,8 @@ const ja: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelBusy:
+      "現在AIが混み合っています。そのため、この回答は不完全です。片刻してからもう一度お試しください。",
     modelTimedOut: "モデルが時間内に応答しませんでした。もう一度お試しください。",
     streamCutShort: "モデルが時間内に応答を打ち切ったため、この回答は不完全な可能性があります。",
     stopped: "この回答は完了前に停止されました。",
@@ -160,6 +166,10 @@ const ja: Messages = {
       ruleFired: "ルールによって決定されました。",
       fallbackDefault: "フォールバック — ルーティングモデルを利用できません。",
     },
+  },
+  chart: {
+    measureByLabel: "{collection} の {value}（{label} 別）",
+    countByLabel: "{collection} の件数（{label} 別）",
   },
   audit: {
     signInRequired: "生の監査は、サインイン済みで承認されたアカウントでのみ利用できます。",

@@ -73,6 +73,8 @@ export interface Messages {
     erpUnsupported: string;
     /** Deterministic refusal for a read of a model the connection does not expose. */
     erpModelUnavailable: string;
+    /** Deterministic ask for a required link a create is missing. `{fields}` is filled by the caller. */
+    erpNeedsInput: string;
     /** Deterministic announcement that a write was staged for the approval card. */
     erpWriteProposed: string;
     /** Deterministic answer when every ERP read hop failed and nothing was retrieved. */
@@ -80,7 +82,11 @@ export interface Messages {
     /** Deterministic proposal labels, built from the write query in the reader's language. */
     erpSummaryCreate: string;
     erpSummaryCreateNamed: string;
+    /** A bulk create: several records at once. */
+    erpSummaryCreateMany: string;
     erpSummaryUpdate: string;
+    /** A bulk edit: several records at once. */
+    erpSummaryUpdateMany: string;
     erpSummaryUndo: string;
     /** Model-facing context: proposals awaiting the user's approval-card decision. */
     erpPendingContext: string;
@@ -133,6 +139,15 @@ export interface Messages {
     guestIngestionBlocked: string;
     /** LLM call hit the connect/idle timeout before producing anything. */
     modelTimedOut: string;
+    /**
+     * The model could not be reached, so the turn is incomplete.
+     *
+     * Plain words for the reader: the local model is busy, the GPU is with
+     * another job, and asking again will do. It also carries the turn's own
+     * signal — a failure that says exactly this is a failure of the model, not
+     * of the tool.
+     */
+    modelBusy: string;
     /** Appended to the answer when the LLM stalled mid-stream. */
     streamCutShort: string;
     /**
@@ -204,6 +219,20 @@ export interface Messages {
       fallbackDocuments: string;
       fallbackDefault: string;
     };
+  };
+  /**
+   * The chart a reader asked for: the sentence under its title.
+   *
+   * The backend writes that sentence — the chart is persisted with the turn —
+   * so it is written in the reader's language, like every other word the
+   * pipeline shows. The placeholders name the fields of the chart: the measure
+   * drawn, the axis it is drawn against, and the collection it was read from.
+   */
+  chart: {
+    /** `{value}` by `{label}` from `{collection}` — the measure and its axis. */
+    measureByLabel: string;
+    /** Count by `{label}` from `{collection}` — the records counted per label. */
+    countByLabel: string;
   };
   /** Super-admin user & role management (/admin/users*) */
   users: {

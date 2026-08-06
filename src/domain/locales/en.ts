@@ -57,13 +57,17 @@ const en: Messages = {
       "I can't carry out that operation in Silkode — it only supports reads and approved create/edit writes, and only for the models your owner has enabled. To remove a record, archive it with an edit (for example, mark it inactive), or delete it directly in your CRM.",
     erpModelUnavailable:
       "That Silkode model isn't available on your connection. I can only read or propose changes for the models your owner has enabled. Ask about a permitted model, or have an owner enable this one in the ERP settings.",
+    erpNeedsInput:
+      "To prepare this change I still need: {fields}. Tell me the value (for a customer or another linked record, its name) and ask again.",
     erpWriteProposed:
       "I've prepared this change in Silkode. It hasn't been executed yet — approve it in the approval card below to run it, or cancel it there.",
     erpReadFailed:
       "I couldn't read any data from Silkode for this request, so there are no records to show. The error below explains what went wrong — try rephrasing the question or asking about other fields.",
     erpSummaryCreate: "Create {model}",
     erpSummaryCreateNamed: "Create {model} '{name}'",
+    erpSummaryCreateMany: "Create {count} records in {model}",
     erpSummaryUpdate: "Update {model} {ids} ({fields})",
+    erpSummaryUpdateMany: "Update {count} records in {model} ({fields})",
     erpSummaryUndo: "Undo: {summary}",
     erpDecidedContext:
       "The user has already decided some Silkode write proposals; the outcomes are listed below (executed = the change was applied, discarded = nothing was written, failed = the change could not be applied). These are past decisions, not pending ones. When the user asks about a recent change, answer from these outcomes and from live ERP reads, not from earlier conversation turns. You cannot approve, cancel, execute or revert them yourself.",
@@ -114,6 +118,8 @@ const en: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelBusy:
+      "The AI is busy right now, so this answer is incomplete. Please try again in a moment.",
     modelTimedOut: "The model did not respond in time. Please try again.",
     streamCutShort: "The model stopped responding in time, so this answer may be incomplete.",
     stopped: "This response was stopped before it finished.",
@@ -157,6 +163,10 @@ const en: Messages = {
       fallbackDocuments: "Fallback — routing model unavailable; searching the knowledge base.",
       fallbackDefault: "Fallback — routing model unavailable.",
     },
+  },
+  chart: {
+    measureByLabel: "{value} by {label} from {collection}",
+    countByLabel: "Count by {label} from {collection}",
   },
   audit: {
     signInRequired: "Raw audit is only available to signed-in, approved accounts.",

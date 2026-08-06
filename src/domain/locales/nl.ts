@@ -60,13 +60,17 @@ const nl: Messages = {
       "Ik kan deze bewerking niet uitvoeren in Silkode — het ondersteunt alleen leesbewerkingen en goedgekeurde create/edit-schrijfbewerkingen, en alleen voor de modellen die je owner heeft ingeschakeld. Om een record te verwijderen, archiveer het via een bewerking (bijvoorbeeld als inactief markeren) of verwijder het rechtstreeks in uw CRM.",
     erpModelUnavailable:
       "Dat Silkode-model is niet beschikbaar op je verbinding. Ik kan alleen modellen lezen of wijzigingen voorstellen die je owner heeft ingeschakeld. Vraag naar een toegestaan model, of laat een owner dit model inschakelen in de ERP-instellingen.",
+    erpNeedsInput:
+      "Om deze wijziging voor te bereiden, ontbreekt het me nog aan: {fields}. Geef me de waarde (voor een klant of een ander gekoppeld record, de naam ervan) en vraag het opnieuw.",
     erpWriteProposed:
       "Ik heb deze wijziging in Silkode voorbereid. Ze is nog niet uitgevoerd: keur ze goed in de goedkeuringskaart hieronder om ze uit te voeren, of annuleer ze daar.",
     erpReadFailed:
       "Ik kon voor dit verzoek geen gegevens uit Silkode lezen, dus er zijn geen records om te tonen. De fout hieronder legt uit wat er misging — herformuleer de vraag of vraag naar andere velden.",
     erpSummaryCreate: "{model} aanmaken",
     erpSummaryCreateNamed: "{model} '{name}' aanmaken",
+    erpSummaryCreateMany: "{count} records in {model} aanmaken",
     erpSummaryUpdate: "{model} {ids} bijwerken ({fields})",
+    erpSummaryUpdateMany: "{count} records in {model} bijwerken ({fields})",
     erpSummaryUndo: "Herstellen: {summary}",
     erpDecidedContext:
       "De gebruiker heeft al beslist over sommige Silkode-schrijfvoorstellen; de uitkomsten staan hieronder (executed = de wijziging is toegepast, discarded = er is niets geschreven, failed = de wijziging kon niet worden toegepast). Dit zijn eerdere beslissingen, geen openstaande. Wanneer de gebruiker naar een recente wijziging vraagt, antwoord dan op basis van deze uitkomsten en live ERP-leesbewerkingen, niet op basis van eerdere gespreksbeurten. Je kunt ze niet zelf goedkeuren, annuleren, uitvoeren of terugdraaien.",
@@ -117,6 +121,7 @@ const nl: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    modelBusy: "De AI is momenteel bezet, dus dit antwoord is onvolledig. Probeer het zo nog eens.",
     modelTimedOut: "Het model antwoordde niet op tijd. Probeer het opnieuw.",
     streamCutShort:
       "Het model antwoordde niet meer binnen de tijd, dus dit antwoord is mogelijk onvolledig.",
@@ -160,6 +165,10 @@ const nl: Messages = {
       ruleFired: "Een regel besloot dit.",
       fallbackDefault: "Terugval — routeringsmodel niet beschikbaar.",
     },
+  },
+  chart: {
+    measureByLabel: "{value} per {label} uit {collection}",
+    countByLabel: "Aantal per {label} uit {collection}",
   },
   audit: {
     signInRequired: "Ruwe audit is alleen beschikbaar voor aangemelde, goedgekeurde accounts.",
