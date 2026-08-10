@@ -51,11 +51,13 @@ interface Row {
   tenantId: string;
   configId: string;
   mode: ProcessingMode;
+  /** The tenant's own answer on the sidebar switch; absent means shown. */
+  showModeSwitch?: boolean;
 }
 
 const ROWS: Row[] = [
   { tenantId: TENANT_A, configId: "config-a", mode: "local" },
-  { tenantId: TENANT_B, configId: "config-b", mode: "cloud" },
+  { tenantId: TENANT_B, configId: "config-b", mode: "cloud", showModeSwitch: false },
 ];
 
 function fakeService(rows: Row[] = ROWS) {
@@ -75,7 +77,11 @@ function fakeService(rows: Row[] = ROWS) {
       if (!row) return null;
       return {
         backend: defaultBackendConfig(row.configId, {
-          settings: { ...defaultBackendConfig(row.configId).settings, PROCESSING_MODE: row.mode },
+          settings: {
+            ...defaultBackendConfig(row.configId).settings,
+            PROCESSING_MODE: row.mode,
+            ...(row.showModeSwitch === undefined ? {} : { SHOW_MODE_SWITCH: row.showModeSwitch }),
+          },
         }),
         frontend: defaultFrontendConfig(),
         weaviate_id: `weaviate-${row.configId}`,
@@ -200,6 +206,31 @@ describe("GET /api/custom/mode-status is per tenant", () => {
 
     expect(res.status).toBe(200);
     expect((await res.json()).mode).toBe("local");
+  });
+
+  it("reports the tenant's own answer on the sidebar switch", async () => {
+    // The switch belongs to the tenant, so the endpoint that reports the mode
+    // reports the switch beside it: a tenant that turned it off must be told
+    // so by every reader of its tenancy, not only by the one who set it.
+    const { service } = fakeService();
+    const app = appWith(service, new RuntimeState());
+
+    const off = await app.handle(get("/api/custom/mode-status", bearer(await token("user-b"))));
+    const on = await app.handle(get("/api/custom/mode-status", bearer(await token("user-a"))));
+
+    expect((await off.json()).show_mode_switch).toBe(false);
+    expect((await on.json()).show_mode_switch).toBe(true);
+  });
+
+  it("reports the switch as shown for a guest and for a tenant that saved none", async () => {
+    const { service } = fakeService();
+    const app = appWith(service, new RuntimeState());
+
+    const guest = await app.handle(get("/api/custom/mode-status"));
+    const member = await app.handle(get("/api/custom/mode-status", bearer(await token("user-a"))));
+
+    expect((await guest.json()).show_mode_switch).toBe(true);
+    expect((await member.json()).show_mode_switch).toBe(true);
   });
 });
 

@@ -19,7 +19,11 @@ import {
   scopeDepsFor,
   type ScopeDeps,
 } from "../../../application/tenancy/caller-scope";
-import { readTenantMode, writeTenantMode } from "../../../application/tenancy/tenant-mode";
+import {
+  readTenantMode,
+  readTenantModeSettings,
+  writeTenantMode,
+} from "../../../application/tenancy/tenant-mode";
 import {
   ONLINE_CONFIG,
   PROCESSING_MODES,
@@ -79,10 +83,15 @@ export const createApiRuntimeRoutes = (
         scope,
       );
       if (!scoped.ok) return denialResponse(scoped.denial);
-      const mode =
+      const tenantSettings =
         scoped.scope.guest || !scoped.scope.tenantId
-          ? "cloud"
-          : await readTenantMode(weaviateService, scoped.scope.tenantId, runtime.processingMode);
+          ? { mode: "cloud" as const, showModeSwitch: true }
+          : await readTenantModeSettings(
+              weaviateService,
+              scoped.scope.tenantId,
+              runtime.processingMode,
+            );
+      const mode = tenantSettings.mode;
 
       // The values the backend actually resolves for a tenant. Advertising a port
       // or a model this process does not use is how the old :8090/temp_router
@@ -106,6 +115,10 @@ export const createApiRuntimeRoutes = (
 
       return {
         mode,
+        // Whether the tenant's sidebar may offer the local/cloud switch. Read
+        // from the tenant's own config, beside the mode: the tenant that turns
+        // it off keeps the mode it has, without the control that changes it.
+        show_mode_switch: tenantSettings.showModeSwitch,
         // Label follows the configured cloud provider instead of naming one.
         label:
           mode === "cloud"

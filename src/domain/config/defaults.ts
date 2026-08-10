@@ -53,6 +53,8 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
     PROCESSING_MODE: isProcessingMode(process.env.PROCESSING_MODE)
       ? process.env.PROCESSING_MODE
       : "cloud",
+    // The sidebar's local/cloud switch is shown unless the tenant turns it off.
+    SHOW_MODE_SWITCH: true,
     WCD_URL: process.env.WCD_URL || process.env.WEAVIATE_URL || "",
     WCD_API_KEY: process.env.WCD_API_KEY || process.env.WEAVIATE_API_KEY || "",
     WEAVIATE_IS_LOCAL:
