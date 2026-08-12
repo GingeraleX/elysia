@@ -22,10 +22,7 @@ describe("title echo rejection", () => {
 
 describe("titleSystemPrompt", () => {
   it("asks for the reader's language by its native name, as /util/title does", () => {
-    const instruction = getMessages("it").chat.respondInLanguage.replace(
-      "{language}",
-      "Italiano",
-    );
+    const instruction = getMessages("it").chat.respondInLanguage.replace("{language}", "Italiano");
     const prompt = titleSystemPrompt("it");
     expect(prompt).toContain(instruction);
     expect(prompt).toContain('{"title"');

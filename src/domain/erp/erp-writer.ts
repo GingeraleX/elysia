@@ -82,7 +82,9 @@ function positiveIds(value: unknown[], maximum: number): boolean {
 
 /** The records a `write` targets: a non-empty, unique list of positive ids. */
 function targetIds(value: unknown): value is number[] {
-  return isJsonArray(value, MAX_TARGET_IDS) && value.length > 0 && positiveIds(value, MAX_TARGET_IDS);
+  return (
+    isJsonArray(value, MAX_TARGET_IDS) && value.length > 0 && positiveIds(value, MAX_TARGET_IDS)
+  );
 }
 
 function writeValue(value: unknown): value is ErpWriteValue {

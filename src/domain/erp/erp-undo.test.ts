@@ -100,9 +100,7 @@ describe("compensatingWrite", () => {
     });
     expect(plan).toEqual({
       kind: "reverse",
-      queries: [
-        { method: "write", model: "crm.lead", ids: [64, 65], vals: { active: false } },
-      ],
+      queries: [{ method: "write", model: "crm.lead", ids: [64, 65], vals: { active: false } }],
     });
   });
 

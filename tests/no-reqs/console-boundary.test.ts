@@ -50,7 +50,9 @@ describe("the console boundary", () => {
   it("leaves the logger as the only module that calls console", () => {
     const offenders = files
       .filter((file) => file !== LOGGER)
-      .filter((file) => RAW_CONSOLE.test(withoutComments(readFileSync(join(backendSrc, file), "utf8"))));
+      .filter((file) =>
+        RAW_CONSOLE.test(withoutComments(readFileSync(join(backendSrc, file), "utf8"))),
+      );
     expect(offenders).toEqual([]);
   });
 

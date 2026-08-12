@@ -82,7 +82,8 @@ export async function callLLM(
   let text = answerField(message, "content").trim();
   if (!text) {
     text = answerField(message, "reasoning_content").trim();
-    if (text) logInfo(`[callLLM] content was empty, using reasoning_content (${text.length} chars)`);
+    if (text)
+      logInfo(`[callLLM] content was empty, using reasoning_content (${text.length} chars)`);
   }
 
   logInfo(

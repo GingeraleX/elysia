@@ -193,7 +193,9 @@ describe("ERP write planning", () => {
     expect(plan.kind).toBe("write");
     if (plan.kind !== "write") throw new Error("expected a write plan");
     expect(plan.connection.id).toBe("demo");
-    expect(plan.queries).toEqual([{ method: "create", model: "crm.lead", records: [{ name: "Acme" }] }]);
+    expect(plan.queries).toEqual([
+      { method: "create", model: "crm.lead", records: [{ name: "Acme" }] },
+    ]);
     // The card's summary is built from the query in the reader's language, so
     // the author is not asked for prose that could drift from the UI locale.
     expect(prompts[1]).not.toContain("summary");
@@ -246,7 +248,12 @@ describe("ERP write planning", () => {
       prompts.push(prompt);
       return prompts.length === 1
         ? { connectionId: "demo", model: "crm.lead", action: "write" }
-        : { method: "create", model: "crm.lead", records: [{ name: "Acme" }], summary: "Free text" };
+        : {
+            method: "create",
+            model: "crm.lead",
+            records: [{ name: "Acme" }],
+            summary: "Free text",
+          };
     });
     expect(plan.kind).toBe("write");
     expect("summary" in plan).toBe(false);

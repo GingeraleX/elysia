@@ -62,10 +62,7 @@ export function parseQuestionList(raw: string): string[] {
   const json = jsonArrayLines(text);
   if (json) return json.filter(isQuestion);
 
-  return text
-    .split(/\n+/)
-    .map(cleanLine)
-    .filter(isQuestion);
+  return text.split(/\n+/).map(cleanLine).filter(isQuestion);
 }
 
 /** A question, or a numbered command: the two shapes a follow-up may take. */

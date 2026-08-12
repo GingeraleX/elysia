@@ -3,7 +3,8 @@ import { parseQuestionList, parseSuggestionList } from "../../src/application/ll
 
 describe("parseQuestionList", () => {
   it("keeps a clean numbered list of questions", () => {
-    const raw = "1. Quali lead hanno probabilità alta?\n2. Qual è il ricavo atteso?\n3. Chi segue i preventivi?";
+    const raw =
+      "1. Quali lead hanno probabilità alta?\n2. Qual è il ricavo atteso?\n3. Chi segue i preventivi?";
     expect(parseQuestionList(raw)).toEqual([
       "Quali lead hanno probabilità alta?",
       "Qual è il ricavo atteso?",
@@ -103,7 +104,8 @@ describe("parseSuggestionList", () => {
   });
 
   it("drops unnumbered prose bullets even when they end in a period", () => {
-    const raw = "* Knowledge base collections available: Preventivi.\n- Input: conversation history.";
+    const raw =
+      "* Knowledge base collections available: Preventivi.\n- Input: conversation history.";
     expect(parseSuggestionList(raw)).toEqual([]);
   });
 

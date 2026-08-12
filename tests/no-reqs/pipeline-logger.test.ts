@@ -53,9 +53,10 @@ describe("the policy the environment seeds", () => {
   });
 
   it("reads the level and the detail toggle", () => {
-    expect(
-      loggingPolicyFromEnv({ LOG_LEVEL: "warn", ENABLE_DETAILED_LOGGING: "true" }),
-    ).toEqual({ loggingLevel: "warn", enableDetailedLogging: true });
+    expect(loggingPolicyFromEnv({ LOG_LEVEL: "warn", ENABLE_DETAILED_LOGGING: "true" })).toEqual({
+      loggingLevel: "warn",
+      enableDetailedLogging: true,
+    });
   });
 
   it("accepts every level the panel offers, case-insensitively", () => {
@@ -72,7 +73,9 @@ describe("the policy the environment seeds", () => {
   });
 
   it("treats only the literal true as detailed", () => {
-    expect(loggingPolicyFromEnv({ ENABLE_DETAILED_LOGGING: "1" }).enableDetailedLogging).toBe(false);
+    expect(loggingPolicyFromEnv({ ENABLE_DETAILED_LOGGING: "1" }).enableDetailedLogging).toBe(
+      false,
+    );
     expect(loggingPolicyFromEnv({ ENABLE_DETAILED_LOGGING: "false" }).enableDetailedLogging).toBe(
       false,
     );

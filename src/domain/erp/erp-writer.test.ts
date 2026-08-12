@@ -11,7 +11,12 @@ const create: ErpWriteQuery = {
   model: "crm.lead",
   records: [{ name: "New lead" }],
 };
-const write: ErpWriteQuery = { method: "write", model: "crm.lead", ids: [7], vals: { name: "Renamed" } };
+const write: ErpWriteQuery = {
+  method: "write",
+  model: "crm.lead",
+  ids: [7],
+  vals: { name: "Renamed" },
+};
 
 describe("ERP write runtime boundary", () => {
   it("accepts create and write with scalar, relational and custom-model values", () => {
@@ -163,7 +168,9 @@ describe("ERP write runtime boundary", () => {
   }
 
   it("requires ids for write and forbids them for create", () => {
-    expect(parseErpWriteQuery({ method: "write", model: "crm.lead", vals: { name: "x" } })).toBeNull();
+    expect(
+      parseErpWriteQuery({ method: "write", model: "crm.lead", vals: { name: "x" } }),
+    ).toBeNull();
     expect(parseErpWriteQuery({ ...create, ids: [1] })).toBeNull();
   });
 
@@ -233,6 +240,8 @@ describe("ERP write batches", () => {
   });
 
   it("refuses a batch that holds a malformed write", () => {
-    expect(parseErpWriteBatch([{ method: "write", model: "crm.lead", ids: [], vals: {} }])).toBeNull();
+    expect(
+      parseErpWriteBatch([{ method: "write", model: "crm.lead", ids: [], vals: {} }]),
+    ).toBeNull();
   });
 });

@@ -105,16 +105,15 @@ describe("the gate claims unambiguous ERP shapes", () => {
 });
 
 describe("the gate leaves ambiguous shapes to the router", () => {
-  it.each([
-    "elenca tutti i documenti sui clienti",
-    "aggiungi un lead",
-    "che tempo fa oggi",
-  ])("asks the model for %s", async (question) => {
-    const decision = await route(question);
+  it.each(["elenca tutti i documenti sui clienti", "aggiungi un lead", "che tempo fa oggi"])(
+    "asks the model for %s",
+    async (question) => {
+      const decision = await route(question);
 
-    expect(asked).toBeGreaterThan(0);
-    expect(decision.tool).toBe("query");
-  });
+      expect(asked).toBeGreaterThan(0);
+      expect(decision.tool).toBe("query");
+    },
+  );
 
   it("never fires without ERP registered", async () => {
     const decision = await route("elenca tutti i clienti", { erp: false, locale: "it" });

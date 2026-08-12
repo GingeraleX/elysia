@@ -26,7 +26,8 @@ const messagesOf = (options: JsonCallOptions) =>
   options.body.messages as { role: string; content: string }[];
 
 const selectionReply = '{"connectionId":"conn-1","model":"res.partner","action":"read"}';
-const readReply = '{"model":"res.partner","method":"search_read","domain":[],"fields":["id","name"]}';
+const readReply =
+  '{"model":"res.partner","method":"search_read","domain":[],"fields":["id","name"]}';
 
 /**
  * The fake model answers the prompt it is given: the selection hop asks for a
@@ -38,7 +39,9 @@ const modelAnswering = (): SilkodeModelCall => async (options) => {
   const prompt = messagesOf(options)
     .map((message) => message.content)
     .join("\n");
-  return jsonResult(prompt.includes("Choose one connection and model") ? selectionReply : readReply);
+  return jsonResult(
+    prompt.includes("Choose one connection and model") ? selectionReply : readReply,
+  );
 };
 
 describe("createSilkodeAuthor", () => {

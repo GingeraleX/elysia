@@ -349,9 +349,7 @@ async function stopDuringCall(
     frames.push(frame);
     if (frame.type === "completed") completed();
   });
-  socket.addEventListener("open", () =>
-    socket.send(JSON.stringify({ ...QUERY, query: question })),
-  );
+  socket.addEventListener("open", () => socket.send(JSON.stringify({ ...QUERY, query: question })));
 
   await within(call.started, `the ${marker} call never went out`);
   socket.send(JSON.stringify({ type: "stop", query_id: QUERY.query_id }));

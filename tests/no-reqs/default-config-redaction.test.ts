@@ -44,11 +44,7 @@ interface DefaultsBody {
 }
 
 async function postDefaults(body: unknown = {}): Promise<{ status: number; text: string }> {
-  const app = createApiDeploymentRoutes(
-    createBase(SECRET),
-    NO_DATA_LAYER,
-    new RuntimeState(),
-  );
+  const app = createApiDeploymentRoutes(createBase(SECRET), NO_DATA_LAYER, new RuntimeState());
   const response = await app.handle(
     new Request("http://test.local/api/default_config", {
       method: "POST",

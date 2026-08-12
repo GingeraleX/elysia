@@ -341,14 +341,11 @@ async function decideLink(
 function parseDraftWrite(draft: Record<string, unknown>): ErpWriteQuery | null {
   const model = draft.model;
   if (draft.method === "create") {
-    const records =
-      draft.records ?? (draft.vals === undefined ? undefined : [draft.vals]);
+    const records = draft.records ?? (draft.vals === undefined ? undefined : [draft.vals]);
     return parseErpWriteBatch([{ method: "create", model, records }])?.[0] ?? null;
   }
   return (
-    parseErpWriteBatch([
-      { method: "write", model, ids: draft.ids, vals: draft.vals },
-    ])?.[0] ?? null
+    parseErpWriteBatch([{ method: "write", model, ids: draft.ids, vals: draft.vals }])?.[0] ?? null
   );
 }
 

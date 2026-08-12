@@ -39,10 +39,7 @@ function imageKey(image: Record<string, ErpWriteValue>): string {
  * is missing makes the whole reverse unavailable: a half-restored edit is
  * worse than an edit that cannot be undone.
  */
-export function compensatingWrite(
-  original: ErpWriteBatch,
-  evidence: UndoEvidence,
-): Compensation {
+export function compensatingWrite(original: ErpWriteBatch, evidence: UndoEvidence): Compensation {
   const first = original[0];
   if (!first) return { kind: "unavailable", reason: "no_before_image" };
   if (first.method === "create") {

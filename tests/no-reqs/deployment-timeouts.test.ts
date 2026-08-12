@@ -160,9 +160,11 @@ describe("the deployment's model deadline", () => {
     await withApiTimeout(30, async () => {
       const stub = hangingFetch();
       try {
-        const failure = await callModel({ kind: "rerank", endpoint: EP, body: { model: "m" } }).catch(
-          (err: unknown) => err,
-        );
+        const failure = await callModel({
+          kind: "rerank",
+          endpoint: EP,
+          body: { model: "m" },
+        }).catch((err: unknown) => err);
         expect(failure).toBeInstanceOf(ModelCallError);
         expect((failure as ModelCallError).aborted).toBe(true);
       } finally {

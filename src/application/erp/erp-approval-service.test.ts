@@ -239,7 +239,10 @@ describe("ERP approval service — propose", () => {
   it("refuses an unknown connection and an invalid query", async () => {
     const { service } = setup();
     const base = { scope: scope(), access: access(fakeWriter().writer), summary: "x" };
-    await denial(service.propose({ ...base, connectionId: "other", queries: [create] }), "forbidden");
+    await denial(
+      service.propose({ ...base, connectionId: "other", queries: [create] }),
+      "forbidden",
+    );
     await denial(
       service.propose({
         ...base,
@@ -683,7 +686,12 @@ describe("ERP approval service — cancel and list", () => {
   it("lists the caller's decided proposals, newest decision first, up to the limit", async () => {
     const writer = fakeWriter().writer;
     const { store, service } = setup(writer);
-    const base = { scope: scope(), access: access(writer), connectionId: "odoo", queries: [create] };
+    const base = {
+      scope: scope(),
+      access: access(writer),
+      connectionId: "odoo",
+      queries: [create],
+    };
     const approved = await service.propose({ ...base, summary: "approved" });
     const cancelled = await service.propose({ ...base, summary: "cancelled" });
     await service.propose({ ...base, summary: "still pending" });
@@ -699,7 +707,12 @@ describe("ERP approval service — cancel and list", () => {
   it("scopes the pending queue and decided trace to one conversation", async () => {
     const writer = fakeWriter().writer;
     const { store, service } = setup(writer);
-    const base = { scope: scope(), access: access(writer), connectionId: "odoo", queries: [create] };
+    const base = {
+      scope: scope(),
+      access: access(writer),
+      connectionId: "odoo",
+      queries: [create],
+    };
     const pendingHere = await service.propose({ ...base, summary: "here", conversationId: "c1" });
     const decidedHere = await service.propose({ ...base, summary: "done", conversationId: "c1" });
     await service.propose({ ...base, summary: "elsewhere", conversationId: "c2" });
@@ -715,7 +728,12 @@ describe("ERP approval service — cancel and list", () => {
   it("scopes the pending queue and decided trace to one turn within a conversation", async () => {
     const writer = fakeWriter().writer;
     const { store, service } = setup(writer);
-    const base = { scope: scope(), access: access(writer), connectionId: "odoo", queries: [create] };
+    const base = {
+      scope: scope(),
+      access: access(writer),
+      connectionId: "odoo",
+      queries: [create],
+    };
     const pendingHere = await service.propose({
       ...base,
       summary: "here",

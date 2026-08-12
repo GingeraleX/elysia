@@ -309,7 +309,9 @@ describe("feedbackForConversation", () => {
   it("keeps a negative rating at zero rather than dropping it", async () => {
     // Zero is a rating ("disliked"), not the absence of one: a chat that cannot
     // tell the two apart shows no rating on an answer the reader disliked.
-    db.feedback = [vote("w1", { user_id: "u1", conversation_id: "c1", query_id: "q1", feedback: 0 })];
+    db.feedback = [
+      vote("w1", { user_id: "u1", conversation_id: "c1", query_id: "q1", feedback: 0 }),
+    ];
 
     expect(await service().feedbackForConversation("u1", "c1")).toEqual({ q1: 0 });
   });
