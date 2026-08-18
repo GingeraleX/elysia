@@ -102,7 +102,7 @@ ENV NODE_ENV=production
 ENV PORT=3000
 
 HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=40s \
-  CMD sh -c "if command -v curl >/dev/null 2>&1; then curl -sf http://localhost:3000/ && exit 0 || exit 1; fi; if command -v bun >/dev/null 2>&1; then bun -e \"fetch('http://localhost:3000/').then(()=>process.exit(0)).catch(()=>process.exit(1))\"; exit \$?; fi; echo 'WARN: no health tool' >&2; exit 0"
+  CMD sh -c "if command -v curl >/dev/null 2>&1; then curl -sf http://localhost:3000/api/health && exit 0 || exit 1; fi; if command -v bun >/dev/null 2>&1; then bun -e \"fetch('http://localhost:3000/api/health').then(()=>process.exit(0)).catch(()=>process.exit(1))\"; exit \$?; fi; echo 'WARN: no health tool' >&2; exit 0"
 
 # Run migrations (idempotent — safe on every restart) then start the server
 CMD ["sh", "-c", "node_modules/.bin/prisma migrate deploy && bun run server.js"]
