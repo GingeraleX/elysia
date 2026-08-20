@@ -12,12 +12,12 @@ const it: Messages = {
     loginFailed: "Accesso fallito. Riprova.",
     userHasNoTenants: "L'utente non ha tenant associati",
     registrationPending:
-      "Account creato. Un super-admin deve approvarlo prima che tu possa accedere.",
+      "Account creato. Un amministratore deve approvarlo prima che tu possa accedere.",
     registrationPendingInvite:
       "Account creato. L'amministratore dello spazio di lavoro deve approvarlo prima che tu possa accedere.",
     inviteInvalid:
       "Questo link di invito non è valido, è scaduto o è già stato usato. Chiedine uno nuovo all'amministratore dello spazio di lavoro.",
-    accountPending: "Questo account è in attesa di approvazione da parte di un super-admin.",
+    accountPending: "Questo account è in attesa di approvazione.",
     accountRejected:
       "Questo account non è stato approvato. Contatta l'amministratore se ritieni che sia un errore.",
   },
@@ -49,9 +49,16 @@ const it: Messages = {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "Quel preset non è disponibile — uso il grafo predefinito.",
     statusReadingErp: "Lettura dei dati Silkode…",
-    reasoningErpRead: "Letti {records} risultati da {model} in {connection}.",
-    reasoningErpReadShown:
-      "Mostrati {shown} di {records} risultati letti da {model} in {connection}.",
+    reasoningErpRead: "Trovati {records} risultati da {model} in {connection}.",
+    reasoningErpReadShown: "Mostrati {shown} di {records} risultati da {model} in {connection}.",
+    erpCount: {
+      partners: "Il numero di clienti in {connection} è {records}.",
+      leads: "Il numero di lead in {connection} è {records}.",
+      orders: "Il numero di ordini in {connection} è {records}.",
+      invoices: "Il numero di fatture in {connection} è {records}.",
+      products: "Il numero di prodotti in {connection} è {records}.",
+      generic: "Il numero di record {model} in {connection} è {records}.",
+    },
     statusProposingErp: "Preparo una scrittura Silkode da approvare…",
     reasoningErpWrite: "Preparata una scrittura su {model} in {connection} da approvare: {summary}",
     erpUnsupported:
@@ -119,6 +126,7 @@ const it: Messages = {
       "Hai esaurito i {limit} messaggi guest di oggi. Si azzera alle {resets} (UTC). Crea un account per continuare.",
     guestIngestionBlocked:
       "L'importazione di documenti richiede un account approvato. Puoi comunque chattare come guest.",
+    ingestionFailed: "Il documento non è stato aggiunto alla raccolta: {error}",
     modelBusy:
       "L'AI è occupata in questo momento, quindi questa risposta è incompleta. Riprova tra un momento.",
     modelTimedOut: "Il modello non ha risposto in tempo. Riprova.",
@@ -159,6 +167,8 @@ const it: Messages = {
       identityGreeting: "Identità o saluto — nessun recupero necessario.",
       conversationalMeta: "Richiesta conversazionale o meta — nessun recupero necessario.",
       explicitWeb: "Richiesta esplicita di ricerca su internet.",
+      webNotRequested: "La domanda non chiedeva internet — cerco nei documenti.",
+      webEscalation: "I documenti non ne dicevano niente — la ricerca è andata sul web.",
       internalBusinessData: "Domanda sui dati aziendali — ricerca nella knowledge base.",
       recoveredNonJson: "Recuperato da una risposta di routing non JSON.",
       conversationRecall: "Domanda su un turno precedente — rispondo dalla conversazione.",
@@ -167,6 +177,26 @@ const it: Messages = {
       ruleFired: "Una regola ha deciso questo.",
       fallbackDefault: "Fallback — modello di routing non disponibile.",
     },
+  },
+  web: {
+    heading: "## RISULTATI DELLA RICERCA SUL WEB (internet)",
+    retrievedFor:
+      'Le pagine qui sotto sono state recuperate dal web pubblico poco fa per la ricerca "{query}".',
+    noResults: "Nessun risultato restituito.",
+    instructionsHeading: "ISTRUZIONI PER QUESTA RISPOSTA:",
+    instructions: [
+      "Rispondi usando questi risultati: per questo turno sono la fonte autorevole.",
+      "Cita ciò che usi come link markdown: [titolo della pagina](https://…), con gli URL esatti qui sopra.",
+      "Quando i risultati non concordano, preferisci le pagine più recenti e di' quale hai seguito.",
+      "Se i risultati coprono solo in parte la domanda, dì cosa manca invece di colmare il vuoto.",
+      "NON menzionare il motore di ricerca, la chiamata allo strumento né il fatto che ti è stato dato un elenco di risultati.",
+    ],
+    emptyInstructions: [
+      "NON inventare fonti, URL, date o cifre.",
+      "Dì all'utente che la ricerca sul web non ha restituito nulla per questa ricerca.",
+      "Proponi di riformulare la domanda, poi rispondi con le tue conoscenze solo se è chiaramente presentata come tale.",
+    ],
+    answerIn: "Scrivi la risposta in {language}, qualunque sia la lingua delle pagine.",
   },
   chart: {
     measureByLabel: "{value} per {label} da {collection}",

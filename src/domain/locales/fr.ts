@@ -12,12 +12,13 @@ const fr: Messages = {
     invalidEmailOrPassword: "E-mail ou mot de passe invalide",
     loginFailed: "Échec de la connexion. Veuillez réessayer.",
     userHasNoTenants: "L'utilisateur n'a pas de locataires",
-    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPending:
+      "Compte créé. Un administrateur doit l'approuver avant que vous puissiez vous connecter.",
     registrationPendingInvite:
       "Compte créé. L'administrateur de l'espace de travail doit l'approuver avant que vous puissiez vous connecter.",
     inviteInvalid:
       "Ce lien d'invitation est invalide, expiré ou déjà utilisé. Demandez-en un nouveau à l'administrateur de l'espace de travail.",
-    accountPending: "This account is awaiting super-admin approval.",
+    accountPending: "Ce compte est en attente d'approbation.",
     accountRejected:
       "Ce compte n'a pas été approuvé. Contactez l'administrateur si vous pensez qu'il s'agit d'une erreur.",
   },
@@ -49,9 +50,17 @@ const fr: Messages = {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "Ce preset n'est pas disponible — utilisation du graphe par défaut.",
     statusReadingErp: "Lecture des données Silkode…",
-    reasoningErpRead: "{records} résultats lus dans {model} sur {connection}.",
+    reasoningErpRead: "{records} résultats dans {model} sur {connection}.",
     reasoningErpReadShown:
-      "Affichage de {shown} des {records} résultats lus dans {model} sur {connection}.",
+      "Affichage de {shown} des {records} résultats dans {model} sur {connection}.",
+    erpCount: {
+      partners: "Le nombre de clients dans {connection} est {records}.",
+      leads: "Le nombre de prospects dans {connection} est {records}.",
+      orders: "Le nombre de commandes dans {connection} est {records}.",
+      invoices: "Le nombre de factures dans {connection} est {records}.",
+      products: "Le nombre de produits dans {connection} est {records}.",
+      generic: "Le nombre d'enregistrements {model} dans {connection} est {records}.",
+    },
     statusProposingErp: "Préparation d'une écriture Silkode à approuver…",
     reasoningErpWrite: "Écriture préparée dans {model} sur {connection} à approuver : {summary}",
     erpUnsupported:
@@ -121,6 +130,7 @@ const fr: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    ingestionFailed: "Le document n'a pas pu être ajouté à la collection : {error}",
     modelBusy:
       "L'IA est occupée en ce moment, cette réponse est donc incomplète. Réessayez dans un instant.",
     modelTimedOut: "Le modèle n'a pas répondu à temps. Veuillez réessayer.",
@@ -161,6 +171,8 @@ const fr: Messages = {
       identityGreeting: "Identité ou salutation — aucune récupération nécessaire.",
       conversationalMeta: "Demande conversationnelle ou méta — aucune récupération nécessaire.",
       explicitWeb: "Demande explicite de recherche sur internet.",
+      webNotRequested: "La question ne demandait pas internet — recherche dans les documents.",
+      webEscalation: "Les documents n'avaient rien là-dessus — la recherche est allée sur le web.",
       internalBusinessData:
         "Question sur les données métier — recherche dans la base de connaissances.",
       recoveredNonJson: "Récupéré à partir d'une réponse de routage non JSON.",
@@ -170,6 +182,26 @@ const fr: Messages = {
       ruleFired: "Une règle a décidé cela.",
       fallbackDefault: "Repli — modèle de routage indisponible.",
     },
+  },
+  web: {
+    heading: "## RÉSULTATS DE LA RECHERCHE WEB (internet en direct)",
+    retrievedFor:
+      "Les pages ci-dessous viennent d’être récupérées sur le web public pour la recherche « {query} ».",
+    noResults: "Aucun résultat n’a été renvoyé.",
+    instructionsHeading: "CONSIGNES POUR CETTE RÉPONSE :",
+    instructions: [
+      "Réponds à partir de ces résultats : ils font foi pour ce tour.",
+      "Cite ce que tu utilises sous forme de liens markdown : [titre de la page](https://…), avec les URL exactes ci-dessus.",
+      "Quand les résultats se contredisent, préfère les pages les plus récentes et dis laquelle tu as suivie.",
+      "Si les résultats ne couvrent la question que partiellement, dis ce qui manque au lieu de combler le vide.",
+      "Ne mentionne PAS le moteur de recherche, l’appel à l’outil, ni le fait qu’on t’a fourni une liste de résultats.",
+    ],
+    emptyInstructions: [
+      "N’invente PAS de sources, d’URL, de dates ou de chiffres.",
+      "Dis à l’utilisateur que la recherche web n’a rien renvoyé pour cette requête.",
+      "Propose de reformuler la question, puis réponds de mémoire seulement si tu le dis clairement comme tel.",
+    ],
+    answerIn: "Rédige la réponse en {language}, quelle que soit la langue des pages.",
   },
   chart: {
     measureByLabel: "{value} par {label} de {collection}",

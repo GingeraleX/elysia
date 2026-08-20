@@ -11,10 +11,11 @@ const zh: Messages = {
     invalidEmailOrPassword: "电子邮件或密码无效",
     loginFailed: "登录失败，请重试。",
     userHasNoTenants: "该用户没有租户",
-    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPending:
+      "Account created. An administrator has to approve it before you can sign in.",
     registrationPendingInvite: "账户已创建。需要工作区管理员批准后您才能登录。",
     inviteInvalid: "此邀请链接无效、已过期或已被使用。请向工作区管理员索取新链接。",
-    accountPending: "This account is awaiting super-admin approval.",
+    accountPending: "This account is waiting for approval.",
     accountRejected: "该账户未获批准。如果您认为这是错误的，请联系管理员。",
   },
   validation: {
@@ -46,9 +47,16 @@ const zh: Messages = {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "该预设不可用 — 使用默认图。",
     statusReadingErp: "正在读取 Silkode 数据…",
-    reasoningErpRead: "从 {connection} 的 {model} 读取了 {records} 条结果。",
-    reasoningErpReadShown:
-      "显示从 {connection} 的 {model} 读取的 {records} 条结果中的 {shown} 条。",
+    reasoningErpRead: "{connection} 的 {model} 有 {records} 条结果。",
+    reasoningErpReadShown: "显示 {connection} 的 {model} 的 {records} 条结果中的 {shown} 条。",
+    erpCount: {
+      partners: "{connection} 中的客户数量为 {records}。",
+      leads: "{connection} 中的潜在客户数量为 {records}。",
+      orders: "{connection} 中的订单数量为 {records}。",
+      invoices: "{connection} 中的发票数量为 {records}。",
+      products: "{connection} 中的产品数量为 {records}。",
+      generic: "{connection} 中 {model} 记录的数量为 {records}。",
+    },
     statusProposingErp: "正在准备待批准的 Silkode 写入…",
     reasoningErpWrite: "已准备对 {connection} 中 {model} 的写入，待批准：{summary}",
     erpUnsupported:
@@ -116,6 +124,7 @@ const zh: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    ingestionFailed: "无法将文档添加到集合中：{error}",
     modelBusy: "AI 目前正忙，因此此回答不完整。请稍后再试。",
     modelTimedOut: "模型未能及时响应，请重试。",
     streamCutShort: "模型未能及时完成响应，此回答可能不完整。",
@@ -151,6 +160,8 @@ const zh: Messages = {
       identityGreeting: "身份或问候 — 无需检索。",
       conversationalMeta: "对话或元请求 — 无需检索。",
       explicitWeb: "明确的互联网请求。",
+      webNotRequested: "问题并未要求联网 — 改为检索文档。",
+      webEscalation: "文档中没有相关内容 — 这次检索转向了网络。",
       internalBusinessData: "业务数据问题 — 正在搜索知识库。",
       recoveredNonJson: "从非 JSON 路由回答中恢复。",
       conversationRecall: "针对先前对话的追问 — 依据对话内容作答。",
@@ -158,6 +169,25 @@ const zh: Messages = {
       ruleFired: "由规则决定。",
       fallbackDefault: "回退 — 路由模型不可用。",
     },
+  },
+  web: {
+    heading: "## 网页搜索结果（实时互联网）",
+    retrievedFor: "以下页面刚刚从公共网页检索而来，对应的检索词为“{query}”。",
+    noResults: "没有返回任何结果。",
+    instructionsHeading: "本次回答的说明：",
+    instructions: [
+      "请根据这些结果作答：本轮对话中它们就是权威来源。",
+      "凡是你用到的内容，请用 markdown 链接引用：[页面标题](https://…)，并使用上面给出的确切网址。",
+      "如果结果之间互相矛盾，优先采用较新的页面，并说明你依据的是哪一页。",
+      "如果结果只覆盖了问题的一部分，请说明缺少什么，而不要自行填补。",
+      "不要提及搜索引擎、工具调用，也不要提到你是收到了一份结果列表。",
+    ],
+    emptyInstructions: [
+      "不要编造来源、网址、日期或数字。",
+      "请告诉用户：本次网页搜索没有返回任何结果。",
+      "可以建议用户换个说法再问，只有在明确标注为基于你自身知识的情况下，才用你自己的知识回答。",
+    ],
+    answerIn: "无论页面使用什么语言，答案都要用{language}书写。",
   },
   chart: {
     measureByLabel: "{collection} 的 {value}（按 {label}）",

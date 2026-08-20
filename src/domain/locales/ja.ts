@@ -11,12 +11,13 @@ const ja: Messages = {
     invalidEmailOrPassword: "メールアドレスまたはパスワードが無効です",
     loginFailed: "ログインに失敗しました。再度お試しください。",
     userHasNoTenants: "ユーザーにテナントがありません",
-    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPending:
+      "Account created. An administrator has to approve it before you can sign in.",
     registrationPendingInvite:
       "アカウントを作成しました。サインインするにはワークスペース管理者の承認が必要です。",
     inviteInvalid:
       "この招待リンクは無効か、期限切れか、すでに使用されています。ワークスペース管理者に新しいリンクを依頼してください。",
-    accountPending: "This account is awaiting super-admin approval.",
+    accountPending: "This account is waiting for approval.",
     accountRejected:
       "このアカウントは承認されませんでした。誤りだと思われる場合は管理者に連絡してください。",
   },
@@ -50,9 +51,17 @@ const ja: Messages = {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "そのプリセットは利用できません — デフォルトのグラフを使用します。",
     statusReadingErp: "Silkodeのデータを読み取り中…",
-    reasoningErpRead: "{connection} の {model} から {records} 件を読み取りました。",
+    reasoningErpRead: "{connection} の {model} に {records} 件の結果があります。",
     reasoningErpReadShown:
-      "{connection} の {model} から読み取った {records} 件のうち {shown} 件を表示しています。",
+      "{connection} の {model} の {records} 件のうち {shown} 件を表示しています。",
+    erpCount: {
+      partners: "{connection} の顧客数は {records} 件です。",
+      leads: "{connection} のリード数は {records} 件です。",
+      orders: "{connection} の注文数は {records} 件です。",
+      invoices: "{connection} の請求書数は {records} 件です。",
+      products: "{connection} の製品数は {records} 件です。",
+      generic: "{connection} の {model} のレコード数は {records} 件です。",
+    },
     statusProposingErp: "Silkodeの書き込みを承認用に準備中…",
     reasoningErpWrite: "{connection} の {model} への書き込みを承認用に準備しました: {summary}",
     erpUnsupported:
@@ -120,6 +129,7 @@ const ja: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    ingestionFailed: "ドキュメントをコレクションに追加できませんでした: {error}",
     modelBusy:
       "現在AIが混み合っています。そのため、この回答は不完全です。片刻してからもう一度お試しください。",
     modelTimedOut: "モデルが時間内に応答しませんでした。もう一度お試しください。",
@@ -158,6 +168,8 @@ const ja: Messages = {
       identityGreeting: "自己紹介や挨拶のため、検索は不要です。",
       conversationalMeta: "会話的・メタ的な要求のため、検索は不要です。",
       explicitWeb: "明示的なインターネット検索の要求です。",
+      webNotRequested: "質問はインターネットを求めていません — ドキュメントを検索します。",
+      webEscalation: "ドキュメントにはその情報がなかったため — 検索はウェブに切り替えられました。",
       internalBusinessData: "業務データに関する質問のため、ナレッジベースを検索します。",
       recoveredNonJson: "JSON以外のルーティング回答から復元しました。",
       conversationRecall: "前のやり取りに関する質問 — 会話から回答します。",
@@ -166,6 +178,25 @@ const ja: Messages = {
       ruleFired: "ルールによって決定されました。",
       fallbackDefault: "フォールバック — ルーティングモデルを利用できません。",
     },
+  },
+  web: {
+    heading: "## WEB検索結果（ライブのインターネット）",
+    retrievedFor: "以下のページは、先ほど公開ウェブから検索「{query}」で取得されました。",
+    noResults: "結果が返りませんでした。",
+    instructionsHeading: "この回答への指示:",
+    instructions: [
+      "これらの結果から回答してください。このターンではこれらが正式な情報源です。",
+      "使用したものは markdown リンクで引用してください: [ページタイトル](https://…)、URL は上記のものをそのまま使います。",
+      "結果が食い違う場合は、より新しいページを選び、どのページに従ったかを明記してください。",
+      "結果が質問の一部しかカバーしていない場合は、埋めるのではなく不足している内容を述べてください。",
+      "検索エンジン、ツールの呼び出し、結果一覧を渡されたことについては言及しないでください。",
+    ],
+    emptyInstructions: [
+      "情報源、URL、日付、数字を捏造しないでください。",
+      "この検索ではウェブ検索が何も返さなかったことをユーザーに伝えてください。",
+      "質問の言い換えを提案し、明らかに自身の知識に基づく回答として提示した場合にのみ、それで答えてください。",
+    ],
+    answerIn: "ページの言語がどうであれ、回答は{language}で書いてください。",
   },
   chart: {
     measureByLabel: "{collection} の {value}（{label} 別）",

@@ -11,12 +11,13 @@ const nl: Messages = {
     invalidEmailOrPassword: "Ongeldig e-mailadres of wachtwoord",
     loginFailed: "Aanmelding mislukt. Probeer het opnieuw.",
     userHasNoTenants: "De gebruiker heeft geen tenants",
-    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPending:
+      "Account created. An administrator has to approve it before you can sign in.",
     registrationPendingInvite:
       "Account aangemaakt. De werkruimtebeheerder moet het goedkeuren voordat je kunt inloggen.",
     inviteInvalid:
       "Deze uitnodigingslink is ongeldig, verlopen of al gebruikt. Vraag de werkruimtebeheerder om een nieuwe.",
-    accountPending: "This account is awaiting super-admin approval.",
+    accountPending: "This account is waiting for approval.",
     accountRejected:
       "Dit account is niet goedgekeurd. Neem contact op met de beheerder als je denkt dat dit een fout is.",
   },
@@ -50,9 +51,17 @@ const nl: Messages = {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "Die preset is niet beschikbaar — de standaardgraaf wordt gebruikt.",
     statusReadingErp: "Silkode-gegevens lezen…",
-    reasoningErpRead: "{records} resultaten gelezen uit {model} in {connection}.",
+    reasoningErpRead: "{records} resultaten uit {model} in {connection}.",
     reasoningErpReadShown:
-      "{shown} van {records} gelezen resultaten uit {model} in {connection} worden getoond.",
+      "{shown} van {records} resultaten uit {model} in {connection} worden getoond.",
+    erpCount: {
+      partners: "Het aantal klanten in {connection} is {records}.",
+      leads: "Het aantal leads in {connection} is {records}.",
+      orders: "Het aantal bestellingen in {connection} is {records}.",
+      invoices: "Het aantal facturen in {connection} is {records}.",
+      products: "Het aantal producten in {connection} is {records}.",
+      generic: "Het aantal {model}-records in {connection} is {records}.",
+    },
     statusProposingErp: "Silkode-schrijfactie voorbereiden voor goedkeuring…",
     reasoningErpWrite:
       "Schrijfactie voorbereid in {model} in {connection} voor goedkeuring: {summary}",
@@ -121,6 +130,7 @@ const nl: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    ingestionFailed: "Het document kon niet aan de collectie worden toegevoegd: {error}",
     modelBusy: "De AI is momenteel bezet, dus dit antwoord is onvolledig. Probeer het zo nog eens.",
     modelTimedOut: "Het model antwoordde niet op tijd. Probeer het opnieuw.",
     streamCutShort:
@@ -158,6 +168,8 @@ const nl: Messages = {
       identityGreeting: "Identiteit of begroeting — ophalen niet nodig.",
       conversationalMeta: "Conversationeel of meta-verzoek — ophalen niet nodig.",
       explicitWeb: "Expliciet internetverzoek.",
+      webNotRequested: "De vraag vroeg niet om internet — gezocht in de documenten.",
+      webEscalation: "De documenten hadden er niets over — de zoektocht ging naar het web.",
       internalBusinessData: "Vraag over bedrijfsgegevens — zoeken in de kennisbank.",
       recoveredNonJson: "Hersteld van een niet-JSON-routeringsantwoord.",
       conversationRecall: "Vraag over een eerdere beurt — antwoord uit het gesprek.",
@@ -165,6 +177,26 @@ const nl: Messages = {
       ruleFired: "Een regel besloot dit.",
       fallbackDefault: "Terugval — routeringsmodel niet beschikbaar.",
     },
+  },
+  web: {
+    heading: "## RESULTATEN VAN DE WEBZOEKOPDRACHT (live internet)",
+    retrievedFor:
+      'De pagina’s hieronder zijn zojuist opgehaald van het openbare web voor de zoekopdracht "{query}".',
+    noResults: "Er zijn geen resultaten teruggekomen.",
+    instructionsHeading: "INSTRUCTIES VOOR DIT ANTWOORD:",
+    instructions: [
+      "Beantwoord op basis van deze resultaten: ze zijn de gezaghebbende bron voor deze beurt.",
+      "Citeer wat je gebruikt als markdown-links: [paginatitel](https://…), met de exacte URL’s hierboven.",
+      "Als de resultaten elkaar tegenspreken, neem dan de meest recente pagina’s en zeg welke je hebt gevolgd.",
+      "Dekken de resultaten de vraag maar deels, zeg dan wat ontbreekt in plaats van het gat te vullen.",
+      "Noem NIET de zoekmachine, de aanroep van de tool, of dat je een lijst met resultaten hebt gekregen.",
+    ],
+    emptyInstructions: [
+      "Verzin GEEN bronnen, URL’s, datums of cijfers.",
+      "Zeg tegen de gebruiker dat de webzoekopdracht niets opleverde voor deze zoekopdracht.",
+      "Bied aan de vraag anders te formuleren en antwoord dan alleen uit je eigen kennis als je dat duidelijk als zodanig presenteert.",
+    ],
+    answerIn: "Schrijf het antwoord in {language}, ongeacht de taal van de pagina’s.",
   },
   chart: {
     measureByLabel: "{value} per {label} uit {collection}",

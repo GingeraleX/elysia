@@ -17,7 +17,8 @@ import { asksForChart } from "../display/chart-request";
 /** The source the question names outright. */
 const ERP_MARKERS = /\b(silkode|gestionale|crm|erp|odoo)\b/i;
 
-type ErpKind = "partners" | "leads" | "orders" | "invoices" | "products";
+/** The kinds of record the ERP holds, as the reader names them. */
+export type ErpKind = "partners" | "leads" | "orders" | "invoices" | "products";
 
 const KIND_PATTERNS: Record<ErpKind, RegExp> = {
   partners:

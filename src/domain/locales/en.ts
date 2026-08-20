@@ -11,12 +11,13 @@ const en: Messages = {
     invalidEmailOrPassword: "Invalid email or password",
     loginFailed: "Login failed. Please try again.",
     userHasNoTenants: "User has no tenants",
-    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPending:
+      "Account created. An administrator has to approve it before you can sign in.",
     registrationPendingInvite:
       "Account created. The workspace admin must approve it before you can sign in.",
     inviteInvalid:
       "This invite link is invalid, expired or already used. Ask the workspace admin for a new one.",
-    accountPending: "This account is awaiting super-admin approval.",
+    accountPending: "This account is waiting for approval.",
     accountRejected:
       "This account was not approved. Contact the administrator if you believe this is a mistake.",
   },
@@ -48,9 +49,16 @@ const en: Messages = {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "That preset is unavailable — using the default graph.",
     statusReadingErp: "Reading Silkode records…",
-    reasoningErpRead: "Read {records} results from {model} in {connection}.",
-    reasoningErpReadShown:
-      "Showing {shown} of {records} results read from {model} in {connection}.",
+    reasoningErpRead: "{records} results from {model} in {connection}.",
+    reasoningErpReadShown: "Showing {shown} of {records} results from {model} in {connection}.",
+    erpCount: {
+      partners: "The number of customers in {connection} is {records}.",
+      leads: "The number of leads in {connection} is {records}.",
+      orders: "The number of orders in {connection} is {records}.",
+      invoices: "The number of invoices in {connection} is {records}.",
+      products: "The number of products in {connection} is {records}.",
+      generic: "The number of {model} records in {connection} is {records}.",
+    },
     statusProposingErp: "Preparing a Silkode write for approval…",
     reasoningErpWrite: "Prepared a write to {model} in {connection} for approval: {summary}",
     erpUnsupported:
@@ -118,6 +126,7 @@ const en: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    ingestionFailed: "The document could not be added to the collection: {error}",
     modelBusy:
       "The AI is busy right now, so this answer is incomplete. Please try again in a moment.",
     modelTimedOut: "The model did not respond in time. Please try again.",
@@ -156,6 +165,8 @@ const en: Messages = {
       identityGreeting: "Identity or greeting — no retrieval needed.",
       conversationalMeta: "Conversational or meta request — no retrieval needed.",
       explicitWeb: "Explicit internet request.",
+      webNotRequested: "The question did not ask for the internet — searching the documents.",
+      webEscalation: "The documents had nothing about it — the turn looked on the web.",
       internalBusinessData: "Business data question — searching the knowledge base.",
       recoveredNonJson: "Recovered from a non-JSON routing answer.",
       conversationRecall: "Follow-up on an earlier turn — answering from the conversation.",
@@ -163,6 +174,26 @@ const en: Messages = {
       fallbackDocuments: "Fallback — routing model unavailable; searching the knowledge base.",
       fallbackDefault: "Fallback — routing model unavailable.",
     },
+  },
+  web: {
+    heading: "## WEB SEARCH RESULTS (live internet)",
+    retrievedFor:
+      'The pages below were retrieved from the public web just now for the query "{query}".',
+    noResults: "No results were returned.",
+    instructionsHeading: "INSTRUCTIONS FOR THIS RESPONSE:",
+    instructions: [
+      "Answer from these results. They are the authoritative source for this turn.",
+      "Cite what you use as markdown links: [page title](https://…), using the exact URLs above.",
+      "Prefer the most recent pages when the results disagree, and say which one you followed.",
+      "If the results only partially cover the question, say what is missing instead of filling the gap.",
+      "Do NOT mention the search engine, the tool call, or that you were given a list of results.",
+    ],
+    emptyInstructions: [
+      "Do NOT invent sources, URLs, dates or figures.",
+      "Tell the user the web search returned nothing for this query.",
+      "Offer to rephrase the query, then answer from your own knowledge only if it is clearly framed as such.",
+    ],
+    answerIn: "Write the answer in {language}, whatever language the pages are written in.",
   },
   chart: {
     measureByLabel: "{value} by {label} from {collection}",

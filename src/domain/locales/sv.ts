@@ -11,12 +11,13 @@ const sv: Messages = {
     invalidEmailOrPassword: "Ogiltig e-postadress eller lösenord",
     loginFailed: "Inloggningen misslyckades. Försök igen.",
     userHasNoTenants: "Användaren har inga tenants",
-    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPending:
+      "Account created. An administrator has to approve it before you can sign in.",
     registrationPendingInvite:
       "Kontot har skapats. Arbetsytans administratör måste godkänna det innan du kan logga in.",
     inviteInvalid:
       "Den här inbjudningslänken är ogiltig, har gått ut eller har redan använts. Be arbetsytans administratör om en ny.",
-    accountPending: "This account is awaiting super-admin approval.",
+    accountPending: "This account is waiting for approval.",
     accountRejected:
       "Det här kontot godkändes inte. Kontakta administratören om du tror att det är fel.",
   },
@@ -50,8 +51,16 @@ const sv: Messages = {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "Den preseten är inte tillgänglig — standardgrafen används.",
     statusReadingErp: "Läser Silkode-data…",
-    reasoningErpRead: "Läste {records} resultat från {model} i {connection}.",
-    reasoningErpReadShown: "Visar {shown} av {records} lästa resultat från {model} i {connection}.",
+    reasoningErpRead: "{records} resultat från {model} i {connection}.",
+    reasoningErpReadShown: "Visar {shown} av {records} resultat från {model} i {connection}.",
+    erpCount: {
+      partners: "Antalet kunder i {connection} är {records}.",
+      leads: "Antalet leads i {connection} är {records}.",
+      orders: "Antalet beställningar i {connection} är {records}.",
+      invoices: "Antalet fakturor i {connection} är {records}.",
+      products: "Antalet produkter i {connection} är {records}.",
+      generic: "Antalet {model}-poster i {connection} är {records}.",
+    },
     statusProposingErp: "Förbereder en Silkode-skrivning för godkännande…",
     reasoningErpWrite:
       "Förberedde en skrivning till {model} i {connection} för godkännande: {summary}",
@@ -120,6 +129,7 @@ const sv: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    ingestionFailed: "Dokumentet kunde inte läggas till i samlingen: {error}",
     modelBusy: "AI:n är upptagen just nu, så svaret är ofullständigt. Försök igen om en stund.",
     modelTimedOut: "Modellen svarade inte i tid. Försök igen.",
     streamCutShort: "Modellen slutade svara i tid, så svaret kan vara ofullständigt.",
@@ -157,6 +167,8 @@ const sv: Messages = {
       identityGreeting: "Identitet eller hälsning — ingen hämtning behövs.",
       conversationalMeta: "Konversationell eller meta-begäran — ingen hämtning behövs.",
       explicitWeb: "Uttrycklig internetbegäran.",
+      webNotRequested: "Frågan frågade inte efter internet — söks i dokumenten.",
+      webEscalation: "Dokumenten hade ingenting om det — sökningen gick till webben.",
       internalBusinessData: "Fråga om företagsdata — söker i kunskapsbasen.",
       recoveredNonJson: "Återställd från ett routeringssvar som inte var JSON.",
       conversationRecall: "Fråga om en tidigare tur — svarar från konversationen.",
@@ -164,6 +176,25 @@ const sv: Messages = {
       ruleFired: "En regel bestämde detta.",
       fallbackDefault: "Reserv — routeringsmodell otillgänglig.",
     },
+  },
+  web: {
+    heading: "## RESULTAT AV WEBBSÖKNINGEN (live internet)",
+    retrievedFor: 'Sidorna nedan hämtades nyss från det publika webben för sökningen "{query}".',
+    noResults: "Inga resultat returnerades.",
+    instructionsHeading: "INSTRUKTIONER FÖR DETTA SVAR:",
+    instructions: [
+      "Svara utifrån dessa resultat: de är den auktoritativa källan för den här turen.",
+      "Citera det du använder som markdown-länkar: [sidtitel](https://…), med de exakta URL:erna ovan.",
+      "När resultaten säger emot varandra välj de senaste sidorna och säg vilken du följde.",
+      "Om resultaten bara täcker frågan delvis, säg vad som saknas i stället för att fylla luckan.",
+      "Nämn INTE sökmotorn, verktygsanropet eller att du fick en lista med resultat.",
+    ],
+    emptyInstructions: [
+      "Hitta inte på källor, URL:er, datum eller siffror.",
+      "Berätta för användaren att webbsökningen inte gav något för den här sökningen.",
+      "Föreslå att frågan omformuleras, och svara sedan av eget minne endast om det tydligt presenteras som sådant.",
+    ],
+    answerIn: "Skriv svaret på {language}, oavsett vilket språk sidorna är skrivna på.",
   },
   chart: {
     measureByLabel: "{value} per {label} från {collection}",

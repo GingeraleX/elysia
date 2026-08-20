@@ -14,6 +14,7 @@ export type { Locale } from "@enviria/contracts/locale";
 
 import type { ToolName } from "../graph/tool-registry";
 import type { ErpErrorCode } from "../erp/erp-error";
+import type { ErpKind } from "../erp/erp-intent";
 
 export interface Messages {
   auth: {
@@ -67,6 +68,12 @@ export interface Messages {
     reasoningErpRead: string;
     /** Caption when the table fence shows fewer rows than the read returned. */
     reasoningErpReadShown: string;
+    /**
+     * The answer to a read that brought no rows: a count, or a match that found
+     * nothing. `generic` names the model instead of a kind, for a model with
+     * no everyday name.
+     */
+    erpCount: Record<ErpKind | "generic", string>;
     statusProposingErp: string;
     reasoningErpWrite: string;
     /** Deterministic refusal for an operation Silkode does not offer (delete/send/confirm, or a read the model mis-flags as unsupported). */
@@ -137,6 +144,8 @@ export interface Messages {
     guestLimitReached: string;
     /** Guest tried to run the document-ingestion pipeline. */
     guestIngestionBlocked: string;
+    /** The ingestion pipeline failed — `{error}` is filled by the caller. */
+    ingestionFailed: string;
     /** LLM call hit the connect/idle timeout before producing anything. */
     modelTimedOut: string;
     /**
@@ -211,6 +220,10 @@ export interface Messages {
       identityGreeting: string;
       conversationalMeta: string;
       explicitWeb: string;
+      /** The router proposed the web and the gate refused the branch. */
+      webNotRequested: string;
+      /** The documents had nothing about it — the turn looked on the web. */
+      webEscalation: string;
       internalBusinessData: string;
       recoveredNonJson: string;
       conversationRecall: string;
@@ -219,6 +232,29 @@ export interface Messages {
       fallbackDocuments: string;
       fallbackDefault: string;
     };
+  };
+  /**
+   * The context a web search hands the model.
+   *
+   * Model-facing, and written in the reader's language: a model mirrors the
+   * language of its context, so an English context in an Italian turn comes
+   * back as an English answer.
+   */
+  web: {
+    /** The heading the pages come under. */
+    heading: string;
+    /** `{query}` is the query the pages were retrieved for. */
+    retrievedFor: string;
+    /** The sentence that says the search returned nothing. */
+    noResults: string;
+    /** The heading of the instructions that come with the pages. */
+    instructionsHeading: string;
+    /** The instructions that come with the pages. */
+    instructions: string[];
+    /** The instructions that come with no pages at all. */
+    emptyInstructions: string[];
+    /** `{language}` is the language the answer must be written in. */
+    answerIn: string;
   };
   /**
    * The chart a reader asked for: the sentence under its title.

@@ -11,12 +11,13 @@ const de: Messages = {
     invalidEmailOrPassword: "Ungültige E-Mail-Adresse oder Passwort",
     loginFailed: "Anmeldung fehlgeschlagen. Bitte versuchen Sie es erneut.",
     userHasNoTenants: "Der Benutzer hat keine Mandanten",
-    registrationPending: "Account created. A super-admin must approve it before you can sign in.",
+    registrationPending:
+      "Account created. An administrator has to approve it before you can sign in.",
     registrationPendingInvite:
       "Konto erstellt. Der Workspace-Admin muss es freigeben, bevor du dich anmelden kannst.",
     inviteInvalid:
       "Dieser Einladungslink ist ungültig, abgelaufen oder bereits verwendet. Bitte den Workspace-Admin um einen neuen.",
-    accountPending: "This account is awaiting super-admin approval.",
+    accountPending: "This account is waiting for approval.",
     accountRejected:
       "Dieses Konto wurde nicht freigegeben. Wenden Sie sich an den Administrator, wenn Sie dies für einen Fehler halten.",
   },
@@ -48,9 +49,17 @@ const de: Messages = {
     /** Shown in the trace when a requested preset was rejected and canonical ran. */
     presetUnavailable: "Dieses Preset ist nicht verfügbar — der Standardgraph wird verwendet.",
     statusReadingErp: "Silkode-Daten werden gelesen…",
-    reasoningErpRead: "{records} Ergebnisse aus {model} in {connection} gelesen.",
+    reasoningErpRead: "{records} Ergebnisse aus {model} in {connection}.",
     reasoningErpReadShown:
-      "{shown} von {records} gelesenen Ergebnissen aus {model} in {connection} werden angezeigt.",
+      "{shown} von {records} Ergebnissen aus {model} in {connection} werden angezeigt.",
+    erpCount: {
+      partners: "Die Anzahl der Kunden in {connection} ist {records}.",
+      leads: "Die Anzahl der Leads in {connection} ist {records}.",
+      orders: "Die Anzahl der Bestellungen in {connection} ist {records}.",
+      invoices: "Die Anzahl der Rechnungen in {connection} ist {records}.",
+      products: "Die Anzahl der Produkte in {connection} ist {records}.",
+      generic: "Die Anzahl der {model}-Datensätze in {connection} ist {records}.",
+    },
     statusProposingErp: "Silkode-Schreibvorgang zur Genehmigung wird vorbereitet…",
     reasoningErpWrite:
       "Schreibvorgang in {model} in {connection} zur Genehmigung vorbereitet: {summary}",
@@ -119,6 +128,7 @@ const de: Messages = {
       "You have used all {limit} guest messages for today. It resets at {resets} (UTC). Create an account to continue.",
     guestIngestionBlocked:
       "Document ingestion requires an approved account. You can still chat as a guest.",
+    ingestionFailed: "Das Dokument konnte der Sammlung nicht hinzugefügt werden: {error}",
     modelBusy:
       "Die KI ist gerade ausgelastet, daher ist diese Antwort unvollständig. Bitte versuche es gleich noch einmal.",
     modelTimedOut: "Das Modell hat nicht rechtzeitig geantwortet. Bitte versuche es erneut.",
@@ -159,6 +169,9 @@ const de: Messages = {
       identityGreeting: "Identität oder Begrüßung — kein Abruf nötig.",
       conversationalMeta: "Konversationelle oder Meta-Anfrage — kein Abruf nötig.",
       explicitWeb: "Ausdrückliche Internetanfrage.",
+      webNotRequested:
+        "Die Frage wollte nicht das Internet — stattdessen in den Dokumenten gesucht.",
+      webEscalation: "Die Dokumente hatten nichts dazu — die Suche ging ins Web.",
       internalBusinessData: "Frage zu Geschäftsdaten — Suche in der Wissensdatenbank.",
       recoveredNonJson: "Aus einer Nicht-JSON-Routing-Antwort wiederhergestellt.",
       conversationRecall: "Nachfrage zu einer früheren Antwort — Antwort aus dem Verlauf.",
@@ -167,6 +180,27 @@ const de: Messages = {
       ruleFired: "Eine Regel hat das entschieden.",
       fallbackDefault: "Fallback — Routing-Modell nicht verfügbar.",
     },
+  },
+  web: {
+    heading: "## ERGEBNISSE DER WEB-SUCHE (Live-Internet)",
+    retrievedFor:
+      'Die Seiten unten wurden gerade eben aus dem öffentlichen Web geholt, für die Suche "{query}".',
+    noResults: "Es wurden keine Ergebnisse zurückgegeben.",
+    instructionsHeading: "ANWEISUNGEN FÜR DIESE ANTWORT:",
+    instructions: [
+      "Antworte aus diesen Ergebnissen. Sie sind die maßgebliche Quelle für diese Runde.",
+      "Belege, was du verwendest, als Markdown-Links: [Seitentitel](https://…), mit den genauen URLs von oben.",
+      "Wenn sich die Ergebnisse widersprechen, nimm die neuesten Seiten und sage, welchem du gefolgt bist.",
+      "Wenn die Ergebnisse die Frage nur teilweise abdecken, sage, was fehlt, statt die Lücke zu füllen.",
+      "Nenne NICHT die Suchmaschine, den Werkzeugaufruf oder dass du eine Ergebnisliste bekommen hast.",
+    ],
+    emptyInstructions: [
+      "Erfinde KEINE Quellen, URLs, Daten oder Zahlen.",
+      "Sag dem Nutzer, dass die Web-Suche für diese Anfrage nichts zurückgegeben hat.",
+      "Schlage vor, die Frage umzuformulieren, und antworte dann nur dann aus eigenem Wissen, wenn das klar als solches gekennzeichnet ist.",
+    ],
+    answerIn:
+      "Schreibe die Antwort in {language}, unabhängig davon, in welcher Sprache die Seiten verfasst sind.",
   },
   chart: {
     measureByLabel: "{value} nach {label} aus {collection}",
