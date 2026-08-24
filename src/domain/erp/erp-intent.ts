@@ -41,6 +41,26 @@ const KIND_MODELS: Record<ErpKind, readonly string[]> = {
   products: ["product.product", "product.template"],
 };
 
+/** The kind an Odoo model holds, the other way round. */
+const MODEL_KINDS: Record<string, ErpKind> = {
+  "res.partner": "partners",
+  "crm.lead": "leads",
+  "sale.order": "orders",
+  "account.move": "invoices",
+  "product.product": "products",
+  "product.template": "products",
+};
+
+/**
+ * The kind of record a model holds, or null for a model with no everyday name
+ * (a custom model, a settings model). The answer to a count names the kind the
+ * reader asked about — "customers", not "res.partner" — and a model with no
+ * name of its own is named by its model instead.
+ */
+export function erpRecordKind(model: string): ErpKind | null {
+  return MODEL_KINDS[model] ?? null;
+}
+
 /** Wording that asks about indexed documents, not live records. */
 const DOCUMENT_SHAPE =
   /\b(documento|documenti|document|documents|pdf|pdfs|file|files|allegato|allegati|attachment|attachments|manuale|manuali|manual|manuals|wiki)\b|knowledge base|base di conoscenza/i;

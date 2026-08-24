@@ -303,9 +303,9 @@ describe("Odoo native JSON2 read-only adapter", () => {
     );
   });
   for (const requestedLimit of [undefined, 7, 100]) {
-    it(`distinguishes exact counts from the effective cap with limit ${requestedLimit}`, async () => {
+    it(`counts exactly whatever limit the query carries (${requestedLimit})`, async () => {
       const cap = Math.min(requestedLimit ?? 20, 20);
-      for (const count of [0, cap - 1, cap]) {
+      for (const count of [0, cap - 1, cap, cap + 1, 148]) {
         const io = stub((call) => (metadata(call) ? json(schema) : json(count)));
         const result = await createOdooClient(config(), KEY, io.fetcher).read({
           method: "search_count",
@@ -314,10 +314,11 @@ describe("Odoo native JSON2 read-only adapter", () => {
           ...(requestedLimit === undefined ? {} : { limit: requestedLimit }),
         });
         expect(result.count).toBe(count);
-        expect(result.countIsLowerBound === true).toBe(count === cap);
-        expect(io.calls[io.calls.length - 1]?.body.limit).toBe(cap);
+        // A count is a number, not a page of rows: the row cap does not bound
+        // it, and Odoo truncates a count that carries a limit.
+        expect(io.calls[io.calls.length - 1]?.body.limit).toBeUndefined();
       }
-      const io = stub((call) => (metadata(call) ? json(schema) : json(cap + 1)));
+      const io = stub((call) => (metadata(call) ? json(schema) : json(1_000_000_001)));
       expect(
         (
           await failure(
@@ -325,7 +326,6 @@ describe("Odoo native JSON2 read-only adapter", () => {
               method: "search_count",
               model: "sale.order",
               domain: [],
-              ...(requestedLimit === undefined ? {} : { limit: requestedLimit }),
             }),
           )
         ).message,
@@ -341,10 +341,10 @@ describe("Odoo native JSON2 read-only adapter", () => {
     const result = await createOdooClient(config(), KEY, io.fetcher).read(query({ domain }));
     expect(result.records).toHaveLength(20);
     expect(result.count).toBe(20);
-    expect(result.countIsLowerBound).toBe(true);
     const counts = io.calls.filter((call) => call.url.endsWith("/search_count"));
     expect(counts).toHaveLength(1);
-    expect(counts[0]!.body).toMatchObject({ domain, limit: 20 });
+    expect(counts[0]!.body).toMatchObject({ domain });
+    expect(counts[0]!.body.limit).toBeUndefined();
 
     const under = stub((call) => (metadata(call) ? json(schema) : json(rows.slice(0, 3))));
     const partial = await createOdooClient(config(), KEY, under.fetcher).read(query());

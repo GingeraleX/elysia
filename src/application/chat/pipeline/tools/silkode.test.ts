@@ -176,13 +176,12 @@ describe("createSilkodeTool cap transparency", () => {
     expect(outcome.envRecords).toHaveLength(60);
   });
 
-  it("keeps the lower-bound marker when the read itself hit the connection cap", async () => {
+  it("reports the exact count when the read itself hit the connection cap", async () => {
     const outcome = await harness(async () => ({
       records: rows,
-      count: 100,
-      countIsLowerBound: true,
+      count: 148,
     }));
-    expect(outcome.toolMessage).toBe("Showing 50 of ≥100 rows of res.partner from Demo");
+    expect(outcome.toolMessage).toBe("Showing 50 of 148 rows of res.partner from Demo");
     expect(fenceObjects(outcome.deterministicAnswer)).toHaveLength(50);
   });
 });

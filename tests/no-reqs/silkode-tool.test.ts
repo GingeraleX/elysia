@@ -31,7 +31,7 @@ function context(): ToolContext {
 
 /** A single read-only connection returning a fixed result, for frame assertions. */
 function readAccess(
-  result: { records: Record<string, unknown>[]; count?: number; countIsLowerBound?: boolean },
+  result: { records: Record<string, unknown>[]; count?: number },
   model = "sale.order",
 ): ErpAccess {
   return {
@@ -215,7 +215,7 @@ describe("Silkode read-only tool", () => {
     },
   );
 
-  it("marks a capped count as a lower bound rather than an exact total", async () => {
+  it("reports the exact count rather than a floor", async () => {
     const tool = createSilkodeTool(async (prompt) =>
       prompt.includes("Catalog:")
         ? { connectionId: "demo", model: "crm.lead" }
@@ -234,16 +234,20 @@ describe("Silkode read-only tool", () => {
             reader: {
               describe: async () => ({}),
               identity: async () => ({ userId: 8, companyIds: [1] }),
-              read: async () => ({ records: [], count: 20, countIsLowerBound: true }),
+              read: async () => ({ records: [], count: 148 }),
             },
           },
         ],
       },
     });
-    expect(outcome.toolMessage).toContain("≥20");
-    // A count-only read has no rows to tabulate: the answer is the summary alone.
-    expect(outcome.deterministicAnswer).toBe(outcome.toolMessage);
-    expect(outcome.deterministicAnswer).toContain("≥20");
+    expect(outcome.toolMessage).toContain("148");
+    expect(outcome.toolMessage).not.toContain("≥");
+    // A count-only read has no rows to tabulate: the answer is the count,
+    // said as a sentence — not the trace caption the reader would read as a
+    // machine line.
+    expect(outcome.deterministicAnswer).not.toBe(outcome.toolMessage);
+    expect(outcome.deterministicAnswer).toContain("148");
+    expect(outcome.deterministicAnswer).toBe("The number of leads in Demo is 148.");
   });
 
   it("passes the turn signal through metadata and record reads", async () => {
@@ -380,7 +384,7 @@ describe("Silkode read-only tool", () => {
       ...context(),
       erp: readAccess({ records: [], count: 5 }, "crm.lead"),
     });
-    expect(outcome.deterministicAnswer).toBe(outcome.toolMessage);
+    expect(outcome.deterministicAnswer).not.toBe(outcome.toolMessage);
     expect(outcome.deterministicAnswer).not.toContain("display_payload");
   });
 
@@ -416,6 +420,69 @@ describe("Silkode analytical read", () => {
     expect(outcome.envRecords).toHaveLength(1);
     expect(outcome.toolMessage).toContain("1");
     expect(outcome.deterministicAnswer).toBeUndefined();
+  });
+
+  it("answers a count-only read itself instead of asking the model to answer from nothing", async () => {
+    const tool = createSilkodeTool(readAuthor("crm.lead", "search_count"));
+    const outcome = await tool({
+      ...context(),
+      query: "how many leads are there",
+      searchQuery: "how many leads are there",
+      erp: readAccess({ records: [], count: 5 }, "crm.lead"),
+    });
+    // A count brings no rows for the answer model to reason over: handed
+    // nothing, the model answers that the data is unavailable while the read
+    // did find records. The tool's own sentence is the answer instead.
+    expect(outcome.envRecords).toEqual([]);
+    expect(outcome.deterministicAnswer).toBe("The number of leads in Demo is 5.");
+  });
+
+  it.each(["en", "it"] as const)(
+    "answers a count in the reader's language in %s, naming the kind of record",
+    async (locale) => {
+      const tool = createSilkodeTool(readAuthor("crm.lead", "search_count"));
+      const outcome = await tool({
+        ...context(),
+        query: "how many leads are there",
+        searchQuery: "how many leads are there",
+        locale,
+        messages: getMessages(locale),
+        erp: readAccess({ records: [], count: 5 }, "crm.lead"),
+      });
+      const answer = outcome.deterministicAnswer ?? "";
+      // The reader asked about leads: the answer names leads, not the model.
+      expect(answer).toContain(locale === "it" ? "lead" : "leads");
+      expect(answer).toContain("5");
+      expect(answer).toContain("Demo");
+      // The trace caption stays a caption; the answer is a sentence.
+      expect(answer).not.toContain("results from");
+      expect(answer).not.toBe(outcome.toolMessage);
+    },
+  );
+
+  it("names a model with no everyday kind by the model itself", async () => {
+    const tool = createSilkodeTool(readAuthor("hr.employee", "search_count"));
+    const outcome = await tool({
+      ...context(),
+      query: "how many employees are there",
+      searchQuery: "how many employees are there",
+      erp: readAccess({ records: [], count: 12 }, "hr.employee"),
+    });
+    expect(outcome.deterministicAnswer).toBe("The number of hr.employee records in Demo is 12.");
+  });
+
+  it("answers a read that matched nothing with the count it found", async () => {
+    const tool = createSilkodeTool(readAuthor("sale.order", "search_read"));
+    const outcome = await tool({
+      ...context(),
+      query: "list the orders",
+      searchQuery: "list the orders",
+      erp: readAccess({ records: [] }, "sale.order"),
+    });
+    // Nothing matched: there is no table to draw, and the reader is told how
+    // many there are rather than being handed a caption.
+    expect(outcome.envRecords).toEqual([]);
+    expect(outcome.deterministicAnswer).toBe("The number of orders in Demo is 0.");
   });
 
   it("still renders a plain listing deterministically", async () => {

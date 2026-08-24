@@ -1,10 +1,11 @@
 import { authorErpReadQuery, planErpAction, type ErpQueryAuthor } from "../../../erp/erp-query";
-import { isErpAnalytical } from "../../../../domain/erp/erp-intent";
+import { isErpAnalytical, erpRecordKind } from "../../../../domain/erp/erp-intent";
 import { asksForChart } from "../../../../domain/display/chart-request";
 import { erpErrorText } from "../../../erp/erp-error-message";
 import { SafeErpError } from "../../../../domain/erp/erp-error";
 import type { ErpReadResult } from "../../../../domain/erp/erp-reader";
 import { erpWriteSummary } from "../../../../domain/erp/erp-summary";
+import type { Messages } from "../../../../domain/locales/types";
 import {
   callModel,
   ModelCallError,
@@ -207,7 +208,7 @@ export function createSilkodeTool(
       _collection: source,
       _uuid: `silkode:${plan.connection.id}:${readQuery.model}:${typeof record.id === "number" ? record.id : index}`,
     }));
-    const total = `${result.countIsLowerBound ? "≥" : ""}${result.count ?? envRecords.length}`;
+    const total = String(result.count ?? envRecords.length);
     // The table fence shows at most ERP_TABLE_ROWS rows; when the read holds
     // more, the caption says how many are shown so a sliced page is not read
     // as the whole result.
@@ -251,7 +252,25 @@ export function createSilkodeTool(
         };
       }
     }
+    // A read that brought no rows has no table to draw and nothing for the
+    // answer model to reason over: a count is a number, not a page of records.
+    // The answer is the count, said as a sentence in the reader's language —
+    // the trace caption ("148 results from res.partner in Silkode Demo.") is
+    // a line for the reasoning panel, not the answer the reader asked for.
+    if (envRecords.length === 0) {
+      const answer = erpCountAnswer(
+        ctx.messages,
+        readQuery.model,
+        plan.connection.name,
+        result.count ?? envRecords.length,
+      );
+      return { ...nothing(), envRecords, toolMessage, deterministicAnswer: answer };
+    }
     if (isErpAnalytical(ctx.query)) {
+      // An analytical question is answered in prose over the rows the read
+      // brought. A read that brought none is answered below, before this
+      // branch: the count it reports is the answer, and there is nothing for
+      // the answer model to reason over.
       return { ...nothing(), envRecords, toolMessage };
     }
     return {
@@ -270,6 +289,29 @@ export function createSilkodeTool(
 
 /** The rows one table fence carries; a longer read is sliced, and the caption says so. */
 const ERP_TABLE_ROWS = 50;
+
+/**
+ * The answer to a read that brought no rows: how many records there are.
+ *
+ * A count is a number, not a page of records, so the read that counted them
+ * returns none — and the reader asked a question, not for a caption. The
+ * sentence names the kind of record they asked about ("customers", not
+ * "res.partner"), because the kind is what the reader knows the records by;
+ * a model with no everyday name is named by its model instead.
+ */
+function erpCountAnswer(
+  messages: Messages,
+  model: string,
+  connection: string,
+  count: number,
+): string {
+  const kind = erpRecordKind(model);
+  const template = kind ? messages.chat.erpCount[kind] : messages.chat.erpCount.generic;
+  return template
+    .replace("{records}", String(count))
+    .replace("{model}", model)
+    .replace("{connection}", connection);
+}
 
 /**
  * The answer a Silkode read streams verbatim: a brief summary followed by one

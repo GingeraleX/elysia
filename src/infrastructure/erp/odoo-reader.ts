@@ -30,6 +30,14 @@ export { validateErpEndpoint } from "./endpoint";
 
 const TIMEOUT_MS = 5000;
 const MAX_BYTES = 1_048_576;
+/**
+ * The largest count a remote may report before its answer stops being a count.
+ *
+ * A count is a number, not a page of rows, so the connection's row limit does
+ * not bound it. What bounds it is a table that cannot plausibly hold this many
+ * rows: past that the remote is not counting, and its answer is not a count.
+ */
+const MAX_COUNT = 1_000_000_000;
 const RELATIONS = new Set(["many2one", "one2many", "many2many"]);
 const NUMERIC = new Set(["integer", "float", "monetary"]);
 const FIELD_TYPES = new Set([
@@ -488,7 +496,13 @@ export function createOdooClient(
     if (!orderFields) invalid();
     for (const field of orderFields) await pathField(field);
     const cap = Math.min(query.limit ?? limit, limit);
-    const body: Record<string, unknown> = { domain: query.domain, limit: cap };
+    // A count is a number, not a page of rows: the row cap does not bound it,
+    // and Odoo honours a limit on the count by truncating it, so a counted
+    // read goes out without one.
+    const body: Record<string, unknown> =
+      query.method === "search_count"
+        ? { domain: query.domain }
+        : { domain: query.domain, limit: cap };
     const outputs = new Set<string>();
     if (query.method === "search_read") {
       const fields = query.fields ?? ["id"];
@@ -528,7 +542,7 @@ export function createOdooClient(
     }
     const value = await scoped(queryModel, query.method, body, signal);
     assertActive(signal);
-    if (query.method === "search_count") return { records: [], ...countResult(value, cap) };
+    if (query.method === "search_count") return { records: [], ...countResult(value) };
     if (!Array.isArray(value) || value.length > cap || !value.every(object)) malformed();
     const records = value.map((record) => {
       const projected: Record<string, unknown> = {};
@@ -539,25 +553,30 @@ export function createOdooClient(
     });
     if (records.length < cap) return { records };
     // A full page says nothing about the total: one count on the same domain
-    // tells the reader whether more rows exist. The count is capped like any
-    // other, so reaching the cap stays a lower bound, not an exact total.
-    const counted = await scoped(
-      queryModel,
-      "search_count",
-      { domain: query.domain, limit: cap },
-      signal,
-    );
+    // tells the reader how many rows there are. The count is asked for without
+    // a limit — a count is a number, not a page of rows, so the row cap does
+    // not apply to it, and the answer is the exact total rather than a floor.
+    const counted = await scoped(queryModel, "search_count", { domain: query.domain }, signal);
     assertActive(signal);
-    return { records, ...countResult(counted, cap) };
+    return { records, ...countResult(counted) };
   }
 
-  function countResult(
-    value: unknown,
-    cap: number,
-  ): Pick<ErpReadResult, "count" | "countIsLowerBound"> {
-    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > cap)
+  /**
+   * The count a remote reported, when it is one.
+   *
+   * A count is a scalar, so the row cap does not bound it; what bounds it is
+   * a table that cannot plausibly hold this many rows. Beyond that the remote
+   * is not counting, and its answer is not a count.
+   */
+  function countResult(value: unknown): Pick<ErpReadResult, "count"> {
+    if (
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      value > MAX_COUNT
+    )
       malformed();
-    return { count: value, ...(value >= cap ? { countIsLowerBound: true } : {}) };
+    return { count: value };
   }
 
   function safeValue(value: unknown, depth = 0): unknown {

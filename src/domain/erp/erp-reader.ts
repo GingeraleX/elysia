@@ -45,8 +45,14 @@ export type ErpReadQuery = QueryBase &
 
 export interface ErpReadResult {
   records: Record<string, unknown>[];
+  /**
+   * How many records match the query, exactly.
+   *
+   * The count is a scalar, not a page of rows, so it is not capped by the
+   * connection's row limit: a table with four hundred rows answers "four
+   * hundred", not "at least the limit".
+   */
   count?: number;
-  countIsLowerBound?: boolean;
 }
 
 // Authorization and company scope belong to the adapter, not generic RPC callers.
