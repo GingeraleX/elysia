@@ -82,6 +82,33 @@ export interface TraversalDecision {
 /** The router, as the walk sees it. */
 export type TraversalDecider = (request: TraversalDecisionRequest) => Promise<TraversalDecision>;
 
+/** What the walk tells the escalation about the route that just ran. */
+export interface EscalationRequest {
+  /** The tool that ran. */
+  tool: ToolName;
+  /** The records it brought back. */
+  records: number;
+}
+
+/** The second route: where the turn goes next, and why. */
+export interface Escalation {
+  /** The tool to run. */
+  tool: ToolName;
+  /** Why the turn branches, in the reader's language. */
+  reasoning: string;
+}
+
+/**
+ * The turn's second route.
+ *
+ * A route that found nothing is not always the end of the question: a question
+ * about the outside world is simply not in the tenant's documents, and the
+ * turn can go and look. The port is asked after every tool that ran and
+ * answers with the tool to run next — or with nothing, which leaves the walk
+ * where it stands.
+ */
+export type EscalationStage = (request: EscalationRequest) => Escalation | undefined;
+
 export interface TraversalStageInput {
   /** The graph the walk follows. */
   graph: PresetGraph;
@@ -102,6 +129,16 @@ export interface TraversalStageInput {
    * is what the walk did before rules existed.
    */
   rules?: RuleStage;
+  /**
+   * The turn's second route: the tool to run when the route that just ran
+   * found nothing.
+   *
+   * Optional, and consulted after every tool: a route that came back empty
+   * is not always the end of the question. The walk runs the tool the port
+   * names only where the graph offers it, so the branch is a path of the
+   * authored preset like every other hop.
+   */
+  escalate?: EscalationStage;
   /**
    * The tool runner: it runs the tool the router chose — or the tool a rule
    * decided, with the inputs that rule gave it. The third argument marks one
@@ -231,6 +268,7 @@ export async function runTraversal(input: TraversalStageInput): Promise<Traversa
     availableTools,
     decide,
     rules,
+    escalate,
     runTool,
     sendEdge,
     sendThinking,
@@ -527,6 +565,55 @@ export async function runTraversal(input: TraversalStageInput): Promise<Traversa
     if (run.deterministicAnswer !== undefined) deterministicAnswer = run.deterministicAnswer;
     produced.push(`${effective.tool}: ${run.toolMessage}`);
     current = effective.tool;
+
+    // ── The second route ─────────────────────────────────────────────────
+    // A route that found nothing is not always the end of the question: a
+    // question about the outside world is simply not in the tenant's
+    // documents, and the turn can go and look. The escalation says where;
+    // the walk runs it only where the graph offers the tool, so the branch
+    // stays a path of the authored preset.
+    const branch = escalate?.({ tool: effective.tool, records: run.envRecords.length });
+    const branchOption = branch
+      ? rootOptions.find((option) => option.tool === branch.tool)
+      : undefined;
+    if (
+      branch &&
+      branchOption &&
+      !ranTools.includes(branch.tool) &&
+      hops < budget &&
+      !signal?.aborted
+    ) {
+      sendThinking(branch.reasoning, "decision");
+      // The branch starts where the walk started: that is the node that
+      // offers the second tool.
+      emitPath(start, branchOption.path, branch.reasoning);
+      const second = await runTool({
+        tool: branch.tool,
+        reasoning: branch.reasoning,
+        fallback: false,
+      });
+      if (second.completed) {
+        hops += 1;
+        ranTools.push(branch.tool);
+        toolMessage = second.toolMessage;
+        systemParts.push(second.systemParts);
+        envRecords.push(...second.envRecords);
+        webResults.push(...second.webResults);
+        if (second.webSearchError) webSearchError = second.webSearchError;
+        if (second.deterministicAnswer !== undefined) {
+          deterministicAnswer = second.deterministicAnswer;
+        }
+        produced.push(`${branch.tool}: ${second.toolMessage}`);
+        current = branch.tool;
+        decision = { tool: branch.tool, reasoning: branch.reasoning, fallback: false };
+        reasoning = branch.reasoning;
+      } else if (second.failure) {
+        // The second route failed: the turn keeps what the first one found
+        // and says what broke.
+        failures.push({ ...second.failure });
+      }
+    }
+
     // The walk went on to work, so the failures it was recovering from are
     // recovered: the reader can tell a failure the turn got past from one that
     // ended it.

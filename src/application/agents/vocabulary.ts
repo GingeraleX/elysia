@@ -10,6 +10,8 @@
  * only the `export` keyword was added to the names the orchestrator calls.
  */
 
+import { looksExternal as questionIsExternal } from "../../domain/web/web-intent";
+
 /**
  * Degraded-routing hint: ONLY consulted when the decision agent is unavailable.
  * Deliberately narrow — with a working model this never runs, and a wrong guess
@@ -17,13 +19,10 @@
  */
 export function looksExternal(q: string): boolean {
   // Internal-data wording wins: "quanti ordini ieri?" is about their records
-  // even though it carries a date, and the web cannot answer it.
-  const internal =
-    /\b(my|our|nostr[oi]|mie[io]|mio|mia|company|azienda|cliente|clienti|order|orders|ordine|ordini|invoice|fattura|fatture|report|document|documento|documenti|quanti|quante|how many)\b/i;
-  if (internal.test(q)) return false;
-  return /\b(news|notizie|latest|breaking|today|oggi|yesterday|ieri|current|attuale|who won|chi ha vinto|weather|meteo|bitcoin|crypto|ethereum|stock price|exchange rate)\b/i.test(
-    q,
-  );
+  // even though it carries a date, and the web cannot answer it. The gate that
+  // says so is the web intent module — one list of the reader's own data and
+  // the outside world, rather than two that drift.
+  return questionIsExternal(q);
 }
 
 /**

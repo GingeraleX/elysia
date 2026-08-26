@@ -75,7 +75,9 @@ export function buildRoutingPrompt(input: {
     );
   }
   if (web.length > 0) {
-    lines.push(`- Anything outside those documents, or that changes over time → ${quoted(web)}.`);
+    lines.push(
+      `- The outside world — the news, the weather, today's prices, a score, a version → ${quoted(web)}.`,
+    );
   }
   const responses = ofCategory("response");
   if (responses.length > 0) {
@@ -83,7 +85,8 @@ export function buildRoutingPrompt(input: {
   }
   if (web.length > 0) {
     lines.push(
-      "- If the question could be answered either way, prefer the documents unless it is clearly about the outside world.",
+      "- The documents are the default: a question about a company, a product, a person or a document is answered from them, whatever the wording sounds like — the tenant's own company is the most likely one being asked about.",
+      "- Use the web only when the user asks for the internet, or the question is unmistakably about the outside world (news, weather, current prices, versions, public results).",
     );
   }
 

@@ -53,6 +53,21 @@ export type GraphReasoningKey =
   | "identityGreeting"
   | "conversationalMeta"
   | "explicitWeb"
+  /**
+   * The router proposed the internet for a question that did not earn it.
+   *
+   * The branch was refused and the documents took the turn, so the reader is
+   * told the system decided — not that the model chose.
+   */
+  | "webNotRequested"
+  /**
+   * The documents had nothing about the question, so the turn looked on the
+   * web.
+   *
+   * The reader did not ask for the internet: the corpus was tried first, and
+   * the second route is what the turn took when it came back empty.
+   */
+  | "webEscalation"
   | "internalBusinessData"
   | "recoveredNonJson"
   /** The question leans on an earlier turn, so the conversation is the source. */

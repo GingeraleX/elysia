@@ -150,11 +150,15 @@ export const TOOL_SPECS = {
       "Input: the user's question, used as the search query. " +
       "Returns up to 6 ranked pages (title, URL, snippet, publication date); the answer " +
       "must cite them as markdown links. " +
-      "Use it for anything outside the user's own documents: news and current events, " +
-      "prices and availability, releases and versions, weather, travel, public companies " +
-      "and people, definitions, or any fact that changes over time. " +
-      "Do NOT use it for the user's private data — documents, records, customers, orders, " +
-      "products, procedures or internal reports — even when the wording sounds general.",
+      "Use it for the outside world: news and current events, prices and availability, " +
+      "releases and versions, weather, travel, public results — facts that change over " +
+      "time and belong to no one. " +
+      "Do NOT use it for the user's own world — documents, records, customers, orders, " +
+      "products, procedures, internal reports, or any question naming a company, a " +
+      "product or a person: the tenant's own company is far more likely to be the one " +
+      "being asked about, and their documents answer it. " +
+      "Go to the web only when the user asks for the internet, or the question is " +
+      "unmistakably about the outside world.",
     status: "Searching the web…",
     end: true,
     requiresCollections: false,

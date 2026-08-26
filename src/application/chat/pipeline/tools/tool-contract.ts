@@ -59,6 +59,14 @@ export interface ToolOutcome {
   envRecords: EnvRecord[];
   webResults: WebSearchResult[];
   webSearchError: string;
+  /**
+   * The query the web search ran with.
+   *
+   * The engine is given keywords rather than the question, so the query it
+   * was handed is not the question the reader asked — and the answer says
+   * which pages came back for it.
+   */
+  webQuery?: string;
   /** Outcome text shown on the tool node and used as edge reasoning. */
   toolMessage: string;
   /**

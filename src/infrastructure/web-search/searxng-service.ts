@@ -20,6 +20,9 @@
  * hard-fails is worse than one that degrades to text.
  */
 
+import type { Locale, Messages } from "../../domain/locales/types";
+import { languageName } from "../../domain/locales/language-names";
+
 export interface WebSearchResult {
   title: string;
   url: string;
@@ -168,24 +171,25 @@ export async function searchWeb(
  * assumes knowledge-base records and appends "go import documents" guidance
  * when it finds none. Web content needs the opposite instruction — answer from
  * the pages and cite them with markdown links so the answer stays verifiable.
+ *
+ * The words are the reader's own: a model mirrors the language of its context,
+ * so an English context in an Italian turn comes back as an English answer.
+ * The instruction that names the answer's language sits with the pages, where
+ * it outweighs the one in the system message.
  */
 export function buildWebSearchContext(
   results: WebSearchResult[],
-  opts: { query: string; error?: string } = { query: "" },
+  opts: { query: string; error?: string; locale: Locale; messages: Messages },
 ): string {
-  const header =
-    "## WEB SEARCH RESULTS (live internet)\n\n" +
-    "The user enabled the web search tool for this turn. The pages below were " +
-    `retrieved from the public web just now for the query "${opts.query}".`;
+  const web = opts.messages.web;
+  const language = languageName(opts.locale);
+  const header = `${web.heading}\n\n${web.retrievedFor.replace("{query}", opts.query)}`;
 
   if (results.length === 0) {
+    const failure = opts.error ? ` (${opts.error})` : "";
     return (
-      `${header}\n\nNo results were returned${
-        opts.error ? ` (${opts.error})` : ""
-      }.\n\nINSTRUCTIONS FOR THIS RESPONSE:\n` +
-      "- Do NOT invent sources, URLs, dates or figures.\n" +
-      "- Tell the user the web search returned nothing for this query.\n" +
-      "- Offer to rephrase the query, then answer from your own knowledge only if it is clearly framed as such."
+      `${header}\n\n${web.noResults}${failure}\n\n${web.instructionsHeading}\n` +
+      bullets([...web.emptyInstructions, web.answerIn.replace("{language}", language)])
     );
   }
 
@@ -198,14 +202,14 @@ export function buildWebSearchContext(
   });
 
   return (
-    `${header}\n\n${blocks.join("\n\n")}\n\n` +
-    "INSTRUCTIONS FOR THIS RESPONSE:\n" +
-    "- Answer from these results. They are the authoritative source for this turn.\n" +
-    "- Cite what you use as markdown links: [page title](https://…), using the exact URLs above.\n" +
-    "- Prefer the most recent pages when the results disagree, and say which one you followed.\n" +
-    "- If the results only partially cover the question, say what is missing instead of filling the gap.\n" +
-    "- Do NOT mention the search engine, the tool call, or that you were given a list of results."
+    `${header}\n\n${blocks.join("\n\n")}\n\n${web.instructionsHeading}\n` +
+    bullets([...web.instructions, web.answerIn.replace("{language}", language)])
   );
+}
+
+/** The instructions, as a list the model reads line by line. */
+function bullets(lines: readonly string[]): string {
+  return lines.map((line) => `- ${line}`).join("\n");
 }
 
 /** Hostname for display, `url` when it cannot be parsed. */

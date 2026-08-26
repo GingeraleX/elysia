@@ -43,6 +43,7 @@ import {
 import { decideByKeyword, displayHintFor } from "./keyword-rules";
 import { classifyFollowUp } from "../../domain/conversation/follow-up";
 import { vocabularyFor } from "../../domain/conversation/vocabulary";
+import { explicitWebRequest, webIntent } from "../../domain/web/web-intent";
 import type { Locale } from "../../domain/locales/types";
 import type { AgentDecision } from "./agent-decision";
 import { buildRoutingPrompt } from "./routing-prompt";
@@ -183,6 +184,31 @@ function isAbortedCall(err: unknown): boolean {
 }
 
 /**
+ * The web route stands only when the question earns it.
+ *
+ * The router may propose the internet — it is good at reading a question — but
+ * a proposal is not a decision. "Cos'è Arcanode?" reads like a question about
+ * a public company, and the internet answered it with a stranger's answer
+ * while the corpus held the right one.
+ *
+ * A refused web falls back to the corpus: the tenant's own documents are the
+ * tenant's own answer. When the graph offers nothing else, the turn goes
+ * where the tenant's graph points — a preset that allows only the web has
+ * already said what it wants.
+ */
+function gateWebRoute(
+  tool: ToolName,
+  query: string,
+  can: (tool: ToolName) => boolean,
+): { tool: ToolName; refused: boolean } {
+  if (tool !== "web_search") return { tool, refused: false };
+  if (webIntent(query) !== "none") return { tool, refused: false };
+  if (can("query")) return { tool: "query", refused: true };
+  if (can("text_response")) return { tool: "text_response", refused: true };
+  return { tool, refused: false };
+}
+
+/**
  * Calls the LLM for a routing decision.
  * Uses the BASE (fast/cheap) model — decision is a trivial task.
  * Times out in 12s to avoid blocking the main query flow.
@@ -269,15 +295,8 @@ export async function decideIntent(
   // is unambiguous, so it skips the model call. Everything else — including
   // questions that merely sound document-ish — is left to the decision agent:
   // keyword lists cannot tell "find the warranty doc" from "find today's news".
-  if (webSearch && can("web_search")) {
-    const explicitWebPatterns = [
-      /\b(search|look)\s+(it\s+)?(up\s+)?(on\s+)?(the\s+)?(web|internet|online)\b/i,
-      /\b(cerca|guarda|trova|cercami)\b.*\b(online|internet|web)\b/i,
-      /\bgoogle\b/i,
-    ];
-    if (explicitWebPatterns.some((p) => p.test(q))) {
-      return { tool: "web_search", reasoningKey: "explicitWeb", reasoning: "", fallback: false };
-    }
+  if (webSearch && can("web_search") && explicitWebRequest(q)) {
+    return { tool: "web_search", reasoningKey: "explicitWeb", reasoning: "", fallback: false };
   }
 
   // ── A question that leans on the conversation ───────────────────────────
@@ -433,12 +452,27 @@ export async function decideIntent(
     // A tool the registry did not offer is not runnable: answer directly rather
     // than pushing an unsupported hop (e.g. "query" with no collections) into
     // the pipeline.
-    const tool = allowedTools.includes(parsed.tool as ToolName)
+    const offered = allowedTools.includes(parsed.tool as ToolName)
       ? (parsed.tool as ToolName)
       : "text_response";
+    const gated = gateWebRoute(offered, userQuery, can);
+
+    if (gated.refused) {
+      // The model proposed the internet for a question that did not earn it.
+      // Its own sentence explains a branch that was not taken, so the branch
+      // carries the system's reason instead.
+      return {
+        tool: gated.tool,
+        reasoningKey: "webNotRequested",
+        reasoning: "",
+        fallback: false,
+        ...(thinking ? { thinking } : {}),
+        ...(thinkingSummary ? { thinkingSummary } : {}),
+      };
+    }
 
     return {
-      tool,
+      tool: gated.tool,
       reasoning: parsed.reasoning ?? "",
       fallback: false,
       ...(thinking ? { thinking } : {}),
@@ -447,8 +481,19 @@ export async function decideIntent(
   }
 
   if (recovered) {
+    const gated = gateWebRoute(recovered, userQuery, can);
+    if (gated.refused) {
+      return {
+        tool: gated.tool,
+        reasoningKey: "webNotRequested",
+        reasoning: "",
+        fallback: false,
+        ...(thinking ? { thinking } : {}),
+        ...(thinkingSummary ? { thinkingSummary } : {}),
+      };
+    }
     return {
-      tool: recovered,
+      tool: gated.tool,
       reasoningKey: "recoveredNonJson",
       reasoning: "",
       fallback: false,

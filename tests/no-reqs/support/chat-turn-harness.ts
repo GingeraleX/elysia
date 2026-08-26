@@ -175,7 +175,7 @@ export function stubModel(
  * asking" from "a tool is asking" without counting calls — and the router is
  * asked once per hop, so the difference matters.
  */
-const ROUTING_MARKER = "You are a routing agent for an AI assistant.";
+export const ROUTING_MARKER = "You are a routing agent for an AI assistant.";
 
 /**
  * The sentence the fan-out prose writer's prompt opens with.
@@ -187,7 +187,7 @@ const ROUTING_MARKER = "You are a routing agent for an AI assistant.";
 const FANOUT_PROSE_MARKER = "You are reading what a search gathered";
 
 /** The prompt of a request body: the messages it carries, as one text. */
-function promptOf(body: string): string {
+export function promptOf(body: string): string {
   try {
     const parsed = JSON.parse(body) as { messages?: { content?: string }[] };
     return (parsed.messages ?? []).map((message) => message.content ?? "").join("\n");

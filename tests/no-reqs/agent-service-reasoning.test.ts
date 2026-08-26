@@ -37,6 +37,7 @@ const ALL_KEYS: GraphReasoningKey[] = [
   "identityGreeting",
   "conversationalMeta",
   "explicitWeb",
+  "webNotRequested",
   "internalBusinessData",
   "recoveredNonJson",
   "fallbackDocuments",
@@ -71,6 +72,31 @@ describe("decideIntent — fast paths return a locale key, never hardcoded Engli
     });
     expect(d.tool).toBe("web_search");
     expectSystemReasoning(d, "explicitWeb");
+  });
+
+  it("a question the corpus answers never reaches the web on the router's say-so", async () => {
+    // The reported turn. The router proposed the internet for a question about
+    // the tenant's own company; the gate refused the branch and the corpus took
+    // the turn, so the reason the reader sees is the system's, not the model's.
+    const spy = spyOn(globalThis, "fetch").mockImplementation(
+      fetchStub(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ choices: [{ message: { content: '{"tool":"web_search"}' } }] }),
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+    try {
+      const d = await decideIntent("cos'e' arcanode e di cosa si occupa?", true, "", EP, {
+        webSearch: true,
+      });
+      expect(d.tool).toBe("query");
+      expectSystemReasoning(d, "webNotRequested");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("internal business data beats the internet → internalBusinessData", async () => {

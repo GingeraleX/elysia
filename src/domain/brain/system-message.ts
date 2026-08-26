@@ -6,6 +6,7 @@
  * beside this file, so each can be read without the others.
  */
 import { BRAND_NAME, BRAIN_SYSTEM_INSTRUCTION } from "./instruction";
+import { languageName } from "../locales/language-names";
 import {
   detectCorporateIdentity,
   formatEnvironmentContext,
@@ -139,7 +140,7 @@ export function buildSystemMessageParts(
   // is the better default, and the explicit request heuristic in decideIntent still
   // lets "rispondi in inglese" override it.
   const languageLine = uiLocale
-    ? `\n\n### LANGUAGE\nRespond in **${LANGUAGE_NAMES[uiLocale] ?? "English"}** — the language of the interface the user is reading.\nSwitch only if the user explicitly asks for another language.`
+    ? `\n\n### LANGUAGE\nRespond in **${languageName(uiLocale)}** — the language of the interface the user is reading.\nSwitch only if the user explicitly asks for another language.`
     : "";
 
   // Agent configuration (per-chat panel / Settings) — same fields the Python
@@ -297,13 +298,3 @@ export function promptSectionSizes(parts: SystemMessageParts): { name: string; c
     ] satisfies { name: string; chars: number }[]
   ).filter((section) => section.chars > 0);
 }
-
-/** UI locale → language name, mirroring frontend/app/i18n/locales.ts. */
-const LANGUAGE_NAMES: Record<string, string> = {
-  en: "English",
-  it: "Italian",
-  de: "German",
-  fr: "French",
-  es: "Spanish",
-  pt: "Portuguese",
-};

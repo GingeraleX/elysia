@@ -12,6 +12,7 @@ import {
 } from "../../../infrastructure/web-search/searxng-service";
 import type { ModelEndpoint } from "../../../domain/inference/model-registry";
 import type { ToolName } from "../../../domain/graph/tool-registry";
+import { reportsCorpusEmptiness } from "../../../domain/web/web-escalation";
 import type { AppliedAggregation, AppliedStrategy } from "@enviria/contracts";
 import { buildViewEnvironment } from "../view-environment";
 import { plog } from "../../../shared/pipeline-logger";
@@ -103,6 +104,15 @@ export interface ToolStageInput {
   collectionNames: string[];
   locale: Locale;
   messages: Messages;
+  /**
+   * Whether this turn can search the web.
+   *
+   * It decides what the corpus's emptiness is worth: a question about the
+   * outside world that finds nothing in the documents is answered from the
+   * web instead, and the "no documents found" notice would contradict the
+   * answer the turn is about to give.
+   */
+  webSearch?: boolean;
   agentPersona: AgentPersona;
   complexEndpoint: ModelEndpoint;
   /**
@@ -194,6 +204,7 @@ export async function runToolStage(input: ToolStageInput): Promise<ToolStageResu
     collectionNames: collection_names,
     locale: uiLocale,
     messages: wsMsg,
+    webSearch,
     agentPersona,
     complexEndpoint: complexEp,
     baseEndpoint: baseEp,
@@ -246,6 +257,7 @@ export async function runToolStage(input: ToolStageInput): Promise<ToolStageResu
     envRecords,
     webResults,
     webSearchError,
+    webQuery,
     toolMessage,
     filter,
     shape,
@@ -342,7 +354,16 @@ export async function runToolStage(input: ToolStageInput): Promise<ToolStageResu
   // only context section. An aggregate turn is the same: it computed
   // statistics, not documents, and the numbers are its context.
   const systemParts = buildSystemMessageParts(envRecords, uiLocale, agentPersona, {
-    ...contextOptions(decision.tool, { query, webResults, webSearchError, extraContext }),
+    ...contextOptions(decision.tool, {
+      query,
+      webResults,
+      webSearchError,
+      webQuery,
+      extraContext,
+      locale: uiLocale,
+      messages: wsMsg,
+      webAvailable: webSearch === true,
+    }),
     extra: displayDirective(decision.tool),
   });
 
@@ -439,15 +460,25 @@ function contextOptions(
     query: string;
     webResults: WebSearchResult[];
     webSearchError: string;
+    /** The query the engine was handed, when the tool ran a web search. */
+    webQuery?: string | undefined;
     extraContext?: string | undefined;
+    locale: Locale;
+    messages: Messages;
+    /** Whether this turn can search the web. */
+    webAvailable: boolean;
   },
 ): SystemMessageOptions {
   if (tool === "web_search") {
     return {
       emptyNotice: "",
       extraContext: buildWebSearchContext(input.webResults, {
-        query: input.query,
+        // The pages came back for the query the engine was handed, which is
+        // the rewritten one rather than the question.
+        query: input.webQuery ?? input.query,
         error: input.webSearchError,
+        locale: input.locale,
+        messages: input.messages,
       }),
     };
   }
@@ -456,6 +487,19 @@ function contextOptions(
       emptyNotice: "",
       ...(input.extraContext === undefined ? {} : { extraContext: input.extraContext }),
     };
+  }
+  if (
+    !reportsCorpusEmptiness({
+      question: input.query,
+      tool,
+      webAvailable: input.webAvailable,
+    })
+  ) {
+    // The corpus found nothing about a question the documents were never
+    // going to answer, and the turn is looking on the web instead. The
+    // "no documents found" notice would contradict the answer the pages are
+    // about to produce, so it is not said.
+    return { emptyNotice: "" };
   }
   return {};
 }

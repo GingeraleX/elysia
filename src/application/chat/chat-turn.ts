@@ -30,7 +30,7 @@ import { accounts } from "../../infrastructure/persistence/repositories/account-
 import { createQuotaStore } from "../../infrastructure/persistence/repositories/quota-repository";
 import { persistTurn } from "./pipeline/persist-stage";
 import { armTraversalBudget } from "./pipeline/traversal-budget";
-import { defaultFrontendConfig } from "../../domain/config/defaults";
+import { defaultFrontendConfig, resolveTreeTimeoutMs } from "../../domain/config/defaults";
 import { generateTitle } from "./pipeline/title-stage";
 import { loadConversationContext } from "./pipeline/conversation-context";
 import { runReflection } from "./pipeline/reflect-stage";
@@ -59,6 +59,7 @@ import { resolveErpAccess, type ErpReaderFactory } from "../erp/erp-access";
 import type { ErpProposePort } from "../erp/erp-approval-service";
 import { fanoutErpSources } from "../../domain/erp/erp-intent";
 import { reasoningText } from "../../domain/graph/graph-model";
+import { shouldEscalateToWeb } from "../../domain/web/web-escalation";
 
 /**
  * One chat turn, end to end: intent routing → the flow-view graph/edge protocol
@@ -274,7 +275,9 @@ export async function runChatTurn({
   let agentPersona: AgentPersona = {};
   // The walk's budget, from the same config read the settings come from. The
   // frontend half used to be discarded here, so the tenant's saved
-  // `tree_timeout` bounded nothing.
+  // `tree_timeout` bounded nothing. A saved value the write path would refuse
+  // is not honoured either: a row that counted seconds ends the walk before it
+  // begins (see `resolveTreeTimeoutMs`).
   let treeTimeoutMs = defaultFrontendConfig().tree_timeout;
   // The tenant the turn runs under. Resolved once, here: the raw capture
   // needs it before the first model call goes out.
@@ -291,7 +294,7 @@ export async function runChatTurn({
       if (defaultCfg?.uuid) {
         const loaded = await weaviateService.getTenantConfig(defaultCfg.uuid);
         rawSettings = loaded?.backend?.settings as Record<string, unknown> | undefined;
-        if (loaded?.frontend) treeTimeoutMs = loaded.frontend.tree_timeout;
+        if (loaded?.frontend) treeTimeoutMs = resolveTreeTimeoutMs(loaded.frontend.tree_timeout);
         agentPersona = {
           style: loaded?.backend?.style ?? "",
           description: loaded?.backend?.agent_description ?? "",
@@ -532,6 +535,9 @@ export async function runChatTurn({
           collectionNames: collection_names,
           locale: uiLocale,
           messages: wsMsg,
+          // Whether this turn can look on the web: it decides what the
+          // corpus's emptiness is worth reporting.
+          webSearch: availableTools.includes("web_search"),
           agentPersona,
           complexEndpoint: complexEp,
           // The cheap model writes the shape of the search: the query tool asks it
@@ -557,6 +563,14 @@ export async function runChatTurn({
           webSearch,
         },
       }),
+      // The second route: a question about the outside world is not in the
+      // tenant's documents, so a corpus that found nothing sends the turn to
+      // the web rather than to "no documents found". The walk runs the branch
+      // only where the graph offers it.
+      escalate: (request) =>
+        shouldEscalateToWeb({ question: query, tool: request.tool, records: request.records })
+          ? { tool: "web_search", reasoning: reasoningText("webEscalation", uiLocale) }
+          : undefined,
       sendEdge,
       sendThinking,
       signal: budget.signal,
