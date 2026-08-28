@@ -190,7 +190,12 @@ export type RouteFactoryGroup = keyof typeof ROUTE_FACTORIES;
  * derived list that silently collapses.
  */
 export const ROUTE_PATHS: Record<RouteFactoryGroup, readonly string[]> = {
-  auth: ["GET /auth/session", "POST /auth/login", "POST /auth/register"],
+  auth: [
+    "GET /auth/session",
+    "POST /auth/login",
+    "POST /auth/register",
+    "POST /auth/guest-session",
+  ],
   init: ["POST /init/tree/:user_id/:conversation_id", "POST /init/user/:user_id"],
   guestCollections: ["GET /guest/collections"],
   configCatalog: ["GET /user/config/models"],

@@ -9,7 +9,18 @@ import { accounts } from "../../infrastructure/persistence/repositories/account-
 import { invites } from "../../infrastructure/persistence/repositories/invite-repository";
 import { hashInviteToken, inviteState } from "../../application/auth/invite";
 import { resolveSession } from "../../application/auth/session";
-import { logError } from "../../shared/pipeline-logger";
+import { issueGuestSession } from "../../application/auth/guest-session";
+import { logError, logInfo } from "../../shared/pipeline-logger";
+
+/**
+ * How long a session token is good for.
+ *
+ * `exp` is mandatory on every token: tokens used to be issued with no expiry
+ * at all, so a leaked token stayed valid forever.
+ */
+function tokenTtlHours(): number {
+  return Math.max(1, parseInt(process.env.JWT_TTL_HOURS ?? "24", 10) || 24);
+}
 
 /**
  * Authentication endpoints. Registration and login need the decorated context
@@ -304,16 +315,13 @@ export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort 
 
             // Create JWT token. `exp` is mandatory: tokens used to be issued with no
             // expiry at all, so a leaked token stayed valid forever.
-            const tokenTtlHours = Math.max(
-              1,
-              parseInt(process.env.JWT_TTL_HOURS ?? "24", 10) || 24,
-            );
+            const tokenTtlHoursValue = tokenTtlHours();
             const token = await jwt.sign({
               userId: user.id,
               email: user.email,
               tenantId: primaryTenantId,
               role: userRole,
-              exp: Math.floor(Date.now() / 1000) + tokenTtlHours * 3600,
+              exp: Math.floor(Date.now() / 1000) + tokenTtlHoursValue * 3600,
             });
 
             set.status = SUCCESS_STATUS.ok;
@@ -321,7 +329,7 @@ export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort 
               success: true,
               access_token: token,
               token_type: "Bearer",
-              expires_in: tokenTtlHours * 3600,
+              expires_in: tokenTtlHoursValue * 3600,
               user: {
                 id: user.id,
                 email: user.email,
@@ -347,6 +355,61 @@ export function createAuthRoutes(app: DecoratedApp, weaviateService: TenantPort 
           }),
         },
       )
+
+      // The session behind the "as a guest" button.
+      //
+      // A visitor who presses it gets a real session for the deployment's demo
+      // account — the account the showcase tenant's ERP configuration is bound
+      // to — so the demo answers with the same ERP the founder's does, in the
+      // same read-write fashion. The credential never leaves the backend: the
+      // browser only ever holds a token, exactly as after a sign-in.
+      //
+      // A deployment with no demo account answers "not_configured", and the
+      // frontend falls back to the token-less guest scope it has always had.
+      .post("/auth/guest-session", async ({ jwt, set }) => {
+        try {
+          const result = await issueGuestSession({
+            demoAccountId: () => process.env.GUEST_DEMO_ACCOUNT_ID?.trim() || null,
+            findAccount: (id) => accounts.findById(id),
+            resolveTenantForUser: (id) => weaviateService.resolveTenantForUser(id),
+            showcaseTenantId: () => weaviateService.getShowcaseTenantId(),
+            sign: (claims) => jwt.sign(claims),
+            ttlSeconds: () => tokenTtlHours() * 3600,
+          });
+
+          if (!result.ok) {
+            if (result.reason === "not_configured") {
+              set.status = STATUS_BY_CODE.not_found;
+            } else if (result.reason === "forbidden") {
+              set.status = STATUS_BY_CODE.forbidden;
+            } else {
+              set.status = STATUS_BY_CODE.unavailable;
+            }
+            return { success: false, reason: result.reason };
+          }
+
+          logInfo(`[AUTH] Guest session issued for account ${result.user.id}`);
+          set.status = SUCCESS_STATUS.ok;
+          return {
+            success: true,
+            access_token: result.token,
+            token_type: "Bearer",
+            expires_in: result.expiresIn,
+            user: {
+              id: result.user.id,
+              email: result.user.email,
+              name: result.user.name,
+              tenantId: result.user.tenantId,
+              role: result.user.role,
+            },
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Guest session failed";
+          logError("[AUTH] Guest session error:", message);
+          set.status = STATUS_BY_CODE.internal;
+          return { success: false, reason: "unavailable" };
+        }
+      })
 
       // Is the token this browser carries still a session?
       //
