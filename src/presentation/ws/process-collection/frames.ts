@@ -8,6 +8,7 @@ import type { ProcessingMode } from "../../../domain/inference/model-registry";
 import { isProcessingMode } from "../../../domain/inference/model-registry";
 import type { ExtractedRecord } from "../../../application/ingestion/ingestion-engine";
 import type { ChunkPropertyValue } from "../../../domain/retrieval/chunked-collection";
+import type { Messages } from "../../../domain/locales/types";
 import type { WsInbound } from "../query-handler";
 
 /** One object as Weaviate's batch endpoint expects it. */
@@ -87,6 +88,20 @@ export function isVisionPage(mimeType: string, mode: ProcessingMode): boolean {
   return mode === "cloud"
     ? mimeType.startsWith("image/") || mimeType === "application/pdf"
     : mimeType.startsWith("image/");
+}
+
+/**
+ * The frame that tells the client the ingestion failed.
+ *
+ * The client waits for a "done" frame and says nothing on its own, so a
+ * failure has to arrive as a frame of its own: without one the socket stays
+ * quiet until the client's own timeout, and the reason goes unsaid.
+ */
+export function ingestionFailureFrame(
+  reason: string,
+  messages: Messages,
+): { type: "error"; message: string } {
+  return { type: "error", message: messages.chat.ingestionFailed.replace("{error}", reason) };
 }
 
 /** WEAVIATE_URL when set, otherwise host:port, otherwise localhost. */

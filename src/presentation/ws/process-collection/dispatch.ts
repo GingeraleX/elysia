@@ -16,11 +16,16 @@ import type {
 } from "../../routes/route-deps";
 import { detectLocale, getMessages } from "../../../domain/locales";
 import { accounts } from "../../../infrastructure/persistence/repositories/account-repository";
-import { plog } from "../../../shared/pipeline-logger";
+import { plog, logError } from "../../../shared/pipeline-logger";
 import type { RuntimeState } from "../../../infrastructure/inference/runtime/runtime-state";
 import { runCollectionAnalysis } from "./analysis";
-import { frameProcessingMode, parseInboundMessage } from "./frames";
+import { frameProcessingMode, ingestionFailureFrame, parseInboundMessage } from "./frames";
 import { runFileIngestion } from "./ingestion";
+
+/** What a failure says, in one line. */
+function errorReason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /** Everything the socket needs, in the same shape the registry hands over. */
 export type ProcessCollectionService = CollectionMetadataPort &
@@ -98,17 +103,25 @@ export async function handleProcessCollectionMessage(
     // unknown mode fell out of every provider branch.
     const mode = frameProcessingMode(data);
 
-    await runFileIngestion({
-      send,
-      runtime,
-      weaviateService,
-      messages: wsMsg,
-      mode,
-      rawCollectionName: raw_collection_name,
-      context,
-      files,
-      userId: ingest_user_id,
-    });
+    try {
+      await runFileIngestion({
+        send,
+        runtime,
+        weaviateService,
+        messages: wsMsg,
+        mode,
+        rawCollectionName: raw_collection_name,
+        context,
+        files,
+        userId: ingest_user_id,
+      });
+    } catch (error) {
+      // The client waits for a "done" frame and says nothing on its own, so a
+      // pipeline that fails without a frame leaves the socket quiet until the
+      // client's own timeout — and the failure itself goes unsaid.
+      logError("[WS process_collection] Ingestion failed:", errorReason(error));
+      send(ingestionFailureFrame(errorReason(error), wsMsg));
+    }
     return;
   }
 
