@@ -261,8 +261,17 @@ function describeFailure(errors: Record<number, { readonly message: string }>): 
     : "the chunk write failed";
 }
 
-/** Whether the server refused because the thing is already there. */
+/**
+ * Whether the server refused because the thing is already there.
+ *
+ * The server words this refusal in two ways: "already exists" for a property
+ * the class already carries, and "already in use or provided multiple times"
+ * for a reference property that is already on it. Both mean the same thing to
+ * the caller — the property it asked for is there — so both are swallowed. Only
+ * the first was recognised, so a second ingestion into a collection that had
+ * already been chunked failed on the duplicate reference instead of moving on.
+ */
 function isAlreadyThere(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /already exists/i.test(message);
+  return /already exists|already in use/i.test(message);
 }
