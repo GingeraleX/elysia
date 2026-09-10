@@ -9,6 +9,7 @@
  */
 
 import type { BackendConfig, FrontendConfig, Settings } from "@enviria/contracts";
+import { TIMEOUT_BOUNDS } from "@enviria/contracts";
 import { isProcessingMode, LOCAL_CONFIG } from "../inference/model-catalog/modes";
 
 export type { BackendConfig, FrontendConfig, Settings };
@@ -104,8 +105,12 @@ export function defaultFrontendConfig(overrides: Partial<FrontendConfig> = {}): 
   return {
     save_trees_to_weaviate: true,
     save_configs_to_weaviate: true,
-    tree_timeout: parseInt(process.env.TREE_TIMEOUT || "300000"),
-    client_timeout: parseInt(process.env.CLIENT_TIMEOUT || "30000"),
+    // The search walk gets 100 s and a request 300 s. Both used to be far
+    // lower: the walk was cut at 300 s only for the tenant's own sake, while a
+    // request died at 30 s — less than one online model call, so a slow
+    // provider surfaced as a dead request rather than a slow answer.
+    tree_timeout: parseInt(process.env.TREE_TIMEOUT || "100000"),
+    client_timeout: parseInt(process.env.CLIENT_TIMEOUT || "300000"),
     save_location_weaviate_is_local:
       process.env.WEAVIATE_IS_LOCAL === "true" || process.env.WEAVIATE_IS_LOCAL === "True",
     save_location_weaviate_is_custom: false,
@@ -123,6 +128,29 @@ export function defaultFrontendConfig(overrides: Partial<FrontendConfig> = {}): 
     save_location_custom_grpc_secure: false,
     ...overrides,
   };
+}
+
+/**
+ * The walk's deadline, as the tenant's saved value states it.
+ *
+ * The stored number is milliseconds — the unit the frontend writes and the
+ * bounds in `@enviria/contracts` describe. A row written before that unit
+ * settled holds seconds, and a value the write path refuses (anything under a
+ * second) ends the walk before it begins: the production guest's turn died
+ * with "the search took too long" after ten milliseconds of walking.
+ *
+ * So a value outside the bounds is not honoured. Under the minimum the
+ * deployment's own default takes its place; above the maximum the maximum
+ * does, because a tenant that asked for longer still gets as long as the
+ * product allows.
+ */
+export function resolveTreeTimeoutMs(stored: unknown): number {
+  const fallback = defaultFrontendConfig().tree_timeout;
+  if (typeof stored !== "number" || !Number.isFinite(stored)) return fallback;
+  const { minimum, maximum } = TIMEOUT_BOUNDS.tree_timeout;
+  if (stored < minimum) return fallback;
+  if (stored > maximum) return maximum;
+  return stored;
 }
 
 export function checkSettings(settings: Settings) {

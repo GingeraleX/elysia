@@ -75,7 +75,13 @@ async function main(): Promise<void> {
   }
 
   const app = createApp({ weaviateService });
-  app.listen(PORT);
+  // A long read (an ERP call, a tree walk) can hold the connection silent for
+  // minutes, and Elysia lets the server close an idle connection after 30 s.
+  // Bun refuses an idleTimeout above 255, so 255 is the ceiling: the server
+  // waits as long as the platform allows before cutting a silent connection.
+  // Seconds, like Bun's own option, and in the options object Elysia hands to
+  // Bun.serve.
+  app.listen({ port: PORT, idleTimeout: 255 });
 
   logInfo("\n============================================================");
   logInfo("✅ BACKEND READY");

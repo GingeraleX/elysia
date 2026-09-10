@@ -220,7 +220,10 @@ describe("the walk's deadline on a real turn", () => {
   it("ends a walk that outruns the tenant's budget, and tells the reader why", async () => {
     const stub = hangingRouter();
     try {
-      const rec = await turn(80);
+      // A budget inside the range the backend accepts: a saved value below the
+      // minimum is not honoured (see resolveTreeTimeoutMs), so a tighter one
+      // would be replaced by the deployment default and never expire.
+      const rec = await turn(1_000);
       expect(rec.types()).toContain("tree_timeout_error");
       expect(rec.types()).toContain("completed");
       expect(rec.types()).not.toContain("error");
@@ -232,16 +235,16 @@ describe("the walk's deadline on a real turn", () => {
   });
 
   it("reads the tenant's saved budget, not a number of its own", async () => {
-    // The same 200 ms walk, under two saved budgets. A hardcoded deadline would
+    // The same 1500 ms walk, under two saved budgets. A hardcoded deadline would
     // treat them identically; only the tenant's value tells them apart.
-    const slow = slowRouter(200);
+    const slow = slowRouter(1_500);
     try {
-      const tight = await turn(60);
+      const tight = await turn(1_000);
       expect(tight.types()).toContain("tree_timeout_error");
     } finally {
       slow.restore();
     }
-    const generous = slowRouter(200);
+    const generous = slowRouter(1_500);
     try {
       const allowed = await turn(5_000);
       expect(allowed.types()).not.toContain("tree_timeout_error");
@@ -264,10 +267,10 @@ describe("the walk's deadline on a real turn", () => {
 
   it("does not cut the answer that follows the walk", async () => {
     // Trap 1: the budget is the traversal's, not the turn's. Five pieces at
-    // 40 ms is 200 ms of answer against a 60 ms walk budget.
+    // 40 ms is 200 ms of answer against a 1000 ms walk budget.
     const stub = drippingAnswer(["one ", "two ", "three ", "four ", "five"], 40);
     try {
-      const rec = await turn(60);
+      const rec = await turn(1_000);
       const text = rec.frames
         .filter((f) => f.type === "text" && f.stream_end !== true)
         .map(chunkText)

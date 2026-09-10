@@ -138,9 +138,9 @@ export const INITIAL_SYSTEM_CONFIG = {
 
   // Timeouts
   timeouts: {
-    treeTimeout: parseInt(process.env.TREE_TIMEOUT || "300000"),
-    clientTimeout: parseInt(process.env.CLIENT_TIMEOUT || "30000"),
-    apiTimeout: parseInt(process.env.API_TIMEOUT || "30000"),
+    treeTimeout: parseInt(process.env.TREE_TIMEOUT || "100000"),
+    clientTimeout: parseInt(process.env.CLIENT_TIMEOUT || "300000"),
+    apiTimeout: parseInt(process.env.API_TIMEOUT || "300000"),
   },
 
   // Logging Configuration
