@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { corsOriginFrom, type ResolvedCorsOrigin } from "../../src/app/cors-origins";
@@ -61,7 +62,7 @@ const POLICY: Deployment[] = [
     value: "*",
     admits: ["http://localhost:3001", "http://192.168.1.22:8080", "https://anything.example"],
     refuses: [],
-    why: "nginx serves app and API from one origin with NEXT_PUBLIC_PROXY_MODE=true, so a browser never makes a cross-origin call; the wildcard only reaches anywhere the API port is published directly",
+    why: "nginx serves app and API from one origin — the frontend names no backend — so a browser never makes a cross-origin call; the wildcard only reaches anywhere the API port is published directly",
   },
   {
     file: "docker/docker-compose.deploy.yml",
@@ -115,6 +116,33 @@ function settingIn(source: string, key: string): string | undefined {
 }
 
 const read = (file: string) => readFileSync(resolve(repoRoot, file), "utf8");
+
+/**
+ * Whether the repository tracks a file.
+ *
+ * The local stack writes its own env file at deploy time — `docker/.env.stack`
+ * — from the template, with the ports of the machine it runs on. It is ignored
+ * by git, nobody reviews it, and it is written by the same code that is
+ * audited here. The audit is about the deployments the repository carries, so
+ * a generated file is not one of them.
+ *
+ * The backend is a submodule with its own index, so a file under `backend/` is
+ * looked up in that repository and the rest in the root.
+ */
+function isTracked(file: string): boolean {
+  const inside = file.startsWith("backend/");
+  const cwd = inside ? resolve(repoRoot, "backend") : repoRoot;
+  const relative = inside ? file.slice("backend/".length) : file;
+  try {
+    execFileSync("git", ["ls-files", "--error-unmatch", "--", relative], {
+      cwd,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Does the parsed allow-list let this origin read a response? */
 function admits(list: ResolvedCorsOrigin, origin: string): boolean {
@@ -184,7 +212,10 @@ describe("deployment CORS configuration", () => {
     ];
     const declared = new Set(POLICY.map((deployment) => deployment.file));
     const undeclared = candidates.filter(
-      (file) => !declared.has(file) && settingIn(read(file), "ALLOWED_ORIGINS") !== undefined,
+      (file) =>
+        isTracked(file) &&
+        !declared.has(file) &&
+        settingIn(read(file), "ALLOWED_ORIGINS") !== undefined,
     );
     expect(
       undeclared,
