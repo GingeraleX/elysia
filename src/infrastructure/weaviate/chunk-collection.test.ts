@@ -27,6 +27,7 @@ function fakePort(options: { exists: boolean; addReference?: () => Promise<void>
   return {
     created,
     port: {
+      // type-suppression-ok: the double speaks the three calls the chunker makes, not the whole client
       v3: async () => v3 as unknown as V3Client,
       retry: async <T>(fn: () => Promise<T>) => fn(),
     },

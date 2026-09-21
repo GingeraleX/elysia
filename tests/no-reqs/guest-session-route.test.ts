@@ -69,6 +69,7 @@ void mock.module("../../src/infrastructure/persistence/prisma", () => ({
 
 const SHOWCASE = "tenant-demo";
 
+// type-suppression-ok: the route asks the client these two things and nothing else
 const service = {
   getShowcaseTenantId: async () => SHOWCASE,
   resolveTenantForUser: async () => SHOWCASE,
