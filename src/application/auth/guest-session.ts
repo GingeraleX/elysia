@@ -94,9 +94,7 @@ const ADMIN_ROLES = new Set(["OWNER", "ADMIN"]);
  * and the caller decides what HTTP that becomes. The frontend treats it as the
  * signal to fall back to the token-less guest scope.
  */
-export async function issueGuestSession(
-  deps: GuestSessionDeps,
-): Promise<GuestSessionResult> {
+export async function issueGuestSession(deps: GuestSessionDeps): Promise<GuestSessionResult> {
   const accountId = deps.demoAccountId();
   if (!accountId) return { ok: false, reason: "not_configured" };
 

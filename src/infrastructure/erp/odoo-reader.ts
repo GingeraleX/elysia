@@ -569,12 +569,7 @@ export function createOdooClient(
    * is not counting, and its answer is not a count.
    */
   function countResult(value: unknown): Pick<ErpReadResult, "count"> {
-    if (
-      typeof value !== "number" ||
-      !Number.isSafeInteger(value) ||
-      value < 0 ||
-      value > MAX_COUNT
-    )
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_COUNT)
       malformed();
     return { count: value };
   }

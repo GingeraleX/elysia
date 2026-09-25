@@ -55,9 +55,7 @@ describe("issueGuestSession", () => {
   });
 
   it("signs a token that expires", async () => {
-    const result = await issueGuestSession(
-      deps({ sign: async (claims) => String(claims.exp) }),
-    );
+    const result = await issueGuestSession(deps({ sign: async (claims) => String(claims.exp) }));
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
