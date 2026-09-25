@@ -30,7 +30,7 @@ await mock.module("../../src/infrastructure/persistence/prisma", () => ({
 // Imported after the prisma mock so chatTurn binds the stub, not a real client.
 const { runChatTurn } = await import("../../src/application/chat/chat-turn");
 import type { ChatTurnService } from "../../src/application/chat/chat-turn-port";
-import type { GraphPayload, EdgePayload } from "@enviria/contracts";
+import type { GraphPayload, EdgePayload, TurnTrace } from "@enviria/contracts";
 import { fetchStub } from "./support/fetch-stub";
 import { defined } from "../support/narrow";
 
@@ -107,12 +107,18 @@ function stubWeaviate(opts: {
     // reads mode/collections from the request, which is what each case sets.
     getTenantConfig: async () => null,
     getPaginatedCollectionData: async () => ({ properties: {}, items: opts.paginated ?? [] }),
-    semanticSearch: async () => ({ items: opts.paginated ?? [] }),
+    searchCollection: async () => ({ items: opts.paginated ?? [] }),
+    aggregateCollection: async () => ({ groups: [] }),
+    collectionPropertyTypes: async () => ({}),
+    isChunkedCollection: async () => false,
     loadTree: async () => [],
     loadConversationMeta: async () => ({ title: "", rebuild: [] }),
+    feedbackForConversation: async () => ({}),
     saveTree: async (_cid: string, _uid: string, _tid: string, _title: string, tree: Turn[]) => {
       opts.onSaved?.(tree);
     },
+    listPendingWrites: async () => [],
+    listDecidedWrites: async () => [],
   };
 }
 
@@ -316,6 +322,46 @@ describe("chatTurn persistence — flow view is structured, never transcript pol
       const edges = defined(assistant).edges as EdgePayload[];
       expect(edges).toHaveLength(2);
       expect(edges.map((e) => e.reset_tree)).toEqual([true, false]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("chatTurn completion — the trace reaches the reader without a reload", () => {
+  it("sends the trace it persisted on the terminal frame", async () => {
+    // The reasoning panel explains a turn from its trace. Persisting it alone
+    // meant the explanation only appeared after a reload: the turn finished,
+    // the answer was on screen, and the panel still said it was running.
+    const spy = spyOn(globalThis, "fetch").mockImplementation(fetchStub(streamingFetch));
+    try {
+      let saved: Turn[] | undefined;
+      const sent = await run(
+        {
+          user_id: "u1",
+          conversation_id: "c1",
+          query_id: "q5",
+          query: "how many orders do we have",
+          collection_names: ["Orders"],
+          processing_mode: "local",
+          locale: "en",
+        },
+        stubWeaviate({
+          collections: ["Orders"],
+          paginated: [{ uuid: "r1", ELYSIA_SUMMARY: "an order", total: 3 }],
+          onSaved: (t) => {
+            saved = t;
+          },
+        }),
+      );
+
+      const completed = defined(sent[typesOf(sent).lastIndexOf("completed")]);
+      const payload = completed.payload as { trace?: TurnTrace };
+      expect(payload.trace).toBeDefined();
+      expect(defined(payload.trace).version).toBe(1);
+      // The same object the turn stored, not a second reading of the turn: two
+      // recordings of one turn would be two answers to what it did.
+      expect(payload.trace).toEqual(defined(saved)[1]?.trace as TurnTrace);
     } finally {
       spy.mockRestore();
     }

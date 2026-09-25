@@ -2,12 +2,18 @@
  * Raw turn audit — ephemeral, opt-in, never persisted.
  *
  * Semantic reasoning (the localized trace lines the reasoning view reads) is
- * available to everyone. This module covers the other thing: the raw prompt
- * that was sent to the model, the provider/model that answered it, and the raw
- * response text. That is disabled per tenant unless the tenant's settings turn
- * it on (`RAW_AUDIT_ENABLED`), is only served to authenticated approved members
- * of that same tenant, and lives in a bounded in-memory buffer with a TTL — it
- * is never written to the conversation, the transcript, or Weaviate.
+ * available to everyone. This module covers the other thing: the verbatim wire
+ * traffic of every model call a turn made — the request body that went out and
+ * the response that came back. That is disabled per tenant unless the tenant's
+ * settings turn it on (`RAW_AUDIT_ENABLED`), is only served to authenticated
+ * approved members of that same tenant, and lives in a bounded in-memory buffer
+ * with a TTL — it is never written to the conversation, the transcript, or
+ * Weaviate.
+ *
+ * A turn is buffered as the ordered list of its calls, not as one prompt and
+ * one answer: a turn routes before it retrieves and answers before it is
+ * titled, and the operator asking "what did this turn actually send?" needs
+ * all of it.
  *
  * Two rules the callers must not re-implement:
  *   1. `authorizeRawAudit` is the only place that decides who may read it.
@@ -17,29 +23,50 @@
  *      in the buffer even if this process is later read by something else.
  */
 
-/** How long a turn stays auditable. Old raw audits are gone, not archived. */
-export const RAW_AUDIT_TTL_MS = 30 * 60 * 1000;
+import { RAW_AUDIT_TTL_BOUNDS, RAW_AUDIT_TTL_DEFAULT_MINUTES } from "@enviria/contracts";
+import type { RawCall } from "../../domain/trace";
+
+/** How long a turn stays auditable when the tenant configured no retention. */
+export const RAW_AUDIT_TTL_MS = RAW_AUDIT_TTL_DEFAULT_MINUTES * 60 * 1000;
+
+/**
+ * Resolve a tenant's configured retention to milliseconds.
+ *
+ * The settings blob is untyped JSON, so the stored value is a boundary: only a
+ * finite number inside the contract's bounds is honoured, and anything else
+ * falls back to the default rather than expiring every turn instantly or
+ * buffering it forever.
+ */
+export function resolveRawAuditTtlMs(minutes: unknown): number {
+  if (
+    typeof minutes === "number" &&
+    Number.isFinite(minutes) &&
+    minutes >= RAW_AUDIT_TTL_BOUNDS.minimum &&
+    minutes <= RAW_AUDIT_TTL_BOUNDS.maximum
+  ) {
+    return minutes * 60 * 1000;
+  }
+  return RAW_AUDIT_TTL_MS;
+}
 
 /** Hard cap on buffered turns, independent of the TTL. */
 export const RAW_AUDIT_MAX_ENTRIES = 200;
 
-/** One buffered turn. Everything here is ephemeral. */
-export interface RawAuditRecord {
+/** Which turn a buffered call belongs to. */
+export interface RawAuditScope {
   tenantId: string;
   userId: string;
   conversationId: string;
   queryId: string;
-  /** Which tool branch answered, for correlating with the graph edges. */
-  tool: string;
-  provider: string;
-  model: string;
-  /** The system prompt as sent, after secret redaction. */
-  prompt: string;
-  /** The raw answer text, after secret redaction. */
-  response: string;
-  contextRecords: number;
-  contextChars: number;
+}
+
+/** One buffered turn: the calls it made, in the order they were made. */
+export interface RawAuditRecord {
+  scope: RawAuditScope;
+  calls: RawCall[];
   createdAt: number;
+  /** The retention this turn was recorded with; a later settings change never rewrites it. */
+  ttlMs: number;
 }
 
 /** The viewer, as read from PostgreSQL — never from the request. */
@@ -124,6 +151,26 @@ export function redactSecrets(text: string): string {
   );
 }
 
+/**
+ * Redact a value of any shape.
+ *
+ * A call's request and response are JSON documents, not prose, so the text
+ * patterns have to be applied to every string they contain — including the
+ * keys, which may themselves be a secret.
+ */
+export function redactValue(value: unknown): unknown {
+  if (typeof value === "string") return redactSecrets(value);
+  if (Array.isArray(value)) return value.map(redactValue);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out[redactSecrets(key)] = redactValue(item);
+    }
+    return out;
+  }
+  return value;
+}
+
 const buffer = new Map<string, RawAuditRecord>();
 
 const keyOf = (tenantId: string, queryId: string) => `${tenantId}::${queryId}`;
@@ -131,50 +178,75 @@ const keyOf = (tenantId: string, queryId: string) => `${tenantId}::${queryId}`;
 /** Drop every expired entry. Cheap enough to run on each access. */
 function sweep(now: number): void {
   for (const [key, record] of buffer) {
-    if (now - record.createdAt > RAW_AUDIT_TTL_MS) buffer.delete(key);
+    if (now - record.createdAt > record.ttlMs) buffer.delete(key);
   }
 }
 
-export type RawAuditInput = Omit<RawAuditRecord, "prompt" | "response" | "createdAt"> & {
-  prompt: string;
-  response: string;
-  createdAt?: number;
-};
-
 /**
- * Buffer one turn for later audit. Never throws into the caller: an audit that
+ * Buffer one model call of a turn. Never throws into the caller: an audit that
  * cannot be recorded must not break the answer that produced it.
+ *
+ * A call is keyed by its id, so the second record of a streaming call — the one
+ * that carries the answer — replaces the first rather than joining it.
  */
-export function recordRawAudit(input: RawAuditInput): void {
+export function recordRawCall(
+  scope: RawAuditScope,
+  call: RawCall,
+  ttlMs: number = RAW_AUDIT_TTL_MS,
+): void {
   try {
-    if (!input.tenantId || !input.queryId) return;
-    const now = input.createdAt ?? Date.now();
+    if (!scope.tenantId || !scope.queryId) return;
+    const now = Date.now();
     sweep(now);
 
     // Map preserves insertion order, so the first key is the oldest.
-    while (buffer.size >= RAW_AUDIT_MAX_ENTRIES) {
+    while (
+      buffer.size >= RAW_AUDIT_MAX_ENTRIES &&
+      !buffer.has(keyOf(scope.tenantId, scope.queryId))
+    ) {
       const oldest = buffer.keys().next();
       if (oldest.done) break;
       buffer.delete(oldest.value);
     }
 
-    buffer.set(keyOf(input.tenantId, input.queryId), {
-      ...input,
-      prompt: redactSecrets(input.prompt),
-      response: redactSecrets(input.response),
-      createdAt: now,
+    const key = keyOf(scope.tenantId, scope.queryId);
+    const existing = buffer.get(key);
+    const calls = existing ? [...existing.calls] : [];
+    const index = calls.findIndex((entry) => entry.id === call.id);
+    const redacted = redactCall(call);
+    if (index >= 0) calls[index] = redacted;
+    else calls.push(redacted);
+
+    buffer.set(key, {
+      scope: { ...scope },
+      calls,
+      createdAt: existing?.createdAt ?? now,
+      // The turn keeps the retention it started with: a settings change mid-turn
+      // must not extend or shorten what the reader was already promised.
+      ttlMs: existing?.ttlMs ?? ttlMs,
     });
   } catch {
     // Recording is best-effort by design.
   }
 }
 
+/** The stored form of a call: every string in it has been redacted. */
+function redactCall(call: RawCall): RawCall {
+  return {
+    ...call,
+    url: redactSecrets(call.url),
+    request: redactValue(call.request),
+    ...(call.response !== undefined ? { response: redactValue(call.response) } : {}),
+    ...(call.error !== undefined ? { error: redactSecrets(call.error) } : {}),
+  };
+}
+
 /**
- * Read a buffered turn. Tenant-scoped: a caller authorized for tenant A cannot
- * reach tenant B's record even with the right query id, and an expired record
- * reads the same as one that never existed.
+ * Read the calls of a buffered turn. Tenant-scoped: a caller authorized for
+ * tenant A cannot reach tenant B's record even with the right query id, and an
+ * expired record reads the same as one that never existed.
  */
-export function getRawAudit(
+export function getRawAuditRecord(
   tenantId: string,
   queryId: string,
   now: number = Date.now(),
@@ -183,11 +255,34 @@ export function getRawAudit(
   const key = keyOf(tenantId, queryId);
   const record = buffer.get(key);
   if (!record) return null;
-  if (now - record.createdAt > RAW_AUDIT_TTL_MS) {
+  if (now - record.createdAt > record.ttlMs) {
     buffer.delete(key);
     return null;
   }
   return record;
+}
+
+/**
+ * Drop every buffered turn of a conversation.
+ *
+ * Deleting a conversation has to delete what the audit holds about it. The
+ * buffer lives in this process, so it does not die with the Weaviate object the
+ * way the transcript does: without this, a deleted conversation's prompt and
+ * response stayed readable for the rest of the TTL. A conversation id is not a
+ * secret, and the audit is exactly the data a deletion is supposed to remove.
+ *
+ * Returns how many turns were dropped, so a caller can log it.
+ */
+export function purgeRawAuditForConversation(conversationId: string): number {
+  if (!conversationId) return 0;
+  let removed = 0;
+  for (const [key, record] of buffer) {
+    if (record.scope.conversationId === conversationId) {
+      buffer.delete(key);
+      removed += 1;
+    }
+  }
+  return removed;
 }
 
 /** Test and diagnostics surface. */

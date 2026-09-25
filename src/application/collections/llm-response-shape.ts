@@ -18,6 +18,8 @@
  * not a service change.
  */
 
+import { logWarn } from "../../shared/pipeline-logger";
+
 /**
  * Strips residual thinking preamble from a raw LLM answer.
  *
@@ -115,7 +117,7 @@ export function stripThinkingFromLLMText(text: string): string {
       .filter(Boolean);
     const labelValueLines = lines.filter((l) => /^[*\s]*[A-Za-z][^:]{0,40}:\s+\S/.test(l)).length;
     if (lines.length > 0 && labelValueLines / lines.length > 0.35) {
-      console.warn(
+      logWarn(
         `[CollectionAnalysis] stripThinkingFromLLMText — still looks like thinking (${labelValueLines}/${lines.length} label:value lines), returning empty`,
       );
       return "";

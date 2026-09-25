@@ -16,8 +16,16 @@ import { t } from "elysia";
 import type { CollectionReadPort, TenantPort } from "./route-deps";
 import { createCollectionGuards } from "./collections-guards";
 import { denialResponse } from "../http/denial";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { isTenantAdmin, type CallerScope } from "../../application/tenancy/caller-scope";
+import {
+  canAccessCollection,
+  indexCollectionAccess,
+  canonicalCollectionName,
+  type NamedCollection,
+} from "../../application/tenancy/collection-access";
+import { collectionAccess } from "../../infrastructure/persistence/repositories/collection-access-repository";
 
 /**
  * A page request for one collection. Every field is optional and the handler
@@ -108,6 +116,26 @@ export default function createCollectionsReadRoutes(
 ) {
   const { callerScope, collectionVisible } = createCollectionGuards(weaviateService);
 
+  // Per-user collection grants (Settings → Access Control). Admins and owners
+  // see every collection in their tenant; a member sees a collection that has no
+  // grants (open default) or one that lists them. This is what makes a restricted
+  // collection disappear from the Data page and the chat source picker alike.
+  async function filterAccessible<T extends NamedCollection>(
+    scope: CallerScope,
+    rows: T[],
+  ): Promise<T[]> {
+    if (isTenantAdmin(scope)) return rows;
+    const grants = await collectionAccess.listByTenant(scope.tenantId ?? "");
+    const index = indexCollectionAccess(grants);
+    return rows.filter((col) => canAccessCollection(scope, canonicalCollectionName(col), index));
+  }
+
+  async function canReadCollection(scope: CallerScope, name: string): Promise<boolean> {
+    if (isTenantAdmin(scope)) return true;
+    const grants = await collectionAccess.listByTenant(scope.tenantId ?? "");
+    return canAccessCollection(scope, name, indexCollectionAccess(grants));
+  }
+
   // Binding the chain rather than returning `app` part-way is what keeps every
   // route below registered; a stray `return app` in the original file silently
   // ended the factory and left the viewer and the upload route unmounted.
@@ -145,11 +173,14 @@ export default function createCollectionsReadRoutes(
         logInfo(`\n📋 FETCHING COLLECTIONS FOR USER: ${scoped.scope.userId}`);
 
         if (!tenantId) {
-          console.warn(`[collections/list] No tenant for caller ${scoped.scope.userId}`);
+          logWarn(`[collections/list] No tenant for caller ${scoped.scope.userId}`);
           return { collections: [], error: "" };
         }
 
-        const rawCollections = await weaviateService.getTenantCollections(tenantId);
+        const rawCollections = await filterAccessible(
+          scoped.scope,
+          await weaviateService.getTenantCollections(tenantId),
+        );
 
         const collections = rawCollections.map((col) => {
           // Resolve embedder_model: direct field → metadata_json fallback
@@ -191,7 +222,7 @@ export default function createCollectionsReadRoutes(
         return { collections, error: "" };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        console.error("❌ Error fetching collections:", msg);
+        logError("❌ Error fetching collections:", msg);
         set.status = STATUS_BY_CODE.internal;
         return { collections: [], error: msg };
       }
@@ -209,7 +240,10 @@ export default function createCollectionsReadRoutes(
           return { success: true, collections: [] };
         }
 
-        const rawCollections = await weaviateService.getTenantCollections(tenantId);
+        const rawCollections = await filterAccessible(
+          scoped.scope,
+          await weaviateService.getTenantCollections(tenantId),
+        );
         return {
           success: true,
           collections: rawCollections.map((col) => ({
@@ -262,6 +296,10 @@ export default function createCollectionsReadRoutes(
             set.status = STATUS_BY_CODE.not_found;
             return { properties: [], items: [], error: "Collection not found" };
           }
+          if (!(await canReadCollection(scoped.scope, collection_name))) {
+            set.status = STATUS_BY_CODE.not_found;
+            return { properties: [], items: [], error: "Collection not found" };
+          }
 
           // Fetch paginated data from the named Weaviate collection
           const result = await weaviateService.getPaginatedCollectionData({
@@ -277,7 +315,7 @@ export default function createCollectionsReadRoutes(
           return { properties: result.properties, items: result.items, error: "" };
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
-          console.error("❌ Error viewing collection:", msg);
+          logError("❌ Error viewing collection:", msg);
           set.status = STATUS_BY_CODE.internal;
           return { properties: [], items: [], error: msg };
         }
@@ -299,6 +337,10 @@ export default function createCollectionsReadRoutes(
           // The object is addressed by collection name + uuid only, so the
           // registry is what stops one tenant reading another's row.
           if (!(await collectionVisible(scoped.scope.tenantId, collection_name))) {
+            set.status = STATUS_BY_CODE.not_found;
+            return { properties: [], items: [], error: `No object found with UUID ${uuid}` };
+          }
+          if (!(await canReadCollection(scoped.scope, collection_name))) {
             set.status = STATUS_BY_CODE.not_found;
             return { properties: [], items: [], error: `No object found with UUID ${uuid}` };
           }

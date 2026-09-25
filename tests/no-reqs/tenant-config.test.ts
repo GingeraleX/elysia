@@ -17,68 +17,32 @@
  */
 import { beforeEach, describe, expect, it, mock } from "bun:test";
 import { at, defined } from "../support/narrow";
-
-interface StoredRow {
-  /** The object's own uuid — what deletes and updates address. */
-  uuid: string;
-  properties: Record<string, unknown>;
-}
-
-interface Recorder {
-  filters: Array<[string, unknown]>;
-  queries: Array<Record<string, unknown>>;
-  inserts: Array<Record<string, unknown>>;
-  updates: Array<{ id: string; properties: Record<string, unknown> }>;
-  deletes: string[];
-}
+import {
+  createTenantConfigRecorder,
+  makeTenantConfigClient,
+  type StoredRow,
+  type TenantConfigFixture,
+  type TenantConfigRecorder,
+} from "../support/tenant-config-fake";
 
 let rows: StoredRow[] = [];
-let recorder: Recorder;
+let recorder: TenantConfigRecorder = createTenantConfigRecorder();
 
-function makeClient() {
-  return {
-    collections: {
-      get: (_name: string) => ({
-        filter: {
-          byProperty: (property: string) => ({
-            equal: (value: unknown) => {
-              recorder.filters.push([property, value]);
-              return { property, value };
-            },
-          }),
-        },
-        query: {
-          fetchObjects: async (options: { limit?: number } = {}) => {
-            recorder.queries.push(options);
-            const [property, value] = recorder.filters[recorder.filters.length - 1] ?? [
-              "",
-              undefined,
-            ];
-            const found = rows.filter((row) => row.properties[property] === value);
-            return { objects: options.limit === undefined ? found : found.slice(0, options.limit) };
-          },
-        },
-        data: {
-          insert: async (object: { properties: Record<string, unknown> }) => {
-            recorder.inserts.push(object.properties);
-            return "new-uuid";
-          },
-          update: async (object: { id: string; properties: Record<string, unknown> }) => {
-            recorder.updates.push(object);
-            return object;
-          },
-          deleteById: async (id: string) => {
-            recorder.deletes.push(id);
-            return true;
-          },
-        },
-      }),
-    },
-  };
-}
+/**
+ * The fake client reads the module's current rows and recorder, so a test can
+ * replace either between cases without rebuilding the client.
+ */
+const fixture: TenantConfigFixture = {
+  get rows() {
+    return rows;
+  },
+  get recorder() {
+    return recorder;
+  },
+};
 
 void mock.module("../../src/infrastructure/weaviate/client-v3", () => ({
-  connectWeaviateV3: async () => makeClient(),
+  connectWeaviateV3: async () => makeTenantConfigClient(fixture),
   probeWeaviateGrpc: async () => ({ ready: true }),
 }));
 
@@ -175,6 +139,49 @@ describe("getTenantConfig", () => {
 
     expect(config?.backend.name).toBe("New Config");
     expect(config?.backend.settings.CLOUD_BASE_PROVIDER).toBe("arcanode");
+  });
+});
+
+describe("getTenantConfigFor", () => {
+  it("reads a config the tenant owns", async () => {
+    rows = [
+      {
+        uuid: "w1",
+        properties: {
+          uuid: "cfg-1",
+          tenant_id: "t1",
+          config_name: "Mine",
+          settings_json: '{"BASE_MODEL":"stored-model"}',
+        },
+      },
+    ];
+
+    const config = await service().getTenantConfigFor("t1", "cfg-1");
+
+    expect(config?.backend.name).toBe("Mine");
+    expect(config?.backend.settings.BASE_MODEL).toBe("stored-model");
+  });
+
+  it("🔒 CRITICAL: does not read a config another tenant owns", async () => {
+    rows = [
+      {
+        uuid: "w1",
+        properties: { uuid: "cfg-1", tenant_id: "t1", config_name: "Mine" },
+      },
+    ];
+
+    expect(await service().getTenantConfigFor("other", "cfg-1")).toBeNull();
+  });
+
+  it("asks for the config AND the tenant, so the row is never read on its own", async () => {
+    rows = [];
+
+    await service().getTenantConfigFor("t1", "cfg-1");
+
+    expect(recorder.filters).toEqual([
+      ["uuid", "cfg-1"],
+      ["tenant_id", "t1"],
+    ]);
   });
 });
 

@@ -8,7 +8,7 @@
 import { pipeline } from "@huggingface/transformers";
 import type { FeatureExtractionPipeline } from "@huggingface/transformers";
 import type { ModelProvider } from "../../../application/embeddings/types";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logError } from "../../../shared/pipeline-logger";
 
 export class HuggingFaceProvider implements ModelProvider {
   private modelName: string;
@@ -54,7 +54,7 @@ export class HuggingFaceProvider implements ModelProvider {
       );
       return results;
     } catch (error) {
-      console.error("❌ Embedding failed:", error);
+      logError("❌ Embedding failed:", error);
       throw new Error(
         `Failed to embed texts: ${error instanceof Error ? error.message : "unknown error"}`,
         { cause: error },
@@ -79,7 +79,7 @@ export class HuggingFaceProvider implements ModelProvider {
       this.extractor = await pipeline("feature-extraction", this.modelName);
       logInfo(`✓ Model loaded: ${this.modelName}`);
     } catch (error) {
-      console.error(`❌ Failed to load model ${this.modelName}:`, error);
+      logError(`❌ Failed to load model ${this.modelName}:`, error);
       throw error;
     } finally {
       this.isLoading = false;

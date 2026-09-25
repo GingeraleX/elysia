@@ -7,21 +7,30 @@
  * the previous turn had already retrieved exactly those documents. When the
  * request refers back to earlier content, the previous question is folded into
  * the retrieval text so the search keeps the subject.
+ *
+ * "Refers back" is decided by the same classifier the answer model's history
+ * gate uses, in the locale of the turn. The two used to be separate regexes, one
+ * English-only and one partly Italian, so a question could be a follow-up for
+ * one gate and brand new for the other.
  */
 
-/** Wording that points back at what was already discussed. */
-export const FOLLOW_UP_REFERENCE =
-  /\b(the others?|the other|these|those|them|such|both|the differences?|differences? between|compared?|vs|confronto|gli altri|le altre|l'altro|questi|quelli|quelle|le differenze?|differenze? tra)\b/i;
+import type { Locale } from "@enviria/contracts/locale";
+import { classifyFollowUp } from "../../domain/conversation/follow-up";
+import { vocabularyFor } from "../../domain/conversation/vocabulary";
 
 /**
  * Retrieval text for this turn: the query itself, or — for a follow-up — the
  * previous question followed by the request.
  */
-export function retrievalQuery(query: string, previousUserQuery?: string): string {
+export function retrievalQuery(
+  query: string,
+  previousUserQuery: string | undefined,
+  locale: Locale,
+): string {
   const current = (query ?? "").trim();
   const previous = (previousUserQuery ?? "").trim();
   if (!current || !previous) return current;
-  if (!FOLLOW_UP_REFERENCE.test(current)) return current;
+  if (classifyFollowUp(current, vocabularyFor(locale)) === "fresh") return current;
   // The previous question supplies the subject; the current one supplies the
   // operation ("create a sheet", "and the others?").
   return `${previous}\n${current}`;

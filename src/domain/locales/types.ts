@@ -12,6 +12,10 @@
 
 export type { Locale } from "@enviria/contracts/locale";
 
+import type { ToolName } from "../graph/tool-registry";
+import type { ErpErrorCode } from "../erp/erp-error";
+import type { ErpKind } from "../erp/erp-intent";
+
 export interface Messages {
   auth: {
     emailPasswordRequired: string;
@@ -25,6 +29,10 @@ export interface Messages {
     userHasNoTenants: string;
     /** Shown after registering when the account still needs OWNER approval. */
     registrationPending: string;
+    /** Shown after registering through an invite link — the tenant admin approves. */
+    registrationPendingInvite: string;
+    /** An invite token that is unknown, expired, revoked or already used. */
+    inviteInvalid: string;
     /** Shown at login while `User.status` is PENDING or REJECTED. */
     accountPending: string;
     /** Shown at login when `User.status` is REJECTED. */
@@ -56,11 +64,50 @@ export interface Messages {
     /** A requested graph preset was rejected; the canonical graph ran instead. */
     presetUnavailable: string;
     statusThinking: string;
+    statusReadingErp: string;
+    reasoningErpRead: string;
+    /** Caption when the table fence shows fewer rows than the read returned. */
+    reasoningErpReadShown: string;
+    /**
+     * The answer to a read that brought no rows: a count, or a match that found
+     * nothing. `generic` names the model instead of a kind, for a model with
+     * no everyday name.
+     */
+    erpCount: Record<ErpKind | "generic", string>;
+    statusProposingErp: string;
+    reasoningErpWrite: string;
+    /** Deterministic refusal for an operation Silkode does not offer (delete/send/confirm, or a read the model mis-flags as unsupported). */
+    erpUnsupported: string;
+    /** Deterministic refusal for a read of a model the connection does not expose. */
+    erpModelUnavailable: string;
+    /** Deterministic ask for a required link a create is missing. `{fields}` is filled by the caller. */
+    erpNeedsInput: string;
+    /** Deterministic announcement that a write was staged for the approval card. */
+    erpWriteProposed: string;
+    /** Deterministic answer when every ERP read hop failed and nothing was retrieved. */
+    erpReadFailed: string;
+    /** Deterministic proposal labels, built from the write query in the reader's language. */
+    erpSummaryCreate: string;
+    erpSummaryCreateNamed: string;
+    /** A bulk create: several records at once. */
+    erpSummaryCreateMany: string;
+    erpSummaryUpdate: string;
+    /** A bulk edit: several records at once. */
+    erpSummaryUpdateMany: string;
+    erpSummaryUndo: string;
+    /** Model-facing context: proposals awaiting the user's approval-card decision. */
+    erpPendingContext: string;
+    /** Model-facing context: proposals the user already decided, and their outcomes. */
+    erpDecidedContext: string;
+    /** Reader-facing words for each safe adapter failure code, in their language. */
+    erpErrors: Record<ErpErrorCode, string>;
     statusWritingResponse: string;
     statusAggregating: string;
     statusVisualizing: string;
     statusRetrieving: string;
     statusQuerying: string;
+    /** Recall tool running — the conversation is the source, nothing is searched. */
+    statusRecalling: string;
     /** Web search tool running (globe toggle in the composer). */
     statusSearchingWeb: string;
     userIdQueryRequired: string;
@@ -70,6 +117,8 @@ export interface Messages {
     searchFailed: string;
     /** `{records}` is filled by the caller. */
     reasoningAggregated: string;
+    /** `{turns}` is filled by the caller. */
+    reasoningRecalled: string;
     /** `{records}` and `{collections}` are filled by the caller. */
     reasoningVisualized: string;
     /** `{records}` and `{type}` are filled by the caller. */
@@ -95,10 +144,52 @@ export interface Messages {
     guestLimitReached: string;
     /** Guest tried to run the document-ingestion pipeline. */
     guestIngestionBlocked: string;
+    /** The ingestion pipeline failed — `{error}` is filled by the caller. */
+    ingestionFailed: string;
     /** LLM call hit the connect/idle timeout before producing anything. */
     modelTimedOut: string;
+    /**
+     * The model could not be reached, so the turn is incomplete.
+     *
+     * Plain words for the reader: the local model is busy, the GPU is with
+     * another job, and asking again will do. It also carries the turn's own
+     * signal — a failure that says exactly this is a failure of the model, not
+     * of the tool.
+     */
+    modelBusy: string;
     /** Appended to the answer when the LLM stalled mid-stream. */
     streamCutShort: string;
+    /**
+     * A tool failed during the turn.
+     *
+     * `{tool}` and `{error}` are filled by the caller: the tool's name in the
+     * reader's language and the words the tool used when it broke.
+     */
+    /**
+     * The reader stopped the turn.
+     *
+     * Used twice: as the note appended to a partial answer, and as the whole of
+     * the card shown when the stop landed before any answer existed.
+     */
+    stopped: string;
+    /**
+     * The walk ran out of the tenant's `tree_timeout`.
+     *
+     * A fault, not a withdrawal: the search took too long and nothing was
+     * answered, so the reader is told why the turn is empty.
+     */
+    treeTimeout: string;
+    toolFailed: string;
+    /**
+     * The reader found the previous answer good, and the turn is answering
+     * again: keep what was right about it.
+     */
+    feedbackReplayedPositive: string;
+    /**
+     * The reader found the previous answer bad, and the turn is answering
+     * again: fix what was wrong with it.
+     */
+    feedbackReplayedNegative: string;
   };
   /**
    * Flow-view graph protocol — localized node labels plus the routing-decision
@@ -113,15 +204,8 @@ export interface Messages {
     root: string;
     /** Suffix for a tool's answer leaf: rendered as "{label} {answerSuffix}". */
     answerSuffix: string;
-    /** Per-tool node labels; keys match ToolRegistry's ToolName. */
-    tools: {
-      text_response: string;
-      query: string;
-      aggregate: string;
-      visualize: string;
-      retrieve_structured: string;
-      web_search: string;
-    };
+    /** Per-tool node labels; every tool in the registry has one. */
+    tools: Record<ToolName, string>;
     /** Routing-decision reasoning (replaces the router's hardcoded English). */
     reasoning: {
       aggregateKeyword: string;
@@ -136,11 +220,55 @@ export interface Messages {
       identityGreeting: string;
       conversationalMeta: string;
       explicitWeb: string;
+      /** The router proposed the web and the gate refused the branch. */
+      webNotRequested: string;
+      /** The documents had nothing about it — the turn looked on the web. */
+      webEscalation: string;
       internalBusinessData: string;
       recoveredNonJson: string;
+      conversationRecall: string;
+      /** A rule decided the hop, so the model was never asked. */
+      ruleFired: string;
       fallbackDocuments: string;
       fallbackDefault: string;
     };
+  };
+  /**
+   * The context a web search hands the model.
+   *
+   * Model-facing, and written in the reader's language: a model mirrors the
+   * language of its context, so an English context in an Italian turn comes
+   * back as an English answer.
+   */
+  web: {
+    /** The heading the pages come under. */
+    heading: string;
+    /** `{query}` is the query the pages were retrieved for. */
+    retrievedFor: string;
+    /** The sentence that says the search returned nothing. */
+    noResults: string;
+    /** The heading of the instructions that come with the pages. */
+    instructionsHeading: string;
+    /** The instructions that come with the pages. */
+    instructions: string[];
+    /** The instructions that come with no pages at all. */
+    emptyInstructions: string[];
+    /** `{language}` is the language the answer must be written in. */
+    answerIn: string;
+  };
+  /**
+   * The chart a reader asked for: the sentence under its title.
+   *
+   * The backend writes that sentence — the chart is persisted with the turn —
+   * so it is written in the reader's language, like every other word the
+   * pipeline shows. The placeholders name the fields of the chart: the measure
+   * drawn, the axis it is drawn against, and the collection it was read from.
+   */
+  chart: {
+    /** `{value}` by `{label}` from `{collection}` — the measure and its axis. */
+    measureByLabel: string;
+    /** Count by `{label}` from `{collection}` — the records counted per label. */
+    countByLabel: string;
   };
   /** Super-admin user & role management (/admin/users*) */
   users: {
@@ -155,6 +283,13 @@ export interface Messages {
     roleUpdated: string;
     statusUpdated: string;
     invalidStatus: string;
+    /** Target account is not a member of the acting admin's tenant. */
+    notYourMember: string;
+    /** Target is an ADMIN/OWNER — the tenant Access page manages USER rows only. */
+    memberRoleFixed: string;
+    /** The acting admin named their own account. */
+    selfTarget: string;
+    memberRemoved: string;
   };
   /**
    * Raw-turn audit. Served over an authenticated REST endpoint, never through

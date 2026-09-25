@@ -7,11 +7,13 @@
  */
 import type { ToolName } from "../../domain/graph/tool-registry";
 import type { GraphReasoningKey } from "../../domain/graph/graph-model";
+import type { DisplayHint } from "../../domain/brain/display-hint";
+import type { ThinkingState } from "../../domain/trace";
 
 export interface AgentDecision {
   tool: ToolName;
-  /** For retrieve_structured: which display type the caller should use */
-  displayHint?: "ticket" | "ecommerce" | "document" | "conversation" | "message" | "table";
+  /** Which display the answer should be rendered as. */
+  displayHint?: DisplayHint;
   /**
    * System-authored reasoning as a key into the locale's `graph.reasoning.*`
    * resources. Set for every fast-path and fallback decision so the flow view
@@ -28,4 +30,14 @@ export interface AgentDecision {
   reasoning: string;
   /** true when decision LLM could not determine intent or timed out — fall back to "query" */
   fallback: boolean;
+  /**
+   * What the router's own thinking was, when the tenant asked for it.
+   *
+   * Absent when the decision came from a fast path (no model was asked) or
+   * when thinking capture is off. The chain itself never travels here — only
+   * its summary.
+   */
+  thinking?: ThinkingState;
+  /** The router's thinking, in the reader's words. Short by construction. */
+  thinkingSummary?: string;
 }

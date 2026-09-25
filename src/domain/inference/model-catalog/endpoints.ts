@@ -4,63 +4,10 @@
  */
 
 import { LOCAL_CONFIG, ONLINE_CONFIG } from "./modes";
+import { resolveLocalEndpoint } from "./local-endpoint";
 
-// Local temp_router port map — Gemini model IDs ONLY.
-// These MUST match the --alias values used in start_agents.sh.
-// No GPT/OpenAI aliases: the backend sends Gemini names natively;
-// introducing GPT names here would corrupt the model field and degrade quality.
-export const LOCAL_ROUTER_PORTS: Record<string, number> = {
-  // Flash slot → port 8082 (fast model, no thinking, short ctx)
-  "gemini-1.5-flash": 8082,
-  "gemini-1.5-flash-8b": 8082,
-  "gemini-2.0-flash": 8082,
-  "gemini-2.0-flash-lite": 8082,
-  "gemini-2.5-flash": 8082,
-  "gemini-2.5-flash-lite": 8082,
-  // Flash alt — DeepSeek-R1 Distill (reasoning at flash speed)
-  "deepseek-r1-1.5b": 8082, // DeepSeek-R1-Distill-Qwen-2.5-1.5B
-  // Brain slot → port 8081 (Qwen3.5-9B conversation | Qwen3-VL-32B big brain)
-  "gemini-1.5-pro": 8081,
-  "gemini-1.5-pro-latest": 8081,
-  "gemini-2.5-pro": 8081,
-  "gemini-2.5-pro-preview": 8081,
-  // Brain alt — DeepSeek-R1 Distill models
-  "deepseek-r1-7b": 8081, // DeepSeek-R1-Distill-Qwen-2.5-7B
-  "deepseek-r1-8b": 8081, // DeepSeek-R1-0528-Qwen3-8B (latest)
-  "deepseek-r1-llama-8b": 8081, // DeepSeek-R1-Distill-Llama-3-8B
-  "deepseek-r1-14b": 8081, // DeepSeek-R1-Distill-Qwen-2.5-14B
-  // Big Brain — also on 8081 (when big_brain mode loaded, all aliases served there)
-  "gemini-big-brain": 8081,
-  // OCR slot → port 8083 (Qwen3-VL-8B-Thinking via llama-server --mmproj, permanent)
-  "gemini-1.5-pro-vision": 8083, // default OCR alias (Qwen3-VL-8B-Thinking)
-  // Qwen3-VL size variants — all route to :8083.
-  // Physical model served = whatever GGUF was loaded at startup or swapped via API.
-  // Hot-swap: POST /api/custom/swap-slot-model { slot: "ocr", model: "<alias>" }
-  "gemini-vl-2b": 8083, // Qwen3-VL-2B Instruct
-  "gemini-vl-2b-think": 8083, // Qwen3-VL-2B Thinking
-  "gemini-vl-4b": 8083, // Qwen3-VL-4B Instruct
-  "gemini-vl-4b-think": 8083, // Qwen3-VL-4B Thinking
-  "gemini-vl-8b": 8083, // Qwen3-VL-8B Instruct
-  "gemini-vl-30b": 8083, // Qwen3-VL-30B-A3B Thinking (solo OCR)
-  "gemini-vl-30b-instruct": 8083, // Qwen3-VL-30B-A3B Instruct (solo OCR)
-  // 32B OCR entries removed — use Big Brain (gemini-big-brain on :8081) instead
-  // OCR slot alt (port 8083) — DeepSeek-OCR-2, offloaded on demand for ingestion
-  "gemini-ocr-2": 8083,
-  // ── Gemma 4 — spread across slots exactly like every other model family ──────
-  //
-  // OCR slot (8083) — multimodal vision aliases (text + image + audio, requires --mmproj):
-  //   Configure as LOCAL_OCR_MODEL in Settings → Extraction Model.
-  "gemma-4-e2b": 8083, // Gemma-4-E2B-it  Q8  ~4 GB   128K ctx
-  "gemma-4-e4b": 8083, // Gemma-4-E4B-it  Q8  ~6 GB   128K ctx
-  "gemma-4-26b": 8083, // Gemma-4-26B-A4B UD-Q4 ~18 GB 256K ctx MoE
-  "gemma-4-31b": 8083, // Gemma-4-31B-it  UD-Q4 ~20 GB 256K ctx
-  // Flash slot (8082) — E2B as a fast text-only model (no --mmproj needed):
-  //   Configure as LOCAL_BASE_MODEL in Settings → Processing Model.
-  "gemma-4-e2b-flash": 8082, // Gemma-4-E2B as Flash replacement
-  // Brain slot (8081) — E4B as a thinking text model (no --mmproj needed):
-  //   Configure as LOCAL_COMPLEX_MODEL in Settings → Complex Model.
-  "gemma-4-e4b-brain": 8081, // Gemma-4-E4B as Brain replacement
-};
+// The local router's alias→slot map and the slot ports themselves live in
+// ./local-endpoint, next to the rule that resolves the endpoint they serve.
 
 export const LOCAL_ROUTER_BASE_URL = "http://localhost:8090/v1/chat/completions";
 export const LOCAL_FLASH_URL = "http://localhost:8082/v1/chat/completions";
@@ -142,6 +89,28 @@ export const PROVIDER_URLS: Record<string, string> = {
 };
 
 /**
+ * Legacy provider names written into deployed tenant configs, where the mode
+ * ended up inside the name. The resolver canonicalises them before the URL
+ * and key tables are consulted — an unaliased "arcanode-cloud" fell through
+ * to the OpenAI URL with no key, and guests saw "No API key configured".
+ */
+const PROVIDER_NAME_ALIASES: Record<string, string> = {
+  "arcanode-cloud": "arcanode",
+  "arcanode-local": "local",
+};
+
+/**
+ * The canonical name of a provider.
+ *
+ * Deployed tenant configs wrote the mode INTO the provider name; without this
+ * an unaliased "arcanode-cloud" fell through to the OpenAI URL with no key,
+ * and guests saw "No API key configured".
+ */
+export function canonicalProvider(provider: string): string {
+  return PROVIDER_NAME_ALIASES[provider] ?? provider;
+}
+
+/**
  * Provider → which key name in settings.API_KEYS to read the API key from.
  * If a provider maps to multiple keys (azure), the first non-empty one wins.
  */
@@ -206,20 +175,17 @@ export function resolveModelEndpoint(
         ? (settings?.CLOUD_COMPLEX_MODEL as string) || ONLINE_CONFIG.COMPLEX_MODEL
         : (settings?.CLOUD_BASE_MODEL as string) || ONLINE_CONFIG.BASE_MODEL;
   }
+  // Two names for the same gateway/door in stored configs — one canonical
+  // provider from here on, so URL, key field and logs all agree.
+  provider = canonicalProvider(provider);
 
   // ── Resolve URL ─────────────────────────────────────────────────────────
   let url: string;
 
   if (mode === "local") {
-    // Prefer user-configured LOCAL_MODEL_API_BASE, then settings.MODEL_API_BASE,
-    // then provider default (temp_router), then hard fallback
-    const localBase =
-      (settings?.LOCAL_MODEL_API_BASE as string) ||
-      (settings?.MODEL_API_BASE as string) ||
-      LOCAL_CONFIG.MODEL_API_BASE;
-    // Strip trailing slash, append /chat/completions if needed
-    const base = localBase.replace(/\/+$/, "");
-    url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+    // The configured endpoint, resolved by the one rule the ingestion uses too.
+    // A tenant that names its own base is never second-guessed.
+    url = resolveLocalEndpoint(settings).url;
   } else if (provider === "azure") {
     // Azure requires a full per-deployment URL in MODEL_API_BASE. Without one the
     // resolved url stays empty, which the endpoint test pins; turning that into a
@@ -237,26 +203,55 @@ export function resolveModelEndpoint(
   // ── Resolve API key ──────────────────────────────────────────────────────
   // Check API_KEYS map first (user-supplied), then environment variables as fallback.
   // Supports paranoid local setups that configure a key even for local providers.
-  const keyFields = PROVIDER_KEY_FIELD[provider] ?? [];
   let apiKey = "";
-  for (const field of keyFields) {
-    const fromSettings = apiKeys[field];
-    if (fromSettings) {
-      apiKey = fromSettings;
-      break;
+  if (mode === "local" && provider === "local") {
+    // The local provider has exactly one credential rule — the tenant's key,
+    // then the environment's, then the tenant's LOCAL_API_KEY, then the dummy.
+    // The ingestion reads the same rule, so the two cannot drift.
+    apiKey = resolveLocalEndpoint(settings).apiKey;
+  } else {
+    const keyFields = PROVIDER_KEY_FIELD[provider] ?? [];
+    for (const field of keyFields) {
+      const fromSettings = apiKeys[field];
+      if (fromSettings) {
+        apiKey = fromSettings;
+        break;
+      }
+      // Env var fallback: "gemini_api_key" → GEMINI_API_KEY
+      const fromEnv = process.env[field.toUpperCase()];
+      if (fromEnv) {
+        apiKey = fromEnv;
+        break;
+      }
     }
-    // Env var fallback: "gemini_api_key" → GEMINI_API_KEY
-    const fromEnv = process.env[field.toUpperCase()];
-    if (fromEnv) {
-      apiKey = fromEnv;
-      break;
+    // A local deployment whose provider is not "local" still needs a key.
+    if (!apiKey && mode === "local") {
+      apiKey = resolveLocalEndpoint(settings).apiKey;
     }
-  }
-
-  // Local providers default to the dummy key the temp_router expects
-  if (!apiKey && mode === "local") {
-    apiKey = (settings?.LOCAL_API_KEY as string) || LOCAL_CONFIG.API_KEY;
   }
 
   return { url, apiKey, model, provider };
+}
+
+/**
+ * The credential a provider is called with.
+ *
+ * The tenant's own key first, then the environment's. Every caller that needs
+ * a provider's key reads it here, so the "which key name belongs to which
+ * provider" table has exactly one reader.
+ */
+export function resolveProviderApiKey(
+  provider: string,
+  settings?: Record<string, unknown>,
+): string {
+  const apiKeys = (settings?.API_KEYS as Record<string, string>) || {};
+  const keyFields = PROVIDER_KEY_FIELD[provider] ?? [];
+  for (const field of keyFields) {
+    const fromSettings = apiKeys[field];
+    if (fromSettings) return fromSettings;
+    // Env var fallback: "gemini_api_key" → GEMINI_API_KEY
+    const fromEnv = process.env[field.toUpperCase()];
+    if (fromEnv) return fromEnv;
+  }
+  return "";
 }

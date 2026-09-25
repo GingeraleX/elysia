@@ -1,6 +1,8 @@
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
+import { Filters } from "weaviate-client";
 import { asIsoString, asString } from "./graphql-result";
-import type { TenantRow, UserTenantRoleRow } from "./service";
+import type { RoleRow, TenantRow, UserTenantRoleRow } from "./service";
+import { logWarn } from "../../shared/pipeline-logger";
 
 /**
  * The narrow surface a repository needs from the service: the client and one
@@ -42,6 +44,15 @@ function toUserTenantRoleRow(row: Row): UserTenantRoleRow {
   };
 }
 
+function toRoleRow(row: Row): RoleRow {
+  return {
+    uuid: asString(row, "uuid"),
+    tenant_id: asString(row, "tenant_id"),
+    name: asString(row, "name"),
+    created_at: asIsoString(row, "created_at"),
+  };
+}
+
 /**
  * Tenants, roles and membership: who exists, and which tenant they belong to.
  *
@@ -52,6 +63,9 @@ function toUserTenantRoleRow(row: Row): UserTenantRoleRow {
  * single source of the `tenant_id` that scopes everything else.
  */
 export class TenantRepository {
+  /** The missing-configuration warning is one fact about the deployment, so it is said once. */
+  private showcaseWarned = false;
+
   constructor(private readonly port: WeaviateQueryPort) {}
 
   async createTenant(id: string, name: string, ownerUserId: string): Promise<void> {
@@ -89,6 +103,23 @@ export class TenantRepository {
   }
 
   /**
+   * Look up a role by its registry id, so a caller can create it only when it
+   * is absent — the shared per-tenant USER role is created by the first invite
+   * registration and reused by every later one.
+   */
+  async getRole(id: string): Promise<RoleRow | undefined> {
+    return this.port.retry(async () => {
+      const collection = (await this.port.v3()).collections.get<Row>("Role");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("uuid").equal(id),
+        limit: 1,
+      });
+      const first = objects[0];
+      return first ? toRoleRow(first.properties) : undefined;
+    });
+  }
+
+  /**
    * Assign user to tenant with role
    */
 
@@ -103,6 +134,20 @@ export class TenantRepository {
         assigned_at: new Date().toISOString(),
       },
     });
+  }
+
+  /**
+   * Drop a member's membership of one tenant. Filtered on both identities, so
+   * removing a member of one tenant can never touch their row in another.
+   */
+  async removeUserFromTenant(userId: string, tenantId: string): Promise<void> {
+    const collection = (await this.port.v3()).collections.get<Row>("UserTenantRole");
+    await collection.data.deleteMany(
+      Filters.and(
+        collection.filter.byProperty("user_id").equal(userId),
+        collection.filter.byProperty("tenant_id").equal(tenantId),
+      ),
+    );
   }
 
   /**
@@ -141,47 +186,28 @@ export class TenantRepository {
   /**
    * Resolve the tenant whose collections guest mode shows.
    *
-   * `GUEST_TENANT_ID` wins when set; otherwise the tenant owning the most
-   * registered collections is used, falling back to the first tenant. This lets
-   * the demo corpus be picked automatically without touching the frontend.
+   * `GUEST_TENANT_ID` is the only source. It used to fall back to guessing —
+   * the tenant with the most registered collections, then whichever tenant came
+   * back first — and a guess is not a safe answer for the scope that fences
+   * every guest read: on a host with a one-collection demo next to a
+   * one-collection company the count tied, and guest mode showed the company's
+   * private corpus whenever the cluster happened to return it first. Unset now
+   * means an empty guest showcase plus one warning that names the knob.
    */
 
   async getShowcaseTenantId(): Promise<string | null> {
     const configured = process.env.GUEST_TENANT_ID?.trim();
     if (configured) return configured;
 
-    return this.port.retry(async () => {
-      const collections = (await this.port.v3()).collections.get<Row>("Collection");
-      const { objects } = await collections.query.fetchObjects({
-        limit: 10_000,
-        returnProperties: ["tenant_id"],
-      });
-
-      const counts = new Map<string, number>();
-      for (const object of objects) {
-        const tenantId = asString(object.properties, "tenant_id");
-        if (!tenantId) continue;
-        counts.set(tenantId, (counts.get(tenantId) ?? 0) + 1);
-      }
-
-      let best: string | null = null;
-      let bestCount = 0;
-      for (const [tenantId, count] of counts) {
-        if (count > bestCount) {
-          best = tenantId;
-          bestCount = count;
-        }
-      }
-      if (best) return best;
-
-      const tenants = (await this.port.v3()).collections.get<Row>("Tenant");
-      const { objects: firstTenant } = await tenants.query.fetchObjects({
-        limit: 1,
-        returnProperties: ["uuid"],
-      });
-      const [tenantRow] = firstTenant;
-      return asString(tenantRow?.properties, "uuid") ?? null;
-    });
+    if (!this.showcaseWarned) {
+      this.showcaseWarned = true;
+      logWarn(
+        "[Tenancy] GUEST_TENANT_ID is not set, so guest mode has no showcase corpus and " +
+          "serves an empty one. Set it to the tenant that holds the demo data; this resolver " +
+          "will not guess a tenant, because guessing can pick somebody's private corpus.",
+      );
+    }
+    return null;
   }
 
   /**
@@ -191,7 +217,8 @@ export class TenantRepository {
    * is in no UserTenantRole, so it falls back to the showcase tenant — the same
    * tenant whose collections guest mode browses. Guest writes stay scoped to
    * that tenant and keyed by the fingerprint, so one visitor never sees another
-   * visitor's conversations.
+   * visitor's conversations. With no showcase configured the scope is `null`,
+   * which every scoped read answers as empty rather than as somebody else's.
    */
 
   async resolveTenantForUser(userId: string): Promise<string | null> {

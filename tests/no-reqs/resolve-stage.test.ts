@@ -74,4 +74,29 @@ describe("resolve stage", () => {
     expect(result.admitted).toBe(false);
     expect(rec.types()).toEqual(["error"]);
   });
+
+  it("names the quota it refused the turn by", async () => {
+    // The refusal carries the quota as data, not only as a sentence: the dialog
+    // that offers the way forward has to show which limit was reached, how
+    // big it is and when it rolls over, and a reader cannot act on a quota
+    // they are only told about.
+    const { service } = makeService({ getTenantCollections: async () => [] });
+    const rec = frameRecorder();
+    await resolveTurn({
+      ...base,
+      service,
+      emit: rec.send,
+      requestedCollections: [],
+      quotaStore: makeQuotaStore(999),
+    });
+
+    const frame = rec.frames[0] ?? {};
+    const payload = frame.payload as { error?: unknown; quota?: unknown };
+    expect(payload.error).toBe("guest_limit_reached");
+    expect(payload.quota).toEqual({
+      limit: 50,
+      resets_at: expect.any(String),
+      scope: "device",
+    });
+  });
 });

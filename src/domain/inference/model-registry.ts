@@ -31,12 +31,13 @@ export {
 } from "./model-catalog/provider-maps";
 
 export {
-  LOCAL_ROUTER_PORTS,
   LOCAL_ROUTER_BASE_URL,
   LOCAL_FLASH_URL,
   LOCAL_BRAIN_URL,
   LOCAL_VISION_URL,
   PROVIDER_URLS,
+  canonicalProvider,
+  resolveProviderApiKey,
   resolveLocalModel,
   resolveCloudModel,
   resolveModelEndpoint,
@@ -44,11 +45,24 @@ export {
 export type { ModelEndpoint } from "./model-catalog/endpoints";
 
 export {
+  LOCAL_ROUTER_PORTS,
+  LOCAL_SLOTS,
+  LOCAL_SLOT_NAMES,
+  LOCAL_SLOT_HEALTH_KEYS,
+  healthUrl,
+  normaliseLocalBase,
+  resolveLocalEndpoint,
+} from "./model-catalog/local-endpoint";
+export type { EndpointSource, LocalEndpoint, LocalSlot } from "./model-catalog/local-endpoint";
+
+export {
   CLOUD_EMBED_MODELS,
   LOCAL_EMBED_MODELS,
   resolveEmbedModel,
   resolveOcrModel,
 } from "./model-catalog/embeddings";
+
+export { resolveRerankModel, resolveCloudRerankEndpoint } from "./model-catalog/reranking";
 
 export { MODEL_DISPLAY_NAMES, LOCAL_MODEL_DISPLAY_NAMES } from "./model-catalog/display-names";
 

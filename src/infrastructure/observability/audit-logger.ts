@@ -3,6 +3,8 @@
  * Logs all ingestion events for compliance
  */
 
+import { logError } from "../../shared/pipeline-logger";
+
 export interface AuditRecord {
   event: string;
   timestamp: string;
@@ -107,7 +109,7 @@ export class AuditLogger {
     try {
       await this.sink(fullRecord);
     } catch (error) {
-      console.error("❌ Failed to log audit record:", error);
+      logError("❌ Failed to log audit record:", error);
     }
   }
 }

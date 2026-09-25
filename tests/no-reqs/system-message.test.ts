@@ -14,7 +14,11 @@
  * conditional sections — language, agent configuration and extra context.
  */
 import { describe, it, expect } from "bun:test";
-import { buildSystemMessage } from "../../src/domain/brain/system-message";
+import {
+  buildSystemMessage,
+  buildSystemMessageParts,
+  promptSectionSizes,
+} from "../../src/domain/brain/system-message";
 import {
   formatEnvironmentContext,
   detectCorporateIdentity,
@@ -156,5 +160,71 @@ describe("buildSystemMessage", () => {
   it("puts retrieved context under the business heading when there is some", () => {
     const message = buildSystemMessage([record()]);
     expect(message).toContain("## RETRIEVED BUSINESS CONTEXT");
+  });
+});
+
+/**
+ * A recall re-presents items the reader was already shown, so the display
+ * instructions have to accept the conversation as a source. They used to name
+ * only the retrieved records, which forbade the very payload the reported turn
+ * asked for — while still having to forbid one built from nothing.
+ */
+describe("the display instructions a recall answers under", () => {
+  it("names the previous turns as a source a payload may be built from", () => {
+    expect(BRAIN_SYSTEM_INSTRUCTION).toContain("previous turns");
+  });
+
+  it("no longer gates a payload on retrieved records alone", () => {
+    expect(BRAIN_SYSTEM_INSTRUCTION).not.toContain("ONLY when the source records");
+  });
+
+  it("still forbids a payload built from nothing", () => {
+    expect(BRAIN_SYSTEM_INSTRUCTION).toContain("DO NOT emit a payload type you have no data for");
+  });
+});
+
+describe("buildSystemMessageParts", () => {
+  it("joins the parts into exactly the message the pipeline sends", () => {
+    // The split exists so the trace can report the prompt's anatomy. If the
+    // joined text moved by a character, every prompt the product sends would
+    // change silently — so the parts are pinned to the whole.
+    const cases: Parameters<typeof buildSystemMessageParts>[] = [
+      [[record()]],
+      [[record()], "it"],
+      [[record()], "it", { style: "terse", description: "accountant", endGoal: "close" }],
+      [[], undefined, {}, { emptyNotice: "", extraContext: "WEB RESULTS: ..." }],
+      [[record()], "en", { description: "analyst" }, { extra: "IMPORTANT: text only." }],
+    ];
+
+    for (const args of cases) {
+      const parts = buildSystemMessageParts(...args);
+      expect(parts.text).toBe(buildSystemMessage(...args));
+    }
+  });
+
+  it("reports the size of each non-empty section", () => {
+    const parts = buildSystemMessageParts([record()], "it", { style: "terse" });
+    const sizes = promptSectionSizes(parts);
+
+    expect(sizes.map((section) => section.name)).toEqual([
+      "instruction",
+      "identity",
+      "agent",
+      "language",
+      "context",
+    ]);
+    const instruction = sizes.find((section) => section.name === "instruction");
+    expect(instruction?.chars).toBe(parts.instruction.length);
+    const context = sizes.find((section) => section.name === "context");
+    expect(context?.chars).toBe(parts.context.length);
+  });
+
+  it("leaves out the sections that are not there", () => {
+    // An empty section is not a section: the trace should not show a
+    // zero-length "agent" row for a turn with no persona.
+    const parts = buildSystemMessageParts([], undefined, undefined, { emptyNotice: "" });
+    const names = promptSectionSizes(parts).map((section) => section.name);
+
+    expect(names).toEqual(["instruction", "identity"]);
   });
 });

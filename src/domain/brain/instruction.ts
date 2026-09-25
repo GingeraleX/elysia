@@ -96,7 +96,8 @@ that data, ALWAYS emit a chart payload in addition to the text summary.
 
 ### 5. STRUCTURED DISPLAY PAYLOADS
 Beyond charts, you can emit structured payloads for any of the following types.
-Emit them ONLY when the source records contain the required fields.
+Emit them only for data you were actually given: the retrieved records, or the previous turns
+when the answer is drawn from the conversation. Omit any field that data never stated.
 Always place the payload block at the END of your text response.
 
 **TABLE — when records have multiple flat key/value fields (weather data, CSV rows, etc.):**
@@ -141,5 +142,5 @@ Always place the payload block at the END of your text response.
 - If records contain conversation_messages → emit "conversation".
 - If records are flat key/value rows with no special display type → emit "table".
 - If records are document chunks (doc_title, content) → emit "document".
-- DO NOT emit a payload type you have no data for.
+- DO NOT emit a payload type you have no data for. Items a previous turn already named are data; items you invented are not.
 `;

@@ -16,6 +16,9 @@
 import type { Locale } from "../locales";
 import { getMessage } from "../locales";
 import { buildAvailableGraph } from "./graph-model";
+import { parseRule } from "./rule";
+import { parsePresetOptions } from "./preset-options";
+import { isRecord } from "../../shared/json-object";
 import type { GraphNode, PresetGraph } from "@enviria/contracts";
 
 /** The reserved id of the synthesised preset. Never a stored row. */
@@ -43,6 +46,8 @@ export type PresetValidationCode =
   | "empty"
   | "too_large"
   | "invalid_node"
+  | "invalid_rule"
+  | "invalid_option"
   | "invalid_edge"
   | "root_count"
   | "unknown_endpoint"
@@ -61,9 +66,6 @@ export interface PresetValidationIssue {
 
 export type PresetParseResult =
   { ok: true; graph: PresetGraph; issues: [] } | { ok: false; issues: PresetValidationIssue[] };
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * Turn untrusted JSON into a graph, or explain why it is not one.
@@ -92,6 +94,12 @@ export function parsePresetGraph(input: unknown): PresetParseResult {
   if (Object.keys(rawNodes).length > MAX_PRESET_NODES) {
     return fail("too_large", `graph has more than ${MAX_PRESET_NODES} nodes`);
   }
+
+  // ── Options: how the turn behaves under this graph ───────────────────────
+  // Read before the nodes, because a switch that cannot be read is a mistake
+  // about the whole graph rather than about one node.
+  const options = parsePresetOptions(input.options);
+  if (!options.ok) return fail("invalid_option", options.detail);
 
   // ── Nodes ────────────────────────────────────────────────────────────────
   const nodes: Record<string, GraphNode> = {};
@@ -127,6 +135,18 @@ export function parsePresetGraph(input: unknown): PresetParseResult {
       return fail("invalid_node", `node "${key}" must declare is_branch and is_root`);
     }
 
+    // A rule is optional, and a rule that is not one is a mistake: it would
+    // sit on the node doing nothing, and the turn would look as though the
+    // rule had simply never held.
+    let rule: GraphNode["rule"];
+    if (raw.rule !== undefined && raw.rule !== null) {
+      const parsed = parseRule(raw.rule);
+      if (!parsed) {
+        return fail("invalid_rule", `node "${key}" has a rule that is not a rule`);
+      }
+      rule = parsed;
+    }
+
     nodes[key] = {
       id: key,
       name,
@@ -134,6 +154,7 @@ export function parsePresetGraph(input: unknown): PresetParseResult {
       instruction,
       is_branch: raw.is_branch,
       is_root: raw.is_root,
+      ...(rule ? { rule } : {}),
     };
   }
 
@@ -236,7 +257,11 @@ export function parsePresetGraph(input: unknown): PresetParseResult {
     }
   }
 
-  return { ok: true, graph: { nodes, edges }, issues: [] };
+  return {
+    ok: true,
+    graph: { nodes, edges, ...(options.options ? { options: options.options } : {}) },
+    issues: [],
+  };
 }
 
 /** Convenience wrapper for callers that only need the verdict. */
@@ -260,7 +285,7 @@ export function canonicalPreset(locale: Locale): {
   schema_version: number;
   graph: PresetGraph;
 } {
-  const graph = buildAvailableGraph({ hasCollections: true, webSearch: true }, locale);
+  const graph = buildAvailableGraph({ hasCollections: true, webSearch: true, erp: true }, locale);
   return {
     id: CANONICAL_PRESET_ID,
     name: getMessage(locale, "presets.canonicalName"),

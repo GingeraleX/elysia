@@ -23,6 +23,7 @@ import type { DecoratedApp, CreateAppDeps } from "./base";
 import { createBase, resolveJwtSecret } from "./base";
 import { RuntimeState } from "../infrastructure/inference/runtime/runtime-state";
 import { ROUTE_FACTORIES, ROUTE_PATHS, type MergedRoutes } from "../presentation/routes/registry";
+import { logWarn } from "../shared/pipeline-logger";
 
 export type { CreateAppDeps, DecoratedApp };
 export { createBase };
@@ -58,7 +59,7 @@ export function createApp(deps: CreateAppDeps = {}) {
       factory({ app, weaviateService, runtime, chatTurn: deps.chatTurn });
     }
   } catch (e) {
-    console.warn("Failed to load routes:", e);
+    logWarn("Failed to load routes:", e);
   }
 
   // Fail fast on drift between the declared route list and what actually
@@ -72,7 +73,7 @@ export function createApp(deps: CreateAppDeps = {}) {
     const missing = declared.filter((route) => !registered.has(route));
     if (missing.length > 0) {
       const message = `Route registry declares ${missing.length} route(s) that did not mount: ${missing.join(", ")}`;
-      if (process.env.NODE_ENV === "production") console.warn(message);
+      if (process.env.NODE_ENV === "production") logWarn(message);
       else throw new Error(message);
     }
   }

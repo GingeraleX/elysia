@@ -2,33 +2,19 @@
  * Auxiliary LLM calls.
  *
  * The suggestion and title routes ask the tenant's configured base model for
- * short text, so they all need the same three things: the endpoint the tenant
- * actually resolves to, a call that tolerates a reasoning model's empty
- * `content`, and a stripper for the chain-of-thought those models emit.
+ * short text. The transport is the pipeline's (`callModel`): one place owns the
+ * headers, the body, the deadline and the failure mapping, so an auxiliary call
+ * and a chat turn reach a model the same way. This module adds endpoint
+ * resolution for a user (guests fall back to the showcase tenant) and the local
+ * thinking-mode switches on top.
  */
 import { resolveModelEndpoint } from "../../../domain/inference/model-registry";
-import { stripThinkingBlocks } from "../../../application/ingestion/ingestion-engine";
-import type { Locale } from "../../../domain/locales";
+import { callModel } from "../../../application/llm/call-model";
+import { answerField, answerMessage } from "../../../application/llm/model-answer";
+import type { ModelCallKind } from "../../../domain/trace";
 import { logInfo } from "../../../shared/pipeline-logger";
 import type { ConfigPort, TenantPort } from "../route-deps";
-
-/**
- * Native language names for the "Respond in <Language>" LLM instruction.
- * Models follow the endonym (e.g. "Italiano") more reliably than the
- * English exonym for non-English targets.
- */
-export const LOCALE_NATIVE_NAMES: Record<Locale, string> = {
-  en: "English",
-  it: "Italiano",
-  de: "Deutsch",
-  fr: "français",
-  es: "español",
-  pt: "português",
-  ja: "日本語",
-  nl: "Nederlands",
-  sv: "svenska",
-  zh: "中文",
-};
+import { peekApiTimeout } from "../system-config-seed";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LLM call helper — used by follow_up_suggestions, title, and debug routes.
@@ -37,38 +23,20 @@ export const LOCALE_NATIVE_NAMES: Record<Locale, string> = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Extended thinking stripper: handles XML tags AND plain-text reasoning headings.
- * Used for suggestion/title LLM outputs where models may emit chain-of-thought.
+ * Call the tenant's base model for a short auxiliary answer.
+ *
+ * The transport is the pipeline's `callModel`; this adds endpoint resolution and
+ * the local thinking-mode switches. The text is returned as it stands: each
+ * caller extracts what it needs with its own parser (`parseQuestionList` for
+ * suggestions, `sanitizeTitle` for titles). Stripping a reasoning chain here
+ * would destroy a question list, so the purpose-specific parser — not a generic
+ * stripper — is what keeps a chatty model's preamble out of the UI.
  */
-function stripAllThinking(text: string): string {
-  // XML <think>/<thinking>/<|channel>thought
-  let out = stripThinkingBlocks(text);
-
-  // 2. Plain-text reasoning headings (Qwen3 / DeepSeek without /no_think)
-  const THINK_HEADING_RE =
-    /^[\s*#]*(Thinking(?: Process)?:|Analyze the Request:|Analyze the Input(?: Data)?:|Chain of Thought:|Reasoning:|Observations?:|Step \d+:|Now,? let(?:'s| me)|Let(?:'s| me) (?:analyze|think|break)|Consider(?:ing)?:|Given the above|Based on the|Summary of [Tt]hinking:|Final [Aa]nswer:|Role:|Task:|Content Requirements?:|Constraints?:|Input Data:|Output Format:|Instructions?:)/im;
-
-  let iterations = 0;
-  let m = THINK_HEADING_RE.exec(out);
-  while (m && iterations++ < 20) {
-    const headingEnd = m.index + m[0].length;
-    const after = out.slice(headingEnd);
-    const boundaryIdx = after.search(/\n{2,}\S/);
-    if (boundaryIdx !== -1) {
-      out = (out.slice(0, m.index) + out.slice(headingEnd + boundaryIdx)).trim();
-    } else {
-      out = out.slice(0, m.index).trim();
-      break;
-    }
-    m = THINK_HEADING_RE.exec(out);
-  }
-  return out;
-}
-
 export async function callLLM(
   messages: { role: string; content: string }[],
   settings?: Record<string, unknown>,
-  timeoutMs = 15_000,
+  timeoutMs = peekApiTimeout(),
+  kind: ModelCallKind = "suggestions",
 ): Promise<string> {
   // Merge env-level defaults UNDER user settings so PROCESSING_MODE=local in .env
   // is honoured when the user config can't be loaded from Weaviate.
@@ -87,13 +55,10 @@ export async function callLLM(
   );
 
   const isLocalProvider = ep.provider === "local" || ep.provider === "ollama";
-  const res = await fetch(ep.url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(ep.apiKey ? { Authorization: `Bearer ${ep.apiKey}` } : {}),
-    },
-    body: JSON.stringify({
+  const res = await callModel({
+    kind,
+    endpoint: ep,
+    body: {
       model: ep.model,
       messages,
       max_tokens: 256,
@@ -107,37 +72,24 @@ export async function callLLM(
             frequency_penalty: 0.1,
           }
         : {}),
-    }),
-    signal: AbortSignal.timeout(timeoutMs),
+    },
+    timeoutMs,
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    console.error(
-      `[callLLM] HTTP ${res.status} from ${ep.provider} (${ep.url}): ${body.slice(0, 300)}`,
-    );
-    throw new Error(`LLM ${ep.provider} returned ${res.status}: ${body.slice(0, 200)}`);
-  }
-
-  const data = await res.json();
-  const choice = data?.choices?.[0]?.message;
-
+  const message = answerMessage(res.json);
   // Some thinking models (Qwen3, DeepSeek-R1) put output in reasoning_content and
   // leave content="" when they don't honour /no_think. Use reasoning as fallback.
-  let text: string = choice?.content?.trim() ?? "";
-  if (!text && choice?.reasoning_content) {
-    text = choice.reasoning_content.trim();
-    logInfo(`[callLLM] content was empty, using reasoning_content (${text.length} chars)`);
+  let text = answerField(message, "content").trim();
+  if (!text) {
+    text = answerField(message, "reasoning_content").trim();
+    if (text)
+      logInfo(`[callLLM] content was empty, using reasoning_content (${text.length} chars)`);
   }
 
   logInfo(
     `[callLLM] raw response (${text.length} chars): ${text.slice(0, 200).replace(/\n/g, "↵")}`,
   );
-  const stripped = stripAllThinking(text);
-  logInfo(
-    `[callLLM] after stripping (${stripped.length} chars): ${stripped.slice(0, 200).replace(/\n/g, "↵")}`,
-  );
-  return stripped;
+  return text;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

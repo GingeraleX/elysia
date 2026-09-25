@@ -23,8 +23,7 @@ import type { ConfigPort } from "./route-deps";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import {
   authorizeRawAudit,
-  getRawAudit,
-  RAW_AUDIT_TTL_MS,
+  getRawAuditRecord,
   type RawAuditDenialReason,
   type RawAuditViewer,
 } from "../../application/chat/raw-audit";
@@ -149,7 +148,7 @@ export default function createAuditRoutes(app: DecoratedApp, weaviateService: Co
 
       // ── Lookup ──────────────────────────────────────────────────────────
       // Tenant-scoped, so a known query id from another tenant reads as gone.
-      const record = getRawAudit(decision.tenantId, queryId);
+      const record = getRawAuditRecord(decision.tenantId, queryId);
       if (!record) {
         return json(404, {
           success: false,
@@ -163,17 +162,13 @@ export default function createAuditRoutes(app: DecoratedApp, weaviateService: Co
         success: true,
         error: "",
         audit: {
-          query_id: record.queryId,
-          conversation_id: record.conversationId,
-          tool: record.tool,
-          provider: record.provider,
-          model: record.model,
-          prompt: record.prompt,
-          response: record.response,
-          context_records: record.contextRecords,
-          context_chars: record.contextChars,
+          query_id: record.scope.queryId,
+          conversation_id: record.scope.conversationId,
           created_at: new Date(record.createdAt).toISOString(),
-          expires_in_seconds: Math.max(0, Math.round((RAW_AUDIT_TTL_MS - ageMs) / 1000)),
+          expires_in_seconds: Math.max(0, Math.round((record.ttlMs - ageMs) / 1000)),
+          // The calls in the order the turn made them: the route, then the
+          // retrieval, then the answer, then the title.
+          calls: record.calls,
         },
       });
     }),

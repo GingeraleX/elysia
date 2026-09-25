@@ -7,7 +7,7 @@
  * the raw payload back to the caller so ingestion continues with a
  * lossy text path rather than dropping the file.
  */
-import { plog, fmtBytes, b64Bytes } from "../../../shared/pipeline-logger";
+import { plog, fmtBytes, b64Bytes, logWarn } from "../../../shared/pipeline-logger";
 import { chunkText } from "./chunk-text";
 import type { RawFilePayload } from "./types";
 
@@ -20,7 +20,7 @@ export async function extractDocx(file: RawFilePayload): Promise<RawFilePayload[
     const text = result.value?.trim() ?? "";
 
     if (!text || text.length < 10) {
-      console.warn(`[FilePreprocessor] DOCX ${file.filename}: empty text extraction`);
+      logWarn(`[FilePreprocessor] DOCX ${file.filename}: empty text extraction`);
       plog(
         "DOCX_DONE",
         { file: file.filename, path: "raw_fallback", textLen: text.length },
@@ -38,7 +38,7 @@ export async function extractDocx(file: RawFilePayload): Promise<RawFilePayload[
       mime_type: "text/plain",
     }));
   } catch (e: unknown) {
-    console.warn(
+    logWarn(
       `[FilePreprocessor] DOCX extraction failed for ${file.filename}: ${(e as Error).message} — sending raw`,
     );
     plog(

@@ -84,6 +84,9 @@ type _U0 = Assert<
 type _U1 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["utilNer"]> ? false : true>;
 type _U2 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["utilTitle"]> ? false : true>;
 type _U3 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["utilDebug"]> ? false : true>;
+type _U4 = Assert<
+  Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["utilMigrate"]> ? false : true
+>;
 type _T12 = Assert<Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["audit"]> ? false : true>;
 type _T13 = Assert<
   Elysia extends ReturnType<(typeof ROUTE_FACTORIES)["treeConfig"]> ? false : true

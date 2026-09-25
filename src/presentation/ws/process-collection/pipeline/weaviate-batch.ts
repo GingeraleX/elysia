@@ -3,7 +3,7 @@
  * A rejected request counts as zero: the `done` frame must not report the
  * attempted count as stored, or a total failure looks like a success.
  */
-import { plog } from "../../../../shared/pipeline-logger";
+import { plog, logError } from "../../../../shared/pipeline-logger";
 import { countAcceptedObjects, type WeaviateBatchObject } from "../frames";
 
 export async function persistWeaviateBatch(
@@ -19,9 +19,7 @@ export async function persistWeaviateBatch(
     });
     if (!res.ok) {
       const errText = await res.text();
-      console.error(
-        `[WS process_collection] Weaviate batch insert error ${res.status}: ${errText}`,
-      );
+      logError(`[WS process_collection] Weaviate batch insert error ${res.status}: ${errText}`);
       plog(
         "WEAVIATE_INSERT_ERROR",
         { class: collectionName, status: res.status, error: errText.slice(0, 200) },
@@ -32,7 +30,7 @@ export async function persistWeaviateBatch(
 
     return countAcceptedObjects(await res.json(), batch.length);
   } catch (err) {
-    console.error("[WS process_collection] Batch insert failed:", (err as Error).message);
+    logError("[WS process_collection] Batch insert failed:", (err as Error).message);
     plog(
       "WEAVIATE_INSERT_ERROR",
       { class: collectionName, error: (err as Error).message },

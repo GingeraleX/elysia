@@ -12,7 +12,7 @@
  */
 import type { ClientPort } from "../route-deps";
 import type { EmbeddedObject } from "../../../application/embeddings/types";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logError } from "../../../shared/pipeline-logger";
 
 /** The slice of GET /v1/schema this route reads: class name and index type. */
 interface SchemaResponse {
@@ -27,9 +27,9 @@ export async function assertWeaviateReachable(weaviateUrl: string): Promise<void
     logInfo(`   ✅ Weaviate is responsive`);
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
-    console.error(`❌ Failed to connect to Weaviate`);
-    console.error(`   URL: ${weaviateUrl}`);
-    console.error(`   Error: ${errorMsg}`);
+    logError(`❌ Failed to connect to Weaviate`);
+    logError(`   URL: ${weaviateUrl}`);
+    logError(`   Error: ${errorMsg}`);
 
     throw new Error(
       `Cannot connect to Weaviate at ${weaviateUrl}. Please ensure:\n` +
@@ -130,9 +130,9 @@ export async function ensureCollection(
       }
 
       // Other errors should be thrown
-      console.error(`❌ Failed to create Weaviate collection:`);
-      console.error(`   URL: ${weaviateUrl}`);
-      console.error(`   Error: ${errorMsg}`);
+      logError(`❌ Failed to create Weaviate collection:`);
+      logError(`   URL: ${weaviateUrl}`);
+      logError(`   Error: ${errorMsg}`);
 
       throw new Error(`Failed to create Weaviate collection: ${errorMsg}`, {
         cause: error,
@@ -192,24 +192,24 @@ export async function insertEmbeddings(
             );
           } else {
             failureCount++;
-            console.error(
+            logError(
               `      ❌ Object ${index + 1}/${embeddedObjects.length}: ${result.result?.errors?.[0] || "Unknown error"}`,
             );
           }
         });
       } else {
         failureCount = embeddedObjects.length;
-        console.error(`   ❌ Unexpected batch response format`);
+        logError(`   ❌ Unexpected batch response format`);
       }
     } else {
       const errorData = await response.text();
       failureCount = embeddedObjects.length;
-      console.error(`   ❌ Batch REST API error: ${response.status}`);
-      console.error(`      Error: ${errorData}`);
+      logError(`   ❌ Batch REST API error: ${response.status}`);
+      logError(`      Error: ${errorData}`);
     }
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
-    console.error(`   ❌ Batch insertion failed: ${errorMsg}`);
+    logError(`   ❌ Batch insertion failed: ${errorMsg}`);
     failureCount = embeddedObjects.length;
   }
 

@@ -4,7 +4,7 @@
  */
 
 import type { EmbeddedObject, EmbeddingRetryOptions, ModelProvider } from "./types";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logError } from "../../shared/pipeline-logger";
 
 export class BatchProcessor {
   constructor(
@@ -39,7 +39,7 @@ export class BatchProcessor {
         result.push(...slice);
         logInfo(`✓ Batch processed: ${slice.length} objects`);
       } catch (error) {
-        console.error(`❌ Batch failed after retries: ${error}`);
+        logError(`❌ Batch failed after retries: ${error}`);
         throw error;
       }
     }

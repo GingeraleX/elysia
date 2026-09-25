@@ -1,5 +1,5 @@
-import { getMaxOutputTokens } from "../../../domain/inference/model-registry";
-import { plog, fmtBytes } from "../../../shared/pipeline-logger";
+import { getMaxOutputTokens, LOCAL_SLOTS } from "../../../domain/inference/model-registry";
+import { plog, fmtBytes, logWarn, logError } from "../../../shared/pipeline-logger";
 import {
   CHUNK_TIMEOUT_MS,
   EXTRACT_TIMEOUT_MS,
@@ -12,7 +12,7 @@ import { extractPdfText } from "./pdf-text";
 import type { ExtractedRecord } from "../../../domain/ingestion/record";
 import { errorMessage, parseCompletion, recordsFromBody } from "../../../domain/ingestion/response";
 import type { StackRoute } from "./routing";
-import { checkSlotHealth } from "./connection";
+import { probeLocalEndpoint } from "./connection";
 
 /**
  * The vision branch of the local extractor: images, and PDFs that reached it.
@@ -47,49 +47,51 @@ export async function extractVision(input: VisionPathInput): Promise<ExtractedRe
 
   if (isPdf) {
     // Redirect to text fallback — vision model can't process raw PDF bytes.
-    console.warn(
+    logWarn(
       `[IngestionEngine][Local] PDF reached vision path (pdftoppm unavailable?) — using text fallback: ${filename}`,
     );
     return extractPdfText(payload, filename, context, textModel, settings);
   }
 
-  // ── OCR slot health check — skip vision if :8083 is down ──────────────
+  // ── OCR slot health check — skip vision if the slot is down ───────────
   // ResourcePlanner may have unloaded the OCR slot to free VRAM.
   // Fall back to Flash text extraction (lossy but better than a silent failure).
-  if (!isBigBrain) {
-    const ocrHealthy = await checkSlotHealth(8083, settings);
-    if (!ocrHealthy) {
-      console.warn(
-        `[IngestionEngine][Local] OCR slot :8083 unreachable — falling back to text extraction for ${filename}`,
-      );
-      // Convert image to a text description request via the text model (flash/brain)
-      const fallbackPayload = {
-        model: textModel,
-        messages: [
-          { role: "system", content: buildExtractionPrompt(context) },
-          {
-            role: "user",
-            content: `/no_think\nFile: ${filename}\n\n[Image content — OCR slot unavailable. Extract what you can from the filename and context.]`,
-          },
-        ],
-        temperature: 0.1,
-        max_tokens: getMaxOutputTokens(textModel, "ingestion", 8192, inputByteHint),
-      };
-      try {
-        const fallbackOutcome = await postChat({
-          url: routerUrl,
-          payload: fallbackPayload,
-          timeoutMs: CHUNK_TIMEOUT_MS,
-          settings,
-        });
-        if (fallbackOutcome.kind === "ok") {
-          return recordsFromBody(fallbackOutcome.body, filename);
-        }
-      } catch {
-        // Both OCR and fallback failed — return empty
+  //
+  // Only a router has slots to be down. A single-model server has none: it IS
+  // the reader, and gating on a slot it never opened used to send every image
+  // down the lossy text path.
+  const health = await probeLocalEndpoint(settings);
+  if (!isBigBrain && health.isRouter && health.slots.ocr === false) {
+    logWarn(
+      `[IngestionEngine][Local] OCR slot :${LOCAL_SLOTS.ocr} unreachable — falling back to text extraction for ${filename}`,
+    );
+    // Convert image to a text description request via the text model (flash/brain)
+    const fallbackPayload = {
+      model: textModel,
+      messages: [
+        { role: "system", content: buildExtractionPrompt(context) },
+        {
+          role: "user",
+          content: `/no_think\nFile: ${filename}\n\n[Image content — OCR slot unavailable. Extract what you can from the filename and context.]`,
+        },
+      ],
+      temperature: 0.1,
+      max_tokens: getMaxOutputTokens(textModel, "ingestion", 8192, inputByteHint),
+    };
+    try {
+      const fallbackOutcome = await postChat({
+        url: routerUrl,
+        payload: fallbackPayload,
+        timeoutMs: CHUNK_TIMEOUT_MS,
+        settings,
+      });
+      if (fallbackOutcome.kind === "ok") {
+        return recordsFromBody(fallbackOutcome.body, filename);
       }
-      return [];
+    } catch {
+      // Both OCR and fallback failed — return empty
     }
+    return [];
   }
 
   const dataUri = `data:${mimeType};base64,${payload}`;
@@ -138,7 +140,7 @@ export async function extractVision(input: VisionPathInput): Promise<ExtractedRe
       settings,
     });
     if (outcome.kind !== "ok") {
-      console.error(
+      logError(
         `[IngestionEngine][Local] Vision extraction HTTP ${outcome.status} from ${visionUrl}: ${outcome.text}`,
       );
       plog(
@@ -158,18 +160,18 @@ export async function extractVision(input: VisionPathInput): Promise<ExtractedRe
     const { records, choice } = parsed;
     const finishReasonV = choice.finishReason;
     if (choice.usedReasoning) {
-      console.warn(
+      logWarn(
         `[IngestionEngine][Local] Vision: content empty — checking reasoning_content (${filename})`,
       );
     }
     if (finishReasonV === "length") {
-      console.warn(
+      logWarn(
         `[IngestionEngine][Local] Vision finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(visionModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`,
       );
     }
     if (records.length === 0 && choice.text.trim()) {
       const preview = choice.text.slice(0, 200).replace(/\n/g, "\\n");
-      console.warn(
+      logWarn(
         `[IngestionEngine][Local] Vision 0 records from ${filename}. finish_reason="${finishReasonV}" model="${visionModel}" rawLen=${choice.rawContent.length} strippedLen=${parsed.strippedLength} preview="${preview}"`,
       );
       plog(
@@ -204,11 +206,13 @@ export async function extractVision(input: VisionPathInput): Promise<ExtractedRe
       url: visionUrl,
       stackMode,
       model: visionModel,
-      slotHint: isBigBrain ? "Big Brain (8081)" : "OCR slot :8083",
+      slotHint: isBigBrain ? `Big Brain (${LOCAL_SLOTS.brain})` : `OCR slot :${LOCAL_SLOTS.ocr}`,
       timeoutLead: "Vision model timed out",
+      endpoint: route.endpoint,
+      isRouter: health.isRouter,
     });
     if (transport) throw transport;
-    console.error(`[IngestionEngine][Local] Vision ${filename}: ${errorMessage(e)}`);
+    logError(`[IngestionEngine][Local] Vision ${filename}: ${errorMessage(e)}`);
     return [];
   }
 }

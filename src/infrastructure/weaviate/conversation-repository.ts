@@ -1,10 +1,19 @@
-import { Filters } from "weaviate-client";
+import { Filters, Sorting } from "weaviate-client";
 import type { FilterValue, WeaviateField } from "weaviate-client";
-import { asIsoString, asNumber, asRow, asString } from "./graphql-result";
+import type { ConversationPageRequest, ConversationSummary } from "@enviria/contracts";
+import { asIsoString, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
-import type { ConversationRow, Turn } from "./service";
+import type { ConversationRow } from "./service";
+import { parseTurns } from "./turn";
+import type { Turn } from "./turn";
 import type { WeaviateQueryPort } from "./tenant-repository";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn } from "../../shared/pipeline-logger";
+
+/** One page of the sidebar's list, and how many rows the whole history holds. */
+export interface ConversationListPage {
+  trees: Record<string, ConversationSummary>;
+  total: number;
+}
 
 const SHOWCASE_FIXTURE_USER_ID =
   process.env.SHOWCASE_SEED_USER_ID?.trim() || "7b41d9c2f0a84e63b5d1c8a2e9f47036";
@@ -19,48 +28,6 @@ function isGuestIdentity(userId: string): boolean {
 
 /** Rows as the v3 collection API returns them: fields are read through coercions. */
 type Row = Record<string, WeaviateField>;
-
-/**
- * The typed fields of a stored turn. Kept local to this module: service.ts has its
- * own copy for its remaining GraphQL read, and the two converge when that read
- * moves here.
- */
-function toTurnFields(row: GraphQLRow): Turn {
-  return {
-    query_id: asString(row, "query_id"),
-    role: asString(row, "role"),
-    type: asString(row, "type"),
-    content: asString(row, "content"),
-    text: asString(row, "text"),
-    timestamp: asString(row, "timestamp"),
-    duration_ms: asNumber(row, "duration_ms"),
-    base_model: asString(row, "base_model"),
-    complex_model: asString(row, "complex_model"),
-    tool: asString(row, "tool"),
-    reasoning: asString(row, "reasoning"),
-    collections: row["collections"],
-  };
-}
-
-/**
- * The transcript round-trip.
- *
- * tree_data is a text property holding JSON. Each row is spread before the typed
- * fields are written back, so a turn field this build does not know survives the
- * round-trip instead of being narrowed away by the interface.
- */
-function parseTurns(raw: unknown): Turn[] {
-  let parsed: unknown = raw;
-  if (typeof raw === "string") {
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter(asRow).map((row) => ({ ...row, ...toTurnFields(row) }));
-}
 
 function toConversationRow(properties: GraphQLRow): ConversationRow {
   return {
@@ -92,39 +59,53 @@ export class ConversationRepository {
   async getSavedTrees(
     userId: string,
     tenantId: string,
-  ): Promise<Record<string, { title: string; last_update_time: string }>> {
-    const trees = await this.readSavedTrees(userId, tenantId);
+    page: ConversationPageRequest,
+  ): Promise<ConversationListPage> {
+    const first = await this.readSavedTrees(userId, tenantId, page);
 
     // A visitor lands here with nothing of their own. Copy the nightly demo in
     // rather than leaving the sidebar empty, and read the list back so the
-    // copies are returned by this same call.
-    if (Object.keys(trees).length > 0 || !isGuestIdentity(userId)) return trees;
+    // copies are returned by this same call. Only the first page seeds: a
+    // later page of an empty history is the end of the list, not a new visitor.
+    if (first.total > 0 || page.offset > 0 || !isGuestIdentity(userId)) return first;
 
     const seeded = await this.seedShowcaseForGuest(userId, tenantId).catch((err) => {
-      console.warn(
+      logWarn(
         "[showcase] seeding failed — guest sees an empty list:",
         err instanceof Error ? err.message : err,
       );
       return false;
     });
-    return seeded ? this.readSavedTrees(userId, tenantId) : trees;
+    return seeded ? this.readSavedTrees(userId, tenantId, page) : first;
   }
 
   private async readSavedTrees(
     userId: string,
     tenantId: string,
-  ): Promise<Record<string, { title: string; last_update_time: string }>> {
+    page: ConversationPageRequest,
+  ): Promise<ConversationListPage> {
     return this.port.retry(async () => {
       const collection = (await this.port.v3()).collections.get<Row>("Conversation");
+      const filters = Filters.and(
+        collection.filter.byProperty("user_id").equal(userId),
+        collection.filter.byProperty("tenant_id").equal(tenantId),
+      );
       const { objects } = await collection.query.fetchObjects({
-        filters: Filters.and(
-          collection.filter.byProperty("user_id").equal(userId),
-          collection.filter.byProperty("tenant_id").equal(tenantId),
-        ),
+        filters,
+        limit: page.limit,
+        offset: page.offset,
+        // Newest first, with the id breaking a tie. Without an order the shard
+        // picks the page, so a save — which replaces the row under a new object
+        // id — moved a conversation out of the page it had been on, and the
+        // reader saw a rename as a deletion.
+        sort: new Sorting<Row>().byProperty("last_update_time", false).byProperty("uuid", true),
         returnProperties: ["uuid", "title", "last_update_time"],
       });
+      // The whole history, not this page of it: the reader is told how much is
+      // left, so a list that ends early always says so.
+      const { totalCount } = await collection.aggregate.overAll({ filters });
 
-      const trees: Record<string, { title: string; last_update_time: string }> = {};
+      const trees: Record<string, ConversationSummary> = {};
       for (const { properties } of objects) {
         const conversationId = asString(properties, "uuid");
         if (!conversationId) continue;
@@ -133,7 +114,7 @@ export class ConversationRepository {
           last_update_time: asIsoString(properties, "last_update_time") || new Date().toISOString(),
         };
       }
-      return trees;
+      return { trees, total: totalCount };
     });
   }
 
@@ -338,15 +319,6 @@ export class ConversationRepository {
     });
   }
 
-  /**
-   * Load a conversation transcript by conversation id alone.
-   *
-   * A conversation can be rated from a second identity — a guest asks, then
-   * signs in in the same browser and votes — but the transcript is stored under
-   * the identity that asked. Matching on the uuid (unique, generated by the
-   * client) recovers the turns in that case.
-   */
-
   async saveTree(
     conversationId: string,
     userId: string,
@@ -415,6 +387,43 @@ export class ConversationRepository {
       if (row) {
         await collection.data.deleteById(row.uuid);
       }
+    });
+  }
+
+  /**
+   * Delete every conversation one reader holds in one tenant — what removing
+   * a member owes their transcripts. One filtered delete rather than a page
+   * of ids, so a member with more conversations than a page holds is still
+   * fully removed.
+   */
+  async deleteConversationsForUser(userId: string, tenantId: string): Promise<void> {
+    const collection = (await this.port.v3()).collections.get<Row>("Conversation");
+    await collection.data.deleteMany(
+      Filters.and(
+        collection.filter.byProperty("user_id").equal(userId),
+        collection.filter.byProperty("tenant_id").equal(tenantId),
+      ),
+    );
+  }
+
+  /**
+   * Whether a conversation is still stored, under any reader.
+   *
+   * By id alone, and returning no transcript: a vote can be filed under a
+   * second identity — a guest asks, then signs in in the same browser and rates
+   * — so a re-run has to ask whether the conversation it is about still exists
+   * without knowing who asked it. The caller has already checked that the vote
+   * belongs to its tenant; this only answers whether there is anything left.
+   */
+  async conversationExists(conversationId: string): Promise<boolean> {
+    return this.port.retry(async () => {
+      const collection = (await this.port.v3()).collections.get<Row>("Conversation");
+      const { objects } = await collection.query.fetchObjects({
+        filters: collection.filter.byProperty("uuid").equal(conversationId),
+        limit: 1,
+        returnProperties: ["uuid"],
+      });
+      return objects.length > 0;
     });
   }
 

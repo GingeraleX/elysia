@@ -193,6 +193,30 @@ describe("buildBatchObjects", () => {
     expect(defined(object).properties.raw_details).toBe('{"a":1}');
     expect(defined(object).vector).toEqual([5, 6, 7]);
   });
+
+  it("gives every record its own uuid, so a chunk can point back at it", () => {
+    const objects = buildBatchObjects([record({}), record({})], {
+      collectionName: "Invoices",
+      vectors,
+      tenantId: "tenant-1",
+    });
+
+    const ids = objects.map((object) => defined(object).id);
+    expect(ids[0]).toBeTruthy();
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it("gives every record a uuid the database will accept", () => {
+    const [object] = buildBatchObjects([record({})], {
+      collectionName: "Invoices",
+      vectors,
+      tenantId: "tenant-1",
+    });
+
+    expect(defined(object).id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+  });
 });
 
 describe("mergeCollectionMetadata", () => {

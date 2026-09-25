@@ -1,10 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createBase } from "../../src/app/base";
-import {
-  createSystemConfigRoutes,
-  createSystemConfigStore,
-  type SystemConfig,
-} from "../../src/presentation/routes/system-config";
+import { afterEach, beforeEach, beforeAll, afterAll, describe, expect, it, mock } from "bun:test";
+import { SignJWT } from "jose";
+import { createBase, type DecoratedApp } from "../../src/app/base";
+import type { SystemConfig } from "../../src/presentation/routes/system-config";
+import type { ScopeTenantPort } from "../../src/application/tenancy/caller-scope";
 import type { ConfigStore } from "../../src/shared/config-store";
 
 /**
@@ -20,10 +18,26 @@ import type { ConfigStore } from "../../src/shared/config-store";
  *
  * Each test gets its own store. The route module used to be the store, so a
  * PATCH here changed what every later test in the process read.
+ *
+ * The sections are owner-only, so every request here carries an owner's token
+ * and the user row behind it. The gate itself is asserted in
+ * `route-isolation.test.ts`; this file is about what the report says.
  */
 
 const SECRET = "system-config-test-secret-at-least-32-x";
 const STALE_URL = "stale.example:50999";
+const OWNER = { id: "owner", role: "OWNER", status: "APPROVED", tenantId: null };
+
+// The scope guard reads the user row through the repository, which reads prisma.
+void mock.module("../../src/infrastructure/persistence/prisma", () => ({
+  default: { user: { findUnique: async () => OWNER } },
+}));
+
+/** The two lookups scoping needs; neither endpoint report depends on them. */
+const SCOPE_PORT: ScopeTenantPort = {
+  getUserTenants: async () => [],
+  getShowcaseTenantId: async () => "tenant-showcase",
+};
 
 interface GrpcReport {
   grpcUrl?: string;
@@ -32,30 +46,60 @@ interface GrpcReport {
 }
 
 // No return annotation: the factory hands back a chained Elysia whose type cannot be
-// re-annotated as `DecoratedApp` (two nominal instances of the same name), so both
-// sides are left to infer from the same module instance.
+// re-annotated as `DecoratedApp` (two nominal instances of the same name), so the
+// factory's return is dropped and the base it was mounted on drives the requests.
 /** The store this test owns; recreated before each case. */
-let store: ConfigStore<SystemConfig> = createSystemConfigStore();
+let store: ConfigStore<SystemConfig>;
+let createStore: () => ConfigStore<SystemConfig>;
+let mountRoutes: (
+  app: DecoratedApp,
+  port: ScopeTenantPort,
+  store?: ConfigStore<SystemConfig>,
+) => unknown;
+let owner: Record<string, string>;
 
-const mount = (given: ConfigStore<SystemConfig> = store) =>
-  createSystemConfigRoutes(createBase(SECRET), given);
+const mount = (given: ConfigStore<SystemConfig> = store) => {
+  const app = createBase(SECRET);
+  mountRoutes(app, SCOPE_PORT, given);
+  return app;
+};
 
 const get = async (path: string): Promise<Response> =>
-  mount().handle(new Request(`http://test.local${path}`, { method: "GET" }));
+  mount().handle(new Request(`http://test.local${path}`, { method: "GET", headers: owner }));
 
 const patch = async (path: string, body: unknown): Promise<Response> =>
   mount().handle(
     new Request(`http://test.local${path}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...owner },
       body: JSON.stringify(body),
     }),
   );
 
 const saved = { ...process.env };
+const originalSecret = process.env.JWT_SECRET;
+
+beforeAll(async () => {
+  process.env.JWT_SECRET = SECRET;
+  const routes = await import("../../src/presentation/routes/system-config");
+  mountRoutes = routes.createSystemConfigRoutes;
+  createStore = routes.createSystemConfigStore;
+  store = createStore();
+  const token = await new SignJWT({ userId: OWNER.id, email: "owner@example.test", role: "OWNER" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(new TextEncoder().encode(SECRET));
+  owner = { authorization: `Bearer ${token}` };
+});
+
+afterAll(() => {
+  process.env.JWT_SECRET = originalSecret;
+  mock.restore();
+});
 
 beforeEach(() => {
-  store = createSystemConfigStore();
+  store = createStore();
   process.env.WEAVIATE_URL = "http://weaviate.internal:8080";
   process.env.WEAVIATE_GRPC_HOST = "grpc.internal";
   process.env.WEAVIATE_GRPC_PORT = "50061";
@@ -138,8 +182,8 @@ describe("the config store", () => {
 
     // A second store starts from the seed: the write did not escape the route
     // module into every other caller in the process.
-    const other = await mount(createSystemConfigStore()).handle(
-      new Request("http://test.local/system/config/weaviate", { method: "GET" }),
+    const other = await mount(createStore()).handle(
+      new Request("http://test.local/system/config/weaviate", { method: "GET", headers: owner }),
     );
     const there = (await other.json()) as { config: { url?: string } };
     expect(there.config.url).not.toBe("http://patched.example:9999");

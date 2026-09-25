@@ -51,7 +51,7 @@ export const visualizeTool: ToolHandler = async ({
       });
       for (const item of items) envRecords.push(item as EnvRecord);
       if (items.length > 0) {
-        const chart = tryBuildBarChart(items, colName, query);
+        const chart = tryBuildBarChart(items, colName, query, wsMsg);
         if (chart) {
           send({
             type: "result",

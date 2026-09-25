@@ -26,6 +26,7 @@ interface NodeOverrides {
   is_branch?: boolean;
   is_root?: boolean;
   id?: string;
+  rule?: unknown;
 }
 
 const node = (over: NodeOverrides = {}) => ({
@@ -35,6 +36,7 @@ const node = (over: NodeOverrides = {}) => ({
   instruction: over.instruction ?? null,
   is_branch: over.is_branch ?? false,
   is_root: over.is_root ?? false,
+  ...(over.rule === undefined ? {} : { rule: over.rule }),
 });
 
 /** root → answer. The smallest graph that should be accepted. */
@@ -87,9 +89,82 @@ describe("parsePresetGraph — accepted shapes", () => {
     expect(result.issues).toEqual([]);
   });
 
+  it("accepts a node that carries a rule and keeps the rule as written", () => {
+    const result = parsePresetGraph({
+      nodes: {
+        root: node({ name: "Root", is_branch: true, is_root: true }),
+        a: node({
+          name: "A",
+          rule: { predicate: { kind: "query_contains", value: "budget" }, inputs: { limit: 5 } },
+        }),
+      },
+      edges: [["root", "a"]],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(defined(result.graph.nodes.a).rule).toEqual({
+      predicate: { kind: "query_contains", value: "budget" },
+      inputs: { limit: 5 },
+    });
+  });
+
+  it("accepts a rule that declares no inputs at all", () => {
+    const result = parsePresetGraph({
+      nodes: {
+        root: node({ name: "Root", is_branch: true, is_root: true }),
+        a: node({ name: "A", rule: { predicate: { kind: "always" } } }),
+      },
+      edges: [["root", "a"]],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(defined(result.graph.nodes.a).rule).toEqual({ predicate: { kind: "always" } });
+  });
+
+  it("leaves a node without a rule without one", () => {
+    const result = parsePresetGraph(validGraph());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(defined(result.graph.nodes.a).rule).toBeUndefined();
+  });
+
   it("validatePresetGraph reports the same verdict as parsePresetGraph", () => {
     expect(validatePresetGraph(validGraph()).ok).toBe(true);
     expect(validatePresetGraph(null).ok).toBe(false);
+  });
+});
+
+describe("the options of a graph", () => {
+  it("carries the switch into the graph", () => {
+    // The option is part of the stored graph, so it travels with it: a preset
+    // that says "no summary" has to still say it when the turn runs.
+    const result = parsePresetGraph({ ...validGraph(), options: { summarise: false } });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.graph.options?.summarise).toBe(false);
+  });
+
+  it("says nothing when the graph says nothing", () => {
+    const result = parsePresetGraph(validGraph());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.graph.options).toBeUndefined();
+  });
+
+  it("refuses a switch it cannot read", () => {
+    // A switch that says "yes" in a language the runtime does not understand
+    // would be read as whatever the reader felt like, so the whole graph is
+    // refused rather than run with a guess.
+    const result = parsePresetGraph({ ...validGraph(), options: { summarise: "no" } });
+    expect(codeOf(result)).toBe("invalid_option");
+  });
+
+  it("ignores an option it does not know", () => {
+    // A preset saved by a newer version must still run here.
+    const result = parsePresetGraph({ ...validGraph(), options: { teleport: true } });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.graph.options).toBeUndefined();
   });
 });
 
@@ -143,6 +218,43 @@ describe("parsePresetGraph — rejected shapes", () => {
     const two = validGraph();
     two.nodes.a = { ...two.nodes.a, is_root: true };
     expect(codeOf(parsePresetGraph(two))).toBe("root_count");
+  });
+
+  it("rejects a rule that names a predicate this runtime does not know", () => {
+    const unknownKind = validGraph();
+    unknownKind.nodes.a = { ...unknownKind.nodes.a, rule: { predicate: { kind: "vibes" } } };
+    expect(codeOf(parsePresetGraph(unknownKind))).toBe("invalid_rule");
+
+    // A known kind with its own field missing or of the wrong type is as
+    // unusable as an unknown kind: the runtime cannot hold it either.
+    const missingValue = validGraph();
+    missingValue.nodes.a = {
+      ...missingValue.nodes.a,
+      rule: { predicate: { kind: "query_contains" } },
+    };
+    expect(codeOf(parsePresetGraph(missingValue))).toBe("invalid_rule");
+
+    const wrongValueType = validGraph();
+    wrongValueType.nodes.a = {
+      ...wrongValueType.nodes.a,
+      rule: { predicate: { kind: "query_contains", value: 7 } },
+    };
+    expect(codeOf(parsePresetGraph(wrongValueType))).toBe("invalid_rule");
+  });
+
+  it("rejects a rule whose inputs are not a map of named values", () => {
+    const notAMap = validGraph();
+    notAMap.nodes.a = {
+      ...notAMap.nodes.a,
+      rule: { predicate: { kind: "always" }, inputs: "limit=5" },
+    };
+    expect(codeOf(parsePresetGraph(notAMap))).toBe("invalid_rule");
+  });
+
+  it("rejects a node whose rule is not an object at all", () => {
+    const notARule = validGraph();
+    notARule.nodes.a = { ...notARule.nodes.a, rule: "always" };
+    expect(codeOf(parsePresetGraph(notARule))).toBe("invalid_rule");
   });
 
   it("rejects an edge whose endpoint does not exist", () => {

@@ -110,7 +110,7 @@ export const CONFIG_SCHEMA_SECTIONS: readonly ConfigSchemaSection[] = [
   {
     name: "vectorStore",
     description: "Vector store configuration",
-    keys: ["type", "batchSize", "indexType", "enableHybridSearch", "enableReranking"],
+    keys: ["type", "batchSize", "indexType"],
   },
   {
     name: "cache",

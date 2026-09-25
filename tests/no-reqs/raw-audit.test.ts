@@ -6,19 +6,24 @@
  * assertable without Postgres, Weaviate or a model.
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, setSystemTime } from "bun:test";
+import { RAW_AUDIT_TTL_BOUNDS, RAW_AUDIT_TTL_DEFAULT_MINUTES } from "@enviria/contracts";
 import {
   authorizeRawAudit,
   redactSecrets,
-  recordRawAudit,
-  getRawAudit,
+  redactValue,
+  recordRawCall,
+  getRawAuditRecord,
+  purgeRawAuditForConversation,
   rawAuditStats,
   resetRawAuditBuffer,
+  resolveRawAuditTtlMs,
   RAW_AUDIT_MAX_ENTRIES,
   RAW_AUDIT_TTL_MS,
+  type RawAuditScope,
   type RawAuditViewer,
-  type RawAuditInput,
 } from "../../src/application/chat/raw-audit";
+import type { RawCall } from "../../src/domain/trace";
 
 const approved = (over: Partial<RawAuditViewer> = {}): RawAuditViewer => ({
   userId: "u-1",
@@ -28,18 +33,24 @@ const approved = (over: Partial<RawAuditViewer> = {}): RawAuditViewer => ({
   ...over,
 });
 
-const record = (over: Partial<RawAuditInput> = {}): RawAuditInput => ({
+const scope = (over: Partial<RawAuditScope> = {}): RawAuditScope => ({
   tenantId: "tenant-a",
   userId: "u-1",
   conversationId: "conv-1",
   queryId: "q-1",
-  tool: "query",
-  provider: "local",
+  ...over,
+});
+
+const call = (over: Partial<RawCall> = {}): RawCall => ({
+  id: "answer-1",
+  kind: "answer",
   model: "test-model",
-  prompt: "system prompt",
-  response: "the answer",
-  contextRecords: 3,
-  contextChars: 120,
+  provider: "local",
+  url: "http://localhost:8081/v1/chat/completions",
+  request: { model: "test-model", messages: [{ role: "user", content: "hi" }] },
+  response: { text: "the answer" },
+  started_at: 1_000,
+  duration_ms: 12,
   ...over,
 });
 
@@ -182,46 +193,182 @@ describe("redactSecrets", () => {
   });
 });
 
+describe("redactValue — the JSON a call carries", () => {
+  it("redacts a secret nested in an object", () => {
+    const redacted = redactValue({
+      messages: [{ content: "use key sk-livesecret1234567" }],
+    }) as { messages: { content: string }[] };
+    expect(redacted.messages[0]?.content).not.toContain("sk-livesecret1234567");
+  });
+
+  it("redacts a secret nested in an array", () => {
+    const redacted = redactValue(["sk-livesecret1234567"]) as string[];
+    expect(redacted[0]).not.toContain("sk-livesecret1234567");
+  });
+
+  it("leaves numbers and booleans alone", () => {
+    expect(redactValue({ max_tokens: 40, stream: true })).toEqual({ max_tokens: 40, stream: true });
+  });
+});
+
+describe("resolveRawAuditTtlMs — the tenant's configured retention", () => {
+  it("falls back to the default when nothing is configured", () => {
+    expect(resolveRawAuditTtlMs(undefined)).toBe(RAW_AUDIT_TTL_MS);
+    expect(RAW_AUDIT_TTL_MS).toBe(RAW_AUDIT_TTL_DEFAULT_MINUTES * 60 * 1000);
+  });
+
+  it("honours a value inside the contract's bounds", () => {
+    expect(resolveRawAuditTtlMs(RAW_AUDIT_TTL_BOUNDS.minimum)).toBe(60 * 1000);
+    expect(resolveRawAuditTtlMs(60)).toBe(60 * 60 * 1000);
+    expect(resolveRawAuditTtlMs(RAW_AUDIT_TTL_BOUNDS.maximum)).toBe(24 * 60 * 60 * 1000);
+  });
+
+  it("refuses junk from the untyped settings blob instead of honouring it", () => {
+    // A zero would expire every turn instantly; a negative or huge number would
+    // do the opposite. The stored blob is JSON, so all of these can arrive.
+    for (const value of [0, -5, NaN, Infinity, RAW_AUDIT_TTL_BOUNDS.maximum + 1, "30", null, {}]) {
+      expect({ value, ms: resolveRawAuditTtlMs(value) }).toEqual({ value, ms: RAW_AUDIT_TTL_MS });
+    }
+  });
+});
+
 describe("raw audit buffer", () => {
   beforeEach(() => resetRawAuditBuffer());
 
-  it("round-trips a turn and redacts it at store time", () => {
-    recordRawAudit(
-      record({ prompt: "use key sk-livesecret1234567", response: "done sk-livesecret1234567" }),
+  it("keeps the calls of a turn in the order they were made", () => {
+    recordRawCall(scope(), call({ id: "route-1", kind: "route" }));
+    recordRawCall(scope(), call({ id: "answer-1", kind: "answer" }));
+    const stored = getRawAuditRecord("tenant-a", "q-1");
+    expect(stored?.calls.map((entry) => entry.id)).toEqual(["route-1", "answer-1"]);
+  });
+
+  it("redacts a call at store time", () => {
+    recordRawCall(
+      scope(),
+      call({
+        request: { messages: [{ content: "use key sk-livesecret1234567" }] },
+        response: { text: "done sk-livesecret1234567" },
+      }),
     );
-    const stored = getRawAudit("tenant-a", "q-1");
-    expect(stored).not.toBeNull();
-    expect(stored?.prompt).not.toContain("sk-livesecret1234567");
-    expect(stored?.response).not.toContain("sk-livesecret1234567");
-    expect(stored?.tool).toBe("query");
-    expect(stored?.contextRecords).toBe(3);
+    const stored = getRawAuditRecord("tenant-a", "q-1");
+    const request = stored?.calls[0]?.request as { messages: { content: string }[] };
+    expect(request.messages[0]?.content).not.toContain("sk-livesecret1234567");
+    const response = stored?.calls[0]?.response as { text: string };
+    expect(response.text).not.toContain("sk-livesecret1234567");
+  });
+
+  it("replaces the first record of a call when the call completes", () => {
+    recordRawCall(scope(), call({ response: undefined }));
+    recordRawCall(scope(), call({ response: { text: "the answer" }, duration_ms: 900 }));
+    const stored = getRawAuditRecord("tenant-a", "q-1");
+    expect(stored?.calls).toHaveLength(1);
+    expect(stored?.calls[0]?.duration_ms).toBe(900);
+    expect(stored?.calls[0]?.response).toEqual({ text: "the answer" });
   });
 
   it("is tenant-scoped: another tenant reads nothing", () => {
-    recordRawAudit(record());
-    expect(getRawAudit("tenant-a", "q-1")).not.toBeNull();
-    expect(getRawAudit("tenant-b", "q-1")).toBeNull();
+    recordRawCall(scope(), call());
+    expect(getRawAuditRecord("tenant-a", "q-1")).not.toBeNull();
+    expect(getRawAuditRecord("tenant-b", "q-1")).toBeNull();
   });
 
   it("expires after the TTL", () => {
-    const now = 1_000_000;
-    recordRawAudit(record({ createdAt: now }));
-    expect(getRawAudit("tenant-a", "q-1", now + RAW_AUDIT_TTL_MS)).not.toBeNull();
-    expect(getRawAudit("tenant-a", "q-1", now + RAW_AUDIT_TTL_MS + 1)).toBeNull();
+    const now = new Date(1_000_000);
+    setSystemTime(now);
+    try {
+      recordRawCall(scope(), call());
+      expect(getRawAuditRecord("tenant-a", "q-1")).not.toBeNull();
+      setSystemTime(new Date(now.getTime() + RAW_AUDIT_TTL_MS + 1));
+      expect(getRawAuditRecord("tenant-a", "q-1")).toBeNull();
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it("expires a turn after the retention it was recorded with, not the default", () => {
+    const now = new Date(1_000_000);
+    setSystemTime(now);
+    try {
+      const twoMinutes = 2 * 60 * 1000;
+      recordRawCall(scope(), call(), twoMinutes);
+      setSystemTime(new Date(now.getTime() + twoMinutes - 1));
+      expect(getRawAuditRecord("tenant-a", "q-1")).not.toBeNull();
+      setSystemTime(new Date(now.getTime() + twoMinutes + 1));
+      expect(getRawAuditRecord("tenant-a", "q-1")).toBeNull();
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it("keeps the retention a turn started with when a later call carries another", () => {
+    // A settings change mid-turn must not extend or shorten what the reader was
+    // already promised: the streaming completion of a call re-records the turn.
+    const now = new Date(1_000_000);
+    setSystemTime(now);
+    try {
+      const twoMinutes = 2 * 60 * 1000;
+      recordRawCall(scope(), call({ response: undefined }), twoMinutes);
+      recordRawCall(scope(), call(), RAW_AUDIT_TTL_MS);
+      const stored = getRawAuditRecord("tenant-a", "q-1");
+      expect(stored?.ttlMs).toBe(twoMinutes);
+      setSystemTime(new Date(now.getTime() + twoMinutes + 1));
+      expect(getRawAuditRecord("tenant-a", "q-1")).toBeNull();
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it("sweeps each record against its own retention", () => {
+    const now = new Date(1_000_000);
+    setSystemTime(now);
+    try {
+      recordRawCall(scope({ queryId: "q-short" }), call(), 60 * 1000);
+      recordRawCall(scope({ queryId: "q-long" }), call(), 60 * 60 * 1000);
+      setSystemTime(new Date(now.getTime() + 2 * 60 * 1000));
+      // Recording a third turn runs the sweep: the short one is gone, the long
+      // one survives even though both are older than the short retention.
+      recordRawCall(scope({ queryId: "q-new" }), call());
+      expect(getRawAuditRecord("tenant-a", "q-short")).toBeNull();
+      expect(getRawAuditRecord("tenant-a", "q-long")).not.toBeNull();
+      expect(getRawAuditRecord("tenant-a", "q-new")).not.toBeNull();
+    } finally {
+      setSystemTime();
+    }
   });
 
   it("caps the buffer and evicts the oldest turn first", () => {
     for (let i = 0; i < RAW_AUDIT_MAX_ENTRIES + 5; i++) {
-      recordRawAudit(record({ queryId: `q-${i}` }));
+      recordRawCall(scope({ queryId: `q-${i}` }), call());
     }
     expect(rawAuditStats().size).toBe(RAW_AUDIT_MAX_ENTRIES);
-    expect(getRawAudit("tenant-a", "q-0")).toBeNull();
-    expect(getRawAudit("tenant-a", `q-${RAW_AUDIT_MAX_ENTRIES + 4}`)).not.toBeNull();
+    expect(getRawAuditRecord("tenant-a", "q-0")).toBeNull();
+    expect(getRawAuditRecord("tenant-a", `q-${RAW_AUDIT_MAX_ENTRIES + 4}`)).not.toBeNull();
   });
 
-  it("ignores an incomplete record instead of throwing", () => {
-    recordRawAudit(record({ tenantId: "" }));
-    recordRawAudit(record({ queryId: "" }));
+  it("ignores an incomplete scope instead of throwing", () => {
+    recordRawCall(scope({ tenantId: "" }), call());
+    recordRawCall(scope({ queryId: "" }), call());
     expect(rawAuditStats().size).toBe(0);
+  });
+
+  it("drops every buffered turn of a deleted conversation", () => {
+    // The buffer is in this process, so deleting the conversation in Weaviate
+    // does not touch it: without an explicit purge, the deleted conversation's
+    // prompt and answer stayed readable for the rest of the TTL.
+    recordRawCall(scope({ queryId: "q-1", conversationId: "conv-1" }), call());
+    recordRawCall(scope({ queryId: "q-2", conversationId: "conv-1" }), call());
+    recordRawCall(scope({ queryId: "q-3", conversationId: "conv-2" }), call());
+
+    expect(purgeRawAuditForConversation("conv-1")).toBe(2);
+    expect(getRawAuditRecord("tenant-a", "q-1")).toBeNull();
+    expect(getRawAuditRecord("tenant-a", "q-2")).toBeNull();
+    // Another conversation is not collateral damage.
+    expect(getRawAuditRecord("tenant-a", "q-3")).not.toBeNull();
+  });
+
+  it("purges nothing for an empty conversation id", () => {
+    recordRawCall(scope(), call());
+    expect(purgeRawAuditForConversation("")).toBe(0);
+    expect(rawAuditStats().size).toBe(1);
   });
 });

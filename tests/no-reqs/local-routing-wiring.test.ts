@@ -15,6 +15,7 @@ import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import * as routing from "../../src/application/ingestion/extract/routing";
 import { defined } from "../support/narrow";
+import { routerHealth } from "../support/local-endpoint-health";
 
 const ROUTER = "http://route.test:9999/v1/chat/completions";
 
@@ -34,7 +35,7 @@ afterEach(() => {
 
 describe("extractLocal routing", () => {
   it("fetches the route's model at the route's URL", async () => {
-    healthSpy = spyOn(connection, "checkSlotHealth").mockResolvedValue(true);
+    healthSpy = spyOn(connection, "probeLocalEndpoint").mockResolvedValue(routerHealth());
     const routeSpy = spyOn(routing, "resolveStackRoute").mockReturnValue({
       stackMode: "from-route",
       isBigBrain: false,
@@ -42,6 +43,7 @@ describe("extractLocal routing", () => {
       visionModel: "route-vision-model",
       routerUrl: ROUTER,
       visionUrl: "http://route.test:9998/v1/chat/completions",
+      endpoint: "http://route.test:9999/v1",
     });
     const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
     fetchSpy = spyOn(globalThis, "fetch");

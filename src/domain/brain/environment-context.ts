@@ -7,6 +7,8 @@
  * text, so a change to the context format lands here and nowhere else.
  */
 
+import { asText } from "../../shared/text";
+
 export interface EnvRecord {
   category?: string;
   content?: string;
@@ -51,6 +53,57 @@ export interface EnvRecord {
   doc_date?: string;
   doc_collection_name?: string;
   [key: string]: unknown;
+}
+
+/**
+ * The heading a retrieved record states for itself.
+ *
+ * Empty when the record names itself in no title field — the body is then the
+ * whole of it, and a title made of the body's first words would only repeat it.
+ */
+export function recordHeading(item: Record<string, unknown>): string {
+  return asText(
+    item.doc_title ??
+      item.title ??
+      item.name ??
+      item.subject ??
+      item.product_name ??
+      item.service_name ??
+      item.service ??
+      item.heading,
+  );
+}
+
+/**
+ * The display title of a retrieved record.
+ *
+ * One place, so the document card the chat shows, the source the turn trace
+ * records and the text a re-ranker scores all name the same thing.
+ */
+export function recordTitle(item: Record<string, unknown>): string {
+  return (
+    recordHeading(item) ||
+    asText(item.content).slice(0, 80) ||
+    asText(item.ELYSIA_SUMMARY).slice(0, 80) ||
+    "Document"
+  );
+}
+
+/**
+ * The body of a retrieved record: the text a reader would read.
+ *
+ * The same fields the document card shows, in the same order, so what a
+ * re-ranker scores is what the user is shown.
+ */
+export function recordContent(item: Record<string, unknown>): string {
+  return asText(
+    item.content ??
+      item.ELYSIA_SUMMARY ??
+      item.description ??
+      item.product_description ??
+      item.summary ??
+      item.body,
+  );
 }
 
 function parseRawDetails(

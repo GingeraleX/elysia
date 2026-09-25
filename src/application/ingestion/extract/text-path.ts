@@ -1,6 +1,10 @@
-import { getMaxOutputTokens, resolveLocalModel } from "../../../domain/inference/model-registry";
-import { plog } from "../../../shared/pipeline-logger";
-import { checkSlotHealth, csvToText, RouterConnectionError } from "./connection";
+import {
+  getMaxOutputTokens,
+  LOCAL_SLOTS,
+  resolveLocalModel,
+} from "../../../domain/inference/model-registry";
+import { plog, logWarn, logError } from "../../../shared/pipeline-logger";
+import { csvToText, probeLocalEndpoint, RouterConnectionError } from "./connection";
 import {
   CHUNK_TIMEOUT_MS,
   EXTRACT_TIMEOUT_MS,
@@ -82,51 +86,60 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
       { file: filename, reason: "content_too_short", len: textContent.trim().length },
       "warn",
     );
-    console.warn(
+    logWarn(
       `[IngestionEngine][Local] Skipping ${filename}: decoded text is too short (${textContent.trim().length} chars)`,
     );
     return [];
   }
 
-  // ── Brain mode: verify brain slot health before extraction ─────────
-  if (isBigBrain) {
-    const brainHealthy = await checkSlotHealth(8081, settings);
-    plog("BRAIN_SLOT_HEALTH", { port: 8081, healthy: brainHealthy, stackMode });
-    if (!brainHealthy) {
-      throw new RouterConnectionError({
-        detail: "Big Brain model is not ready on port 8081 — wait for it to finish loading.",
-        stackMode,
-      });
-    }
+  // ── Endpoint health ────────────────────────────────────────────────────
+  // The configured endpoint reports what it can serve. A multi-slot router
+  // names its slots, and those are gated on; a single-model server has no
+  // slots at all — being reachable IS the model being ready, and gating on a
+  // slot it never opened used to abort the run before a single model call.
+  const health = await probeLocalEndpoint(settings);
+  plog("ENDPOINT_HEALTH", {
+    endpoint: route.endpoint,
+    reachable: health.reachable,
+    isRouter: health.isRouter,
+    slots: health.slots,
+    stackMode,
+  });
+
+  // ── Brain mode: verify the brain slot before extraction ──────────────
+  if (isBigBrain && health.isRouter && health.slots.brain === false) {
+    throw new RouterConnectionError({
+      detail: `Big Brain model is not ready on port ${LOCAL_SLOTS.brain} — wait for it to finish loading.`,
+      stackMode,
+      endpoint: route.endpoint,
+      isRouter: health.isRouter,
+    });
   }
 
-  // ── Flash health check: verify Flash slot before text extraction ─────
+  // ── Flash health check: verify the flash slot before text extraction ──
   // In conversation/flash/ingestion modes, text is routed to Flash (:8082).
   // If the slot is down, the router returns 503 after a long timeout.
-  if (!isBigBrain && stackMode !== "ocr-solo") {
-    const flashHealthy = await checkSlotHealth(8082, settings);
-    plog("FLASH_SLOT_HEALTH", { port: 8082, healthy: flashHealthy, stackMode });
-    if (!flashHealthy) {
-      // In conversation mode, Brain (:8081) may still be available — try it
-      if (stackMode === "conversation" || stackMode === "ingestion-full") {
-        const brainOk = await checkSlotHealth(8081, settings);
-        if (brainOk) {
-          plog("FLASH_DOWN_BRAIN_FALLBACK", { file: filename, stackMode }, "warn");
-          textModel = resolveLocalModel("complex", settings); // route to Brain
-        } else {
-          throw new RouterConnectionError({
-            detail:
-              "Flash model is not running on port 8082 and Brain is also unavailable. Restart the stack.",
-            stackMode,
-          });
-        }
+  if (!isBigBrain && stackMode !== "ocr-solo" && health.isRouter && health.slots.flash === false) {
+    // In conversation mode, Brain (:8081) may still be available — try it
+    if (stackMode === "conversation" || stackMode === "ingestion-full") {
+      if (health.slots.brain === true) {
+        plog("FLASH_DOWN_BRAIN_FALLBACK", { file: filename, stackMode }, "warn");
+        textModel = resolveLocalModel("complex", settings); // route to Brain
       } else {
         throw new RouterConnectionError({
-          detail:
-            "Flash model is not running on port 8082. Restart the stack or switch to a different mode.",
+          detail: `Flash model is not running on port ${LOCAL_SLOTS.flash} and Brain is also unavailable. Restart the stack.`,
           stackMode,
+          endpoint: route.endpoint,
+          isRouter: health.isRouter,
         });
       }
+    } else {
+      throw new RouterConnectionError({
+        detail: `Flash model is not running on port ${LOCAL_SLOTS.flash}. Restart the stack or switch to a different mode.`,
+        stackMode,
+        endpoint: route.endpoint,
+        isRouter: health.isRouter,
+      });
     }
   }
 
@@ -269,7 +282,7 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
       throw unavailableError(outcome, settings?.STACK_MODE as string);
     }
     if (outcome.kind === "http-error") {
-      console.error(`[IngestionEngine][Local] Text extraction HTTP ${outcome.status} from router`);
+      logError(`[IngestionEngine][Local] Text extraction HTTP ${outcome.status} from router`);
       plog("EXTRACT_ERROR", { file: filename, path: "text", status: outcome.status }, "error");
       return [];
     }
@@ -278,7 +291,7 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
     const finishReason = choice.finishReason;
     const strippedLength = parsed.strippedLength;
     if (choice.usedReasoning) {
-      console.warn(
+      logWarn(
         `[IngestionEngine][Local] content empty — checking reasoning_content for JSON (${filename})`,
       );
     }
@@ -287,7 +300,7 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
       // or the model spent all tokens on thinking and never produced JSON output.
       // stripThinkingBlocks handles unclosed <think> tags (strips to end-of-string),
       // but if ALL tokens were thinking the remaining content will be empty → 0 records.
-      console.warn(
+      logWarn(
         `[IngestionEngine][Local] finish_reason=length for ${filename} (max_tokens=${getMaxOutputTokens(textModel, "ingestion", 16384, inputByteHint)}) — response may be truncated`,
       );
     }
@@ -295,7 +308,7 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
     // whether the model is outputting prose, thinking blocks, or nothing at all.
     if (records.length === 0 && choice.text.trim()) {
       const preview = choice.text.slice(0, 300).replace(/\n/g, "\\n");
-      console.warn(
+      logWarn(
         `[IngestionEngine][Local] 0 records from ${filename}. finish_reason="${finishReason}" model="${textModel}" rawLen=${choice.rawContent.length} strippedLen=${strippedLength} preview="${preview}"`,
       );
       plog(
@@ -325,7 +338,9 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
       textModel !== resolveLocalModel("complex", settings) // don't retry the same model
     ) {
       const brainModel = resolveLocalModel("complex", settings);
-      const brainHealthy = await checkSlotHealth(8081, settings);
+      // Only a router has a second slot to fall back to; a single-model server
+      // would answer the retry with the very same model.
+      const brainHealthy = health.isRouter && health.slots.brain === true;
       if (brainHealthy) {
         plog(
           "EXTRACT_BRAIN_FALLBACK",
@@ -402,20 +417,22 @@ export async function extractText(input: TextPathInput): Promise<ExtractedRecord
     return records;
   } catch (e: unknown) {
     const slotHint = isBigBrain
-      ? "Big Brain (8081)"
+      ? `Big Brain (${LOCAL_SLOTS.brain})`
       : stackMode === "ingestion" || stackMode === "flash"
-        ? "Flash slot :8082"
+        ? `Flash slot :${LOCAL_SLOTS.flash}`
         : stackMode === "ocr-solo"
-          ? "OCR slot :8083"
-          : "Brain slot :8081";
+          ? `OCR slot :${LOCAL_SLOTS.ocr}`
+          : `Brain slot :${LOCAL_SLOTS.brain}`;
     const transport = transportErrorFor(e, {
       url: routerUrl,
       stackMode,
       model: textModel,
       slotHint,
+      endpoint: route.endpoint,
+      isRouter: health.isRouter,
     });
     if (transport) throw transport;
-    console.error(`[IngestionEngine][Local] Text ${filename}: ${errorMessage(e)}`);
+    logError(`[IngestionEngine][Local] Text ${filename}: ${errorMessage(e)}`);
     return [];
   }
 }
@@ -474,20 +491,18 @@ export async function extractUnrecognised(input: TextPathInput): Promise<Extract
       throw unavailableError(outcome, stackMode);
     }
     if (outcome.kind === "http-error") {
-      console.error(
-        `[IngestionEngine][Local] Fallback extraction HTTP ${outcome.status} from router`,
-      );
+      logError(`[IngestionEngine][Local] Fallback extraction HTTP ${outcome.status} from router`);
       return [];
     }
     const { records, choice, strippedLength } = parseCompletion(outcome.body, filename);
     if (choice.finishReason === "length") {
-      console.warn(
+      logWarn(
         `[IngestionEngine][Local] Fallback finish_reason=length for ${filename} — response may be truncated`,
       );
     }
     if (records.length === 0 && choice.text.trim()) {
       const preview = choice.text.slice(0, 200).replace(/\n/g, "\\n");
-      console.warn(
+      logWarn(
         `[IngestionEngine][Local] Fallback 0 records from ${filename}. finish_reason="${choice.finishReason}" rawLen=${choice.rawContent.length} strippedLen=${strippedLength} preview="${preview}"`,
       );
     }
@@ -495,7 +510,7 @@ export async function extractUnrecognised(input: TextPathInput): Promise<Extract
   } catch (e: unknown) {
     const transport = transportErrorFor(e, { url: routerUrl, stackMode, model: textModel });
     if (transport) throw transport;
-    console.error(`[IngestionEngine][Local] Fallback ${filename}: ${errorMessage(e)}`);
+    logError(`[IngestionEngine][Local] Fallback ${filename}: ${errorMessage(e)}`);
     return [];
   }
 }

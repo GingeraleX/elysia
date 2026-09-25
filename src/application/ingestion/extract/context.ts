@@ -5,8 +5,8 @@
  * Both variants are best-effort: any failure yields an empty label rather than
  * failing the file.
  */
-import { checkSlotHealth, getVisionUrl, localAuthHeaders, loadGenAI } from "./connection";
-import { resolveCloudModel } from "../../../domain/inference/model-registry";
+import { localAuthHeaders, loadGenAI, probeLocalEndpoint } from "./connection";
+import { resolveCloudModel, resolveLocalEndpoint } from "../../../domain/inference/model-registry";
 
 export async function detectGlobalContext(
   imageBase64: string,
@@ -53,11 +53,12 @@ export async function detectLocalContext(
   mimeType: string,
   settings?: Record<string, unknown>,
 ): Promise<string> {
-  // Check if the vision model (OCR slot) is available
-  const healthy = await checkSlotHealth(8083, settings);
-  if (!healthy) return "";
+  // Only a router has an OCR slot that can be down; a single-model server is
+  // the reader itself, and the endpoint it was configured with is used as-is.
+  const health = await probeLocalEndpoint(settings);
+  if (health.isRouter && health.slots.ocr === false) return "";
 
-  const visionUrl = getVisionUrl(settings);
+  const visionUrl = resolveLocalEndpoint(settings).url;
   const visionModel = (settings?.LOCAL_OCR_MODEL as string) || "gemini-1.5-pro-vision";
   const dataUri = `data:${mimeType};base64,${imageBase64}`;
 

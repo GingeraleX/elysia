@@ -7,18 +7,27 @@ import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client"
 import { WeaviateConnection, resolveWeaviateUrl } from "./connection";
 import type { ClassDefinition } from "./schemas";
 import { initializeSchema } from "./schema-pass";
-import { asNumber, asRow, asString } from "./graphql-result";
-import type { GraphQLRow } from "./graphql-result";
+import { asString } from "./graphql-result";
+import { parseTurns } from "./turn";
+import type { Turn } from "./turn";
 import type { BackendConfig, FrontendConfig, Settings } from "../../domain/config/defaults";
 import { CollectionRepository } from "./collection-repository";
+import type { CollectionAggregateRequest, CollectionAggregateResult } from "./collection-aggregate";
+import type { CollectionSearchRequest, CollectionSearchResult } from "./collection-search";
+import type { PropertyTypes } from "../../domain/retrieval/filter-model";
 import { ConversationRepository } from "./conversation-repository";
+import type { ConversationListPage } from "./conversation-repository";
 import { TenantRepository } from "./tenant-repository";
 import { TenantConfigStore } from "./tenant-config";
-import type { TenantConfigRow } from "./tenant-config";
+import type { LoadedTenantConfig, TenantConfigRow } from "./tenant-config";
 import { FeedbackStore } from "./feedback";
 import { CollectionRecordsStore } from "./collection-records";
+import { ErpPendingWriteStore } from "./erp-pending-write";
+import type { PendingWriteRecord, PendingWriteStatus } from "./erp-pending-write";
+import { ChunkCollection } from "./chunk-collection";
 import { withRetry } from "./retry";
-import type { FeedbackListItem } from "./feedback";
+import type { FeedbackListItem, StoredVote } from "./feedback";
+import type { ConversationPageRequest, FeedbackHistory } from "@enviria/contracts";
 
 /**
  * Owner of the nightly showcase fixtures.
@@ -105,6 +114,15 @@ export interface UserTenantRoleRow {
   [key: string]: unknown;
 }
 
+/** A stored Role row — enough to say whether the role already exists. */
+export interface RoleRow {
+  uuid?: string;
+  tenant_id?: string;
+  name?: string;
+  created_at?: string;
+  [key: string]: unknown;
+}
+
 /** A stored Conversation row (matches the shape diagnostics.ts consumes). */
 export interface ConversationRow {
   uuid: string;
@@ -114,23 +132,6 @@ export interface ConversationRow {
   tree_data?: unknown;
   last_update_time?: string;
   created_at?: string;
-  [key: string]: unknown;
-}
-
-/** One turn of a stored conversation transcript. */
-export interface Turn {
-  query_id?: string;
-  role?: string;
-  type?: string;
-  content?: string;
-  text?: string;
-  timestamp?: string;
-  duration_ms?: number;
-  base_model?: string;
-  complex_model?: string;
-  tool?: string;
-  reasoning?: string;
-  collections?: unknown;
   [key: string]: unknown;
 }
 
@@ -154,24 +155,6 @@ export interface AnalysisRow {
 // fields stay optional: a field the server did not return is undefined, not a
 // fabricated default. `objectId` is the v3 object's own uuid, which deletes and
 // patches need; it replaces the old `_additional { id }`.
-
-/** The typed fields of a stored turn. `collections` is kept as-is: it is JSON. */
-function toTurn(row: GraphQLRow): Turn {
-  return {
-    query_id: asString(row, "query_id"),
-    role: asString(row, "role"),
-    type: asString(row, "type"),
-    content: asString(row, "content"),
-    text: asString(row, "text"),
-    timestamp: asString(row, "timestamp"),
-    duration_ms: asNumber(row, "duration_ms"),
-    base_model: asString(row, "base_model"),
-    complex_model: asString(row, "complex_model"),
-    tool: asString(row, "tool"),
-    reasoning: asString(row, "reasoning"),
-    collections: row["collections"],
-  };
-}
 
 /** The Analysis-derived metadata blob returned to the Data Dashboard. */
 export interface CollectionMetadata {
@@ -221,6 +204,10 @@ export class WeaviateService {
   private readonly feedbackStore: FeedbackStore;
   /** The Analysis and UploadSession rows, written directly. */
   private readonly records: CollectionRecordsStore;
+  /** ERP writes staged for human approval. */
+  private readonly pendingWrites: ErpPendingWriteStore;
+  /** The class a collection's chunks live in. */
+  private readonly chunks: ChunkCollection;
 
   constructor(weaviateUrl?: string) {
     this.connection = new WeaviateConnection({ url: resolveWeaviateUrl(weaviateUrl) });
@@ -242,6 +229,14 @@ export class WeaviateService {
       retry: (fn) => this.retryOperation(fn),
     });
     this.records = new CollectionRecordsStore({ v3: () => this.v3() });
+    this.pendingWrites = new ErpPendingWriteStore({
+      v3: () => this.v3(),
+      retry: (fn) => this.retryOperation(fn),
+    });
+    this.chunks = new ChunkCollection({
+      v3: () => this.v3(),
+      retry: (fn) => this.retryOperation(fn),
+    });
     this.feedbackStore = new FeedbackStore({
       v3: () => this.v3(),
       retry: (fn) => this.retryOperation(fn),
@@ -260,6 +255,28 @@ export class WeaviateService {
    */
   async v3Client(): Promise<V3Client> {
     return this.v3();
+  }
+
+  /**
+   * The chunk collection of a collection — the class its chunks live in.
+   *
+   * The ingestion writes the chunks through it and the retrieval reads them back
+   * through the same class, so the naming of the class and the link between a
+   * chunk and its record are decided in one place.
+   */
+  chunkCollection(): ChunkCollection {
+    return this.chunks;
+  }
+
+  /**
+   * Whether a collection has been chunked.
+   *
+   * The retrieval asks this before it searches: a collection that has been
+   * chunked is searched through its chunks, and one that has not is searched as
+   * it is.
+   */
+  async isChunkedCollection(collection: string): Promise<boolean> {
+    return this.chunks.isChunked(collection);
   }
 
   private v3(): Promise<V3Client> {
@@ -299,8 +316,14 @@ export class WeaviateService {
   async createRole(id: string, tenantId: string, name: string, permissions: string[]) {
     return this.tenants.createRole(id, tenantId, name, permissions);
   }
+  async getRole(id: string) {
+    return this.tenants.getRole(id);
+  }
   async assignUserToTenant(userId: string, tenantId: string, roleId: string) {
     return this.tenants.assignUserToTenant(userId, tenantId, roleId);
+  }
+  async removeUserFromTenant(userId: string, tenantId: string) {
+    return this.tenants.removeUserFromTenant(userId, tenantId);
   }
   async findCollectionMetadata(
     weaviateCollectionName: string,
@@ -357,6 +380,43 @@ export class WeaviateService {
   }): Promise<void> {
     return this.records.createUploadSession(session);
   }
+
+  // ============================================
+  // ERP PENDING WRITES (staged for approval)
+  // ============================================
+
+  async createPendingWrite(record: PendingWriteRecord): Promise<void> {
+    return this.pendingWrites.create(record);
+  }
+  async findPendingWrite(id: string): Promise<PendingWriteRecord | null> {
+    return this.pendingWrites.find(id);
+  }
+  async listPendingWrites(
+    tenantId: string,
+    userId: string,
+    conversationId?: string,
+    queryId?: string,
+  ): Promise<PendingWriteRecord[]> {
+    return this.pendingWrites.listPending(tenantId, userId, conversationId, queryId);
+  }
+  async listDecidedWrites(
+    tenantId: string,
+    userId: string,
+    limit: number,
+    conversationId?: string,
+    queryId?: string,
+  ): Promise<PendingWriteRecord[]> {
+    return this.pendingWrites.listDecided(tenantId, userId, limit, conversationId, queryId);
+  }
+  async setPendingWriteStatus(
+    id: string,
+    status: PendingWriteStatus,
+    result?: string | null,
+    before?: string | null,
+    records?: string | null,
+  ): Promise<void> {
+    return this.pendingWrites.setStatus(id, status, result, before, records);
+  }
   /**
    * Get tenant data
    */
@@ -387,15 +447,20 @@ export class WeaviateService {
   }
 
   /**
-   * Get a single full config (BackendConfig + FrontendConfig) by config UUID
+   * Get a single full config by config UUID, whichever tenant owns it.
    */
-  async getTenantConfig(configId: string): Promise<{
-    backend: BackendConfig;
-    frontend: FrontendConfig;
-    weaviate_id?: string;
-    created_at?: string;
-  } | null> {
+  async getTenantConfig(configId: string): Promise<LoadedTenantConfig | null> {
     return this.tenantConfigs.getTenantConfig(configId);
+  }
+
+  /**
+   * Get a single full config by config UUID, but only if `tenantId` owns it.
+   *
+   * The tenant is part of the query, so a config of another tenant is never
+   * read at all — this is the read a tenant-scoped route wants.
+   */
+  async getTenantConfigFor(tenantId: string, configId: string): Promise<LoadedTenantConfig | null> {
+    return this.tenantConfigs.getTenantConfigFor(tenantId, configId);
   }
 
   /**
@@ -432,8 +497,9 @@ export class WeaviateService {
   async getSavedTrees(
     userId: string,
     tenantId: string,
-  ): Promise<Record<string, { title: string; last_update_time: string }>> {
-    return this.conversations.getSavedTrees(userId, tenantId);
+    page: ConversationPageRequest,
+  ): Promise<ConversationListPage> {
+    return this.conversations.getSavedTrees(userId, tenantId, page);
   }
 
   async listConversations(
@@ -471,6 +537,15 @@ export class WeaviateService {
     return this.conversations.deleteTree(userId, conversationId);
   }
 
+  async deleteConversationsForUser(userId: string, tenantId: string): Promise<void> {
+    return this.conversations.deleteConversationsForUser(userId, tenantId);
+  }
+
+  /** Whether a conversation is still stored, under any reader. */
+  async conversationExists(conversationId: string): Promise<boolean> {
+    return this.conversations.conversationExists(conversationId);
+  }
+
   /**
    * Load a conversation transcript by conversation id alone.
    *
@@ -490,12 +565,7 @@ export class WeaviateService {
 
       const [treeRow] = objects;
       const treeData = asString(treeRow?.properties, "tree_data");
-      if (!treeData) return [];
-      const parsed: unknown = JSON.parse(treeData);
-      if (!Array.isArray(parsed)) return [];
-      // Spread the row first so a turn field this interface does not name survives
-      // the round-trip; the typed fields then overwrite their checked values.
-      return parsed.filter(asRow).map((row) => ({ ...row, ...toTurn(row) }));
+      return parseTurns(treeData);
     } catch {
       return [];
     }
@@ -533,6 +603,28 @@ export class WeaviateService {
     queryVector?: number[];
   }): Promise<{ items: unknown[] }> {
     return this.collections.semanticSearch(opts);
+  }
+  /**
+   * Run one of the four searches over a collection.
+   *
+   * The question's shape — which search, which filter, which order — is decided
+   * by the caller; this is the part that knows how to ask the database.
+   */
+  async searchCollection(request: CollectionSearchRequest): Promise<CollectionSearchResult> {
+    return this.collections.searchCollection(request);
+  }
+  /**
+   * Compute one aggregate over one collection: the database computes the
+   * numbers, over every record that matched the filter.
+   */
+  async aggregateCollection(
+    request: CollectionAggregateRequest,
+  ): Promise<CollectionAggregateResult> {
+    return this.collections.aggregateCollection(request);
+  }
+  /** The properties a collection has, and their types, as they are right now. */
+  async collectionPropertyTypes(collection_name: string): Promise<PropertyTypes> {
+    return this.collections.collectionPropertyTypes(collection_name);
   }
   async getObjectById(
     collectionName: string,
@@ -580,8 +672,37 @@ export class WeaviateService {
     query_id: string;
     feedback: number;
     tenant_id?: string | null;
+    /** The turn's history, kept with the rating. */
+    history?: FeedbackHistory | null;
   }): Promise<void> {
     return this.feedbackStore.saveFeedback(params);
+  }
+
+  /**
+   * The vote cast on a turn, with the history it kept.
+   *
+   * Null when nobody voted on that turn.
+   */
+  async loadFeedback(params: {
+    user_id: string;
+    conversation_id: string;
+    query_id: string;
+  }): Promise<StoredVote | null> {
+    return this.feedbackStore.loadFeedback(params);
+  }
+
+  /**
+   * The ratings one reader cast on the turns of one conversation.
+   *
+   * The chat asks for these when it rebuilds a transcript: without them a
+   * reloaded answer shows no rating, and the reader cannot see the vote they
+   * cast.
+   */
+  async feedbackForConversation(
+    userId: string,
+    conversationId: string,
+  ): Promise<Record<string, number>> {
+    return this.feedbackStore.feedbackForConversation(userId, conversationId);
   }
 
   /**
@@ -593,6 +714,15 @@ export class WeaviateService {
     query_id: string;
   }): Promise<void> {
     return this.feedbackStore.deleteFeedback(params);
+  }
+
+  /** Delete every vote on a conversation, with the history each kept. */
+  async deleteFeedbackForConversation(userId: string, conversationId: string): Promise<void> {
+    return this.feedbackStore.deleteFeedbackForConversation(userId, conversationId);
+  }
+
+  async deleteFeedbackForUser(userId: string): Promise<void> {
+    return this.feedbackStore.deleteFeedbackForUser(userId);
   }
 
   /**
@@ -608,6 +738,18 @@ export class WeaviateService {
     >;
   }> {
     return this.feedbackStore.getFeedbackMetadata(userId);
+  }
+
+  /** The same aggregate for a whole tenant — the admin evaluation summary. */
+  async getFeedbackMetadataByTenant(tenantId: string): Promise<{
+    total_feedback: number;
+    feedback_by_value: { positive: number; negative: number; superpositive: number };
+    feedback_by_date: Record<
+      string,
+      { mean: number; count: number; positive: number; negative: number; superpositive: number }
+    >;
+  }> {
+    return this.feedbackStore.getFeedbackMetadataByTenant(tenantId);
   }
 
   /**

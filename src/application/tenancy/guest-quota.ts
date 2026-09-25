@@ -19,6 +19,7 @@ import {
   createQuotaStore,
   type QuotaStore,
 } from "../../infrastructure/persistence/repositories/quota-repository";
+import { logWarn } from "../../shared/pipeline-logger";
 
 export interface QuotaDecision {
   allowed: boolean;
@@ -99,7 +100,7 @@ async function bump(
       return await bumpDb(store, bucket, day);
     } catch (err) {
       // Table missing (migration not applied yet) or DB down — keep serving.
-      console.warn(`[guest-quota] DB counter unavailable, using memory: ${(err as Error).message}`);
+      logWarn(`[guest-quota] DB counter unavailable, using memory: ${(err as Error).message}`);
     }
   }
   return fallback.bump(bucket, day);
@@ -156,7 +157,7 @@ export async function consumeGuestMessage(opts: {
 
   // Nothing to attribute the request to: allow, but say so loudly in the log.
   if (buckets.length === 0) {
-    console.warn("[guest-quota] no fingerprint and no IP — request not counted");
+    logWarn("[guest-quota] no fingerprint and no IP — request not counted");
     return { allowed: true, limit, used: 0, resetsAt, scope: "none" };
   }
 

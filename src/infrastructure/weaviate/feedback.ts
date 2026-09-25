@@ -2,7 +2,9 @@ import { Filters } from "weaviate-client";
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
 import { asIsoString, asNumber, asString } from "./graphql-result";
 import type { GraphQLRow } from "./graphql-result";
-import type { Turn } from "./service";
+import type { Turn } from "./turn";
+import type { FeedbackHistory } from "@enviria/contracts";
+import { parseFeedbackHistory } from "../../domain/feedback/history";
 
 /**
  * Feedback: votes, their aggregates, and the evaluation board's listing.
@@ -45,6 +47,8 @@ interface FeedbackRow {
   tenant_id?: string | null;
   feedback?: number;
   created_at?: string;
+  /** The turn's history, kept with the rating. */
+  history?: string | null;
   _additional?: { id?: string };
   [key: string]: unknown;
 }
@@ -57,8 +61,24 @@ function toFeedbackRow(row: GraphQLRow, objectId?: string): FeedbackRow {
     tenant_id: asString(row, "tenant_id"),
     feedback: asNumber(row, "feedback"),
     created_at: asIsoString(row, "created_at"),
+    history: asString(row, "history"),
     _additional: objectId ? { id: objectId } : undefined,
   };
+}
+
+/**
+ * A vote, read back with the history it kept.
+ *
+ * The history is what makes the vote replayable: the question, the answer and
+ * the trace of the turn it was cast on.
+ */
+export interface StoredVote {
+  /** The rating the reader gave. */
+  feedback: number;
+  /** The tenant the vote belongs to. */
+  tenant_id: string;
+  /** The turn's history, when the vote kept one. */
+  history: FeedbackHistory | null;
 }
 
 /** One row of the evaluation board — a vote joined back to its transcript. */
@@ -82,6 +102,82 @@ export interface FeedbackListItem {
   action_information: unknown[];
 }
 
+/** The aggregate the evaluation chart draws: totals, by value, and by day. */
+export interface FeedbackMetadata {
+  total_feedback: number;
+  feedback_by_value: { positive: number; negative: number; superpositive: number };
+  feedback_by_date: Record<
+    string,
+    { mean: number; count: number; positive: number; negative: number; superpositive: number }
+  >;
+}
+
+function toVoteItem(properties: Row): { feedback: number; created_at: string } {
+  return {
+    feedback: asNumber(properties, "feedback") ?? 0,
+    created_at: asIsoString(properties, "created_at") ?? "",
+  };
+}
+
+/**
+ * Roll a set of votes up into the board's aggregate. Shared by the per-user and
+ * per-tenant reads so the two always bucket a vote the same way: 2 is very
+ * positive, 1 positive, 0 or less negative; days are the ISO date prefix.
+ */
+function aggregateFeedback(items: { feedback: number; created_at: string }[]): FeedbackMetadata {
+  const feedback_by_value = { positive: 0, negative: 0, superpositive: 0 };
+  const feedback_by_date: Record<
+    string,
+    {
+      mean: number;
+      count: number;
+      positive: number;
+      negative: number;
+      superpositive: number;
+      sum: number;
+    }
+  > = {};
+
+  for (const item of items) {
+    const val = item.feedback ?? 0;
+    if (val === 2) feedback_by_value.superpositive++;
+    else if (val === 1) feedback_by_value.positive++;
+    else if (val <= 0) feedback_by_value.negative++;
+
+    // Group by day. The bucket is created on first sight, so the read below
+    // cannot miss: an index-signature lookup would still be `| undefined`.
+    const day = item.created_at ? (item.created_at.split("T")[0] ?? "unknown") : "unknown";
+    const existing = feedback_by_date[day];
+    if (!existing) {
+      feedback_by_date[day] = {
+        mean: 0,
+        count: 0,
+        positive: 0,
+        negative: 0,
+        superpositive: 0,
+        sum: 0,
+      };
+    }
+    const d = feedback_by_date[day];
+    if (!d) continue;
+    d.count++;
+    d.sum += val;
+    if (val === 2) d.superpositive++;
+    else if (val === 1) d.positive++;
+    else if (val <= 0) d.negative++;
+    d.mean = d.sum / d.count;
+  }
+
+  // Strip the internal running sum from the public shape.
+  const cleaned: FeedbackMetadata["feedback_by_date"] = {};
+  for (const [day, data] of Object.entries(feedback_by_date)) {
+    const { sum: _sum, ...rest } = data;
+    cleaned[day] = rest;
+  }
+
+  return { total_feedback: items.length, feedback_by_value, feedback_by_date: cleaned };
+}
+
 export class FeedbackStore {
   constructor(private readonly port: FeedbackPort) {}
 
@@ -91,6 +187,14 @@ export class FeedbackStore {
     query_id: string;
     feedback: number;
     tenant_id?: string | null;
+    /**
+     * The turn's history, kept with the rating.
+     *
+     * A rating with no history attached is a number nobody can act on: there is
+     * no answer to compare, and nothing to replay. Absent on a vote cast on a
+     * turn the store cannot see.
+     */
+    history?: FeedbackHistory | null;
   }): Promise<void> {
     const { user_id, conversation_id, query_id, feedback } = params;
 
@@ -134,8 +238,92 @@ export class FeedbackStore {
         query_id,
         feedback,
         created_at: new Date().toISOString(),
+        // The history travels with the rating, as one text property holding the
+        // JSON. A vote with no history keeps an empty one rather than the
+        // property being absent, so every row reads the same way.
+        history: params.history ? JSON.stringify(params.history) : "",
       },
     });
+  }
+
+  /**
+   * The vote cast on a turn, with the history it kept.
+   *
+   * Null when nobody voted on that turn: a replay of a vote that was never
+   * cast is not a replay.
+   *
+   * The read is by the vote's own key — the reader, the conversation and the
+   * turn — and the tenant is returned with it rather than filtered on: whether
+   * the vote may be replayed is a decision for the caller that knows who is
+   * asking, not one this row can answer on its own.
+   */
+  async loadFeedback(params: {
+    user_id: string;
+    conversation_id: string;
+    query_id: string;
+  }): Promise<StoredVote | null> {
+    const { user_id, conversation_id, query_id } = params;
+    const collection = (await this.port.v3()).collections.get<Row>("Feedback");
+    const { objects } = await collection.query.fetchObjects({
+      filters: Filters.and(
+        collection.filter.byProperty("user_id").equal(user_id),
+        collection.filter.byProperty("conversation_id").equal(conversation_id),
+        collection.filter.byProperty("query_id").equal(query_id),
+      ),
+      limit: 1,
+      returnProperties: [
+        "user_id",
+        "conversation_id",
+        "query_id",
+        "tenant_id",
+        "feedback",
+        "history",
+      ],
+    });
+    const found = objects[0];
+    if (!found) return null;
+    const row = toFeedbackRow(found.properties, found.uuid);
+    return {
+      feedback: row.feedback ?? 0,
+      tenant_id: row.tenant_id ?? "",
+      history: parseFeedbackHistory(row.history),
+    };
+  }
+
+  /**
+   * The ratings one reader cast on the turns of one conversation.
+   *
+   * A rating is stored with the turn it was cast on, and a chat that cannot
+   * read it back shows the reader no rating on an answer they rated — the
+   * vote exists, the button does not know. So the votes travel with the
+   * transcript they belong to.
+   *
+   * The read is by the reader and the conversation: a rating is the reader's
+   * own, and nobody else's ratings are handed out with it.
+   */
+  async feedbackForConversation(
+    userId: string,
+    conversationId: string,
+  ): Promise<Record<string, number>> {
+    const collection = (await this.port.v3()).collections.get<Row>("Feedback");
+    const { objects } = await collection.query.fetchObjects({
+      filters: Filters.and(
+        collection.filter.byProperty("user_id").equal(userId),
+        collection.filter.byProperty("conversation_id").equal(conversationId),
+      ),
+      limit: 1_000,
+      returnProperties: ["query_id", "feedback"],
+    });
+
+    const votes: Record<string, number> = {};
+    for (const object of objects) {
+      const row = toFeedbackRow(object.properties, object.uuid);
+      // A vote without a turn cannot be shown on one.
+      if (!row.query_id) continue;
+      // Zero is a rating ("disliked"), not the absence of one.
+      votes[row.query_id] = row.feedback ?? 0;
+    }
+    return votes;
   }
 
   /**
@@ -164,87 +352,103 @@ export class FeedbackStore {
   }
 
   /**
+   * Delete every vote cast on a conversation, with the history each kept.
+   *
+   * Deleting the transcript alone left the answers readable: a vote carries the
+   * whole turn as JSON, and the re-run reads it back. Scoped by reader as well
+   * as conversation, so one reader deleting a conversation cannot clear
+   * another reader's ratings of it.
+   *
+   * One filtered delete rather than a page of ids: a conversation with more
+   * turns than the page holds would otherwise keep the votes past the cap.
+   */
+  async deleteFeedbackForConversation(userId: string, conversationId: string): Promise<void> {
+    const collection = (await this.port.v3()).collections.get<Row>("Feedback");
+    await collection.data.deleteMany(
+      Filters.and(
+        collection.filter.byProperty("user_id").equal(userId),
+        collection.filter.byProperty("conversation_id").equal(conversationId),
+      ),
+    );
+  }
+
+  /**
+   * Delete every vote one reader cast — the rest of what removing a member
+   * owes their data. A vote carries the whole turn as JSON, so leaving the
+   * votes behind would keep the removed member's answers readable.
+   */
+  async deleteFeedbackForUser(userId: string): Promise<void> {
+    const collection = (await this.port.v3()).collections.get<Row>("Feedback");
+    await collection.data.deleteMany(collection.filter.byProperty("user_id").equal(userId));
+  }
+
+  /**
    * Get aggregated feedback metadata for a user
    * Returns total count, breakdown by value, and breakdown by date
    */
-  async getFeedbackMetadata(userId: string): Promise<{
-    total_feedback: number;
-    feedback_by_value: { positive: number; negative: number; superpositive: number };
-    feedback_by_date: Record<
-      string,
-      { mean: number; count: number; positive: number; negative: number; superpositive: number }
-    >;
-  }> {
-    // Fetch all feedback records for this user
+  async getFeedbackMetadata(userId: string): Promise<FeedbackMetadata> {
     const collection = (await this.port.v3()).collections.get<Row>("Feedback");
     const { objects } = await collection.query.fetchObjects({
       filters: collection.filter.byProperty("user_id").equal(userId),
       limit: 10_000,
       returnProperties: ["feedback", "created_at"],
     });
+    return aggregateFeedback(objects.map((object) => toVoteItem(object.properties)));
+  }
 
-    const items = objects.map((object) => ({
-      feedback: asNumber(object.properties, "feedback") ?? 0,
-      created_at: asIsoString(object.properties, "created_at") ?? "",
-    }));
-
-    const feedback_by_value = { positive: 0, negative: 0, superpositive: 0 };
-    const feedback_by_date: Record<
-      string,
-      {
-        mean: number;
-        count: number;
-        positive: number;
-        negative: number;
-        superpositive: number;
-        sum: number;
-      }
-    > = {};
-
-    for (const item of items) {
-      const val = item.feedback ?? 0;
-      if (val === 2) feedback_by_value.superpositive++;
-      else if (val === 1) feedback_by_value.positive++;
-      else if (val <= 0) feedback_by_value.negative++;
-
-      // Group by day. The day bucket is created on first sight, so the read below
-      // cannot miss: an index-signature lookup would still be `| undefined`.
-      const day = item.created_at ? (item.created_at.split("T")[0] ?? "unknown") : "unknown";
-      const existing = feedback_by_date[day];
-      if (!existing) {
-        feedback_by_date[day] = {
-          mean: 0,
-          count: 0,
-          positive: 0,
-          negative: 0,
-          superpositive: 0,
-          sum: 0,
-        };
-      }
-      const d = feedback_by_date[day];
-      if (!d) continue;
-      d.count++;
-      d.sum += val;
-      if (val === 2) d.superpositive++;
-      else if (val === 1) d.positive++;
-      else if (val <= 0) d.negative++;
-      d.mean = d.sum / d.count;
+  /**
+   * The same aggregate for a whole tenant — every vote cast by the space's
+   * members. The admin evaluation board draws its summary chart from this, and
+   * the board's list sits right below it, so the two must count the same votes:
+   * a legacy row the list resolves to this tenant is a vote the summary counts,
+   * not a strict `tenant_id` match that silently drops it.
+   */
+  async getFeedbackMetadataByTenant(tenantId: string): Promise<FeedbackMetadata> {
+    const collection = (await this.port.v3()).collections.get<Row>("Feedback");
+    const { objects } = await collection.query.fetchObjects({
+      limit: 10_000,
+      returnProperties: ["user_id", "tenant_id", "feedback", "created_at"],
+    });
+    const tenantOf = this.tenantResolver();
+    const votes: { feedback: number; created_at: string }[] = [];
+    for (const object of objects) {
+      const row = toFeedbackRow(object.properties, object.uuid);
+      if ((await tenantOf(row)) !== tenantId) continue;
+      votes.push({ feedback: row.feedback ?? 0, created_at: row.created_at ?? "" });
     }
+    return aggregateFeedback(votes);
+  }
 
-    // Strip internal sum field
-    const cleaned: Record<
-      string,
-      { mean: number; count: number; positive: number; negative: number; superpositive: number }
-    > = {};
-    for (const [day, data] of Object.entries(feedback_by_date)) {
-      const { sum: _sum, ...rest } = data;
-      cleaned[day] = rest;
-    }
-
-    return {
-      total_feedback: items.length,
-      feedback_by_value,
-      feedback_by_date: cleaned,
+  /**
+   * Resolve a row's tenant, repairing rows written before the Feedback class
+   * carried one. The voter's tenant is looked up once per reader and patched
+   * onto the row in the background, so the repair completes the first time each
+   * row is seen. Shared by the list and the summary so the board and its chart
+   * always agree on which votes belong to a tenant.
+   */
+  private tenantResolver(): (row: FeedbackRow) => Promise<string | null> {
+    const tenantByVoter = new Map<string, string | null>();
+    return async (row) => {
+      if (row.tenant_id) return String(row.tenant_id);
+      if (!tenantByVoter.has(row.user_id)) {
+        let resolved: string | null;
+        try {
+          resolved = await this.port.resolveTenantForUser(row.user_id);
+        } catch {
+          resolved = null;
+        }
+        tenantByVoter.set(row.user_id, resolved);
+        if (resolved && row._additional?.id) {
+          const collection = (await this.port.v3()).collections.get<Row>("Feedback");
+          void collection.data
+            .update({
+              id: row._additional.id,
+              properties: { tenant_id: resolved },
+            })
+            .catch(() => {}); // fire-and-forget repair
+        }
+      }
+      return tenantByVoter.get(row.user_id) ?? null;
     };
   }
 
@@ -301,32 +505,9 @@ export class FeedbackStore {
 
     const rows = readAll.map((object) => toFeedbackRow(object.properties, object.uuid));
 
-    // Votes written before the Feedback class had tenant_id carry none. Resolve
-    // them from the voter (cached per user), and patch the row in the
-    // background so the backfill completes the first time each row is seen.
-    const tenantByVoter = new Map<string, string | null>();
-    const tenantOf = async (row: FeedbackRow): Promise<string | null> => {
-      if (row.tenant_id) return String(row.tenant_id);
-      if (!tenantByVoter.has(row.user_id)) {
-        let resolved: string | null;
-        try {
-          resolved = await this.port.resolveTenantForUser(row.user_id);
-        } catch {
-          resolved = null;
-        }
-        tenantByVoter.set(row.user_id, resolved);
-        if (resolved && row._additional?.id) {
-          const collection = (await this.port.v3()).collections.get<Row>("Feedback");
-          void collection.data
-            .update({
-              id: row._additional.id,
-              properties: { tenant_id: resolved },
-            })
-            .catch(() => {}); // fire-and-forget repair
-        }
-      }
-      return tenantByVoter.get(row.user_id) ?? null;
-    };
+    // Votes written before the Feedback class had tenant_id carry none; the
+    // shared resolver looks them up from the voter and repairs them.
+    const tenantOf = this.tenantResolver();
 
     // Feedback values: 2 = very positive, 1 = positive, 0 (or less) = negative.
     const matchesFilter = (value: number): boolean => {

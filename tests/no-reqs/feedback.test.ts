@@ -296,6 +296,41 @@ describe("getFeedbackMetadata", () => {
 
 const vote = (uuid: string, properties: Record<string, unknown>): Stored => ({ uuid, properties });
 
+describe("feedbackForConversation", () => {
+  it("answers with the ratings this reader cast on this conversation", async () => {
+    db.feedback = [
+      vote("w1", { user_id: "u1", conversation_id: "c1", query_id: "q1", feedback: 1 }),
+      vote("w2", { user_id: "u1", conversation_id: "c1", query_id: "q2", feedback: 0 }),
+    ];
+
+    expect(await service().feedbackForConversation("u1", "c1")).toEqual({ q1: 1, q2: 0 });
+  });
+
+  it("keeps a negative rating at zero rather than dropping it", async () => {
+    // Zero is a rating ("disliked"), not the absence of one: a chat that cannot
+    // tell the two apart shows no rating on an answer the reader disliked.
+    db.feedback = [
+      vote("w1", { user_id: "u1", conversation_id: "c1", query_id: "q1", feedback: 0 }),
+    ];
+
+    expect(await service().feedbackForConversation("u1", "c1")).toEqual({ q1: 0 });
+  });
+
+  it("leaves out the votes of another reader and of another conversation", async () => {
+    db.feedback = [
+      vote("w1", { user_id: "u1", conversation_id: "c1", query_id: "q1", feedback: 1 }),
+      vote("w2", { user_id: "u2", conversation_id: "c1", query_id: "q2", feedback: 2 }),
+      vote("w3", { user_id: "u1", conversation_id: "other", query_id: "q3", feedback: 2 }),
+    ];
+
+    expect(await service().feedbackForConversation("u1", "c1")).toEqual({ q1: 1 });
+  });
+
+  it("answers with nothing when the reader rated nothing here", async () => {
+    expect(await service().feedbackForConversation("u1", "c1")).toEqual({});
+  });
+});
+
 const transcript: Turn[] = [
   { query_id: "q1", role: "user", content: "What is 2+2?", timestamp: "2024-01-01T10:00:00.000Z" },
   {
@@ -547,5 +582,101 @@ describe("listFeedback", () => {
     expect(page.items.map((i) => i._uuid)).toEqual(["w2"]);
     expect(page.total).toBe(3);
     expect((await service().listFeedback({ page_size: 0 })).items).toHaveLength(1);
+  });
+});
+
+describe("getFeedbackMetadataByTenant", () => {
+  it("totals the tenant's votes, split by value and by day", async () => {
+    db.feedback = [
+      vote("w1", {
+        user_id: "u1",
+        tenant_id: "t1",
+        feedback: 2,
+        created_at: "2024-01-01T10:00:00.000Z",
+      }),
+      vote("w2", {
+        user_id: "u1",
+        tenant_id: "t1",
+        feedback: 0,
+        created_at: "2024-01-01T11:00:00.000Z",
+      }),
+      vote("w3", {
+        user_id: "u2",
+        tenant_id: "t2",
+        feedback: 1,
+        created_at: "2024-01-01T12:00:00.000Z",
+      }),
+    ];
+
+    const metadata = await service().getFeedbackMetadataByTenant("t1");
+
+    expect(metadata.total_feedback).toBe(2);
+    expect(metadata.feedback_by_value).toEqual({ positive: 0, negative: 1, superpositive: 1 });
+    expect(metadata.feedback_by_date["2024-01-01"]).toEqual({
+      mean: 1,
+      count: 2,
+      positive: 0,
+      negative: 1,
+      superpositive: 1,
+    });
+  });
+
+  it("counts legacy votes without a tenant by resolving the voter, like the list", async () => {
+    // The board and its chart must agree: a row the list shows for this tenant
+    // (legacy, tenant resolved from the voter) is a vote the summary counts.
+    db.feedback = [
+      vote("w1", {
+        user_id: "u1",
+        feedback: 1,
+        created_at: "2024-01-01T10:00:00.000Z",
+      }),
+      vote("w2", {
+        user_id: "u2",
+        tenant_id: "t2",
+        feedback: 2,
+        created_at: "2024-01-01T11:00:00.000Z",
+      }),
+    ];
+    tenantOf = async (userId) => (userId === "u1" ? "t1" : "t2");
+
+    const metadata = await service().getFeedbackMetadataByTenant("t1");
+
+    expect(metadata.total_feedback).toBe(1);
+    expect(metadata.feedback_by_value).toEqual({ positive: 1, negative: 0, superpositive: 0 });
+    // The same background repair the list performs, by object id.
+    expect(recorder.updates).toEqual([{ id: "w1", properties: { tenant_id: "t1" } }]);
+  });
+
+  it("agrees with the list's total for the same tenant scope", async () => {
+    db.feedback = [
+      vote("w1", { user_id: "u1", feedback: 1, created_at: "2024-01-01T10:00:00.000Z" }),
+      vote("w2", { user_id: "u1", feedback: 0, created_at: "2024-01-02T10:00:00.000Z" }),
+      vote("w3", {
+        user_id: "u2",
+        tenant_id: "t2",
+        feedback: 2,
+        created_at: "2024-01-02T11:00:00.000Z",
+      }),
+    ];
+    tenantOf = async (userId) => (userId === "u1" ? "t1" : "t2");
+
+    const metadata = await service().getFeedbackMetadataByTenant("t1");
+    const page = await service().listFeedback({ tenant_id: "t1" });
+
+    expect(metadata.total_feedback).toBe(page.total);
+  });
+
+  it("leaves a voter it cannot resolve out of every tenant's summary", async () => {
+    db.feedback = [
+      vote("w1", { user_id: "ghost", feedback: 1, created_at: "2024-01-01T10:00:00.000Z" }),
+    ];
+    tenantOf = async () => {
+      throw new Error("no such voter");
+    };
+
+    const metadata = await service().getFeedbackMetadataByTenant("t1");
+
+    expect(metadata.total_feedback).toBe(0);
+    expect(recorder.updates).toEqual([]);
   });
 });

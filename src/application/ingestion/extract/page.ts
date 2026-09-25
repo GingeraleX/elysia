@@ -8,6 +8,7 @@ import { resolveOcrModel } from "../../../domain/inference/model-registry";
 import type { ExtractedRecord } from "../../../domain/ingestion/record";
 import { extractCloud } from "./cloud";
 import { extractLocal } from "./local";
+import { logError } from "../../../shared/pipeline-logger";
 
 /**
  * Extract structured records from one document page / file.
@@ -41,7 +42,7 @@ export async function extractPage(
   }
 
   if (!googleApiKey) {
-    console.error("[IngestionEngine] GOOGLE_API_KEY required for cloud mode");
+    logError("[IngestionEngine] GOOGLE_API_KEY required for cloud mode");
     return [];
   }
 

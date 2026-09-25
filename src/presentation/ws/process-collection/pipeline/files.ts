@@ -8,7 +8,7 @@ import {
   preprocessFile,
   type RawFilePayload,
 } from "../../../../application/ingestion/file-preprocessor";
-import { plog } from "../../../../shared/pipeline-logger";
+import { plog, logWarn } from "../../../../shared/pipeline-logger";
 
 /** Save the originals under the collection's uploads directory. */
 export async function saveUploadFiles(
@@ -24,14 +24,14 @@ export async function saveUploadFiles(
         const safeName = rawFile.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
         await Bun.write(`${dir}/${safeName}`, buf);
       } catch (saveErr) {
-        console.warn(
+        logWarn(
           `[WS process_collection] Could not save original file "${rawFile.filename}" (non-fatal):`,
           (saveErr as Error).message,
         );
       }
     }
   } catch (mkdirErr) {
-    console.warn(
+    logWarn(
       "[WS process_collection] Could not create uploads dir (non-fatal):",
       (mkdirErr as Error).message,
     );
@@ -50,7 +50,7 @@ export async function preprocessFiles(
       const expanded = await preprocessFile(rawFile, mode);
       expandedFiles.push(...expanded);
     } catch (ppErr) {
-      console.warn(
+      logWarn(
         `[WS process_collection] Preprocessor failed for ${rawFile.filename}:`,
         (ppErr as Error).message,
       );

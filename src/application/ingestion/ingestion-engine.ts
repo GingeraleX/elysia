@@ -32,7 +32,7 @@ export {
 } from "../../domain/ingestion/response";
 export { windowText } from "../../domain/ingestion/window";
 export { parseExtractionJson, stripThinkingBlocks } from "../../domain/ingestion/parsing";
-export { RouterConnectionError, checkSlotHealth, sleep } from "./extract/connection";
+export { RouterConnectionError, probeLocalEndpoint, sleep } from "./extract/connection";
 export { detectGlobalContext, detectLocalContext } from "./extract/context";
 export { extractCloud } from "./extract/cloud";
 export { extractLocal } from "./extract/local";

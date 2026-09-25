@@ -11,7 +11,15 @@ import { analyseCollection } from "../../../application/collections/collection-a
 import { toWeaviateClassName } from "../../../application/collections/collection-name-utils";
 import type { ProcessingMode } from "../../../domain/inference/model-registry";
 import type { RawFilePayload } from "../../../application/ingestion/file-preprocessor";
-import { b64Bytes, fmtBytes, logInfo, plog, plogSection } from "../../../shared/pipeline-logger";
+import {
+  b64Bytes,
+  fmtBytes,
+  logDebug,
+  logInfo,
+  plog,
+  plogSection,
+  logWarn,
+} from "../../../shared/pipeline-logger";
 import type { RuntimeState } from "../../../infrastructure/inference/runtime/runtime-state";
 import { setIngestionActive } from "../../../infrastructure/inference/slot-state";
 import type { Messages } from "../../../domain/locales/types";
@@ -91,9 +99,12 @@ export async function runFileIngestion(ctx: IngestContext): Promise<void> {
         (f) => f.mime_type.startsWith("image/") || f.mime_type === "application/pdf",
       );
       if (hasImageFiles && currentStackMode === "conversation") {
-        const { checkSlotHealth } = await import("../../../application/ingestion/ingestion-engine");
-        const ocrRunning = await checkSlotHealth(8083, tenantSettings);
-        if (!ocrRunning) {
+        const { probeLocalEndpoint } =
+          await import("../../../application/ingestion/ingestion-engine");
+        const health = await probeLocalEndpoint(tenantSettings);
+        // Only a router has an OCR slot that can be down; a single-model server
+        // is the reader itself.
+        if (health.isRouter && health.slots.ocr === false) {
           send({
             type: "extraction_warning",
             message: wsMsg.ocr.visionModelNotRunning,
@@ -167,6 +178,7 @@ export async function runFileIngestion(ctx: IngestContext): Promise<void> {
         googleApiKey,
         tenantSettings,
         send,
+        chunks: weaviateService.chunkCollection(),
       });
       storedCount = stored.storedCount;
       await registerCollection({
@@ -215,7 +227,7 @@ export async function runFileIngestion(ctx: IngestContext): Promise<void> {
               // Progress from analysis goes to console only — WS may already be closed
               const m = msg as Record<string, unknown>;
               if (m.type !== "progress") {
-                logInfo(`[BG analysis] ${JSON.stringify(m).slice(0, 120)}`);
+                logDebug(`[BG analysis] ${JSON.stringify(m).slice(0, 120)}`);
               }
             },
           });
@@ -223,7 +235,7 @@ export async function runFileIngestion(ctx: IngestContext): Promise<void> {
             `[WS process_collection] Background LLM analysis complete for "${collection_name}"`,
           );
         } catch (bgErr) {
-          console.warn(
+          logWarn(
             `[WS process_collection] Background LLM analysis failed for "${collection_name}" (non-fatal):`,
             (bgErr as Error).message,
           );

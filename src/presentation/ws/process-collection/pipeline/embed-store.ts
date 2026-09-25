@@ -9,8 +9,12 @@ import { LOCAL_EMBED_MODELS, resolveEmbedModel } from "../../../../domain/infere
 import type { ProcessingMode } from "../../../../domain/inference/model-registry";
 import type { ExtractedRecord } from "../../../../application/ingestion/ingestion-engine";
 import { embedRecords } from "../../../../application/ingestion/pipeline/embed-stage";
+import { chunkRecords } from "../../../../application/ingestion/pipeline/chunk-stage";
+import type { ChunkStore } from "../../../../application/ingestion/pipeline/chunk-stage";
 import { upsertObjects } from "../../../../application/ingestion/pipeline/upsert-stage";
-import { plog } from "../../../../shared/pipeline-logger";
+import { plog, logWarn } from "../../../../shared/pipeline-logger";
+import { dataClassSchema } from "../../../../infrastructure/weaviate/data-class-schema";
+import { toRestClass } from "../../../../infrastructure/weaviate/schemas";
 import { buildBatchObjects } from "../frames";
 import { persistWeaviateBatch } from "./weaviate-batch";
 
@@ -23,7 +27,14 @@ export async function embedAndStore(opts: {
   googleApiKey: string;
   tenantSettings?: Record<string, unknown>;
   send: (msg: object) => void;
-}): Promise<{ storedCount: number; embedderProvider: string; embedderModel: string }> {
+  /** Where the records' chunks go. */
+  chunks: ChunkStore;
+}): Promise<{
+  storedCount: number;
+  chunkCount: number;
+  embedderProvider: string;
+  embedderModel: string;
+}> {
   const {
     records: typedRecords,
     collectionName: collection_name,
@@ -58,37 +69,17 @@ export async function embedAndStore(opts: {
   try {
     const schemaRes = await fetch(`${weaviateUrl}/v1/schema/${collection_name}`);
     if (!schemaRes.ok) {
+      // The class is described by the one definition the operator's rebuild also
+      // uses, so a class created here and a class created by a rebuild are the
+      // same class.
       await fetch(`${weaviateUrl}/v1/schema`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          class: collection_name,
-          description: `Ingested collection: ${collection_name}`,
-          vectorizer: "none",
-          vectorIndexType: "hnsw",
-          properties: [
-            { name: "content", dataType: ["text"] },
-            { name: "category", dataType: ["text"] },
-            { name: "keywords", dataType: ["text[]"] },
-            { name: "primary_date", dataType: ["text"] },
-            { name: "primary_value", dataType: ["number"] },
-            { name: "status", dataType: ["text"] },
-            { name: "priority", dataType: ["text"] },
-            { name: "image_url", dataType: ["text"] },
-            { name: "chart_labels", dataType: ["text[]"] },
-            { name: "chart_values", dataType: ["number[]"] },
-            { name: "raw_details", dataType: ["text"] },
-            { name: "source_filename", dataType: ["text"] },
-            { name: "tenant_id", dataType: ["text"] },
-          ],
-        }),
+        body: JSON.stringify(toRestClass(dataClassSchema(collection_name))),
       });
     }
   } catch (schemaErr) {
-    console.warn(
-      "[WS process_collection] Schema check/create failed:",
-      (schemaErr as Error).message,
-    );
+    logWarn("[WS process_collection] Schema check/create failed:", (schemaErr as Error).message);
   }
 
   // 2. Embed — the stage owns batching, progress and the zero-vector fallback;
@@ -113,14 +104,18 @@ export async function embedAndStore(opts: {
     records: texts.length,
   });
   const embedTs = Date.now();
+  // One vectorizer for the records and for their chunks: the chunks are the
+  // same text cut finer, so they are embedded by the same model, in the same
+  // dimension, and a chunk's vector means what its record's vector means.
+  const embedBatch = async (texts: string[]): Promise<number[][]> =>
+    useGemini && googleApiKey
+      ? embedBatchWithGemini(texts, googleApiKey, embedModel)
+      : EmbeddingService.forModel(localEmbedModelId).embed(texts);
   const embedding = await embedRecords(typedRecords, {
     // Cloud uses the Gemini Embedding API; local falls back to sentence-transformers,
     // via the tenant-configured LOCAL_EMBED_MODEL and the per-model cached instance
     // (default all-MiniLM-L6-v2 when no model is configured).
-    embed: (batch) =>
-      useGemini && googleApiKey
-        ? embedBatchWithGemini(batch, googleApiKey, embedModel)
-        : EmbeddingService.forModel(localEmbedModelId).embed(batch),
+    embed: embedBatch,
     provider: useGemini ? "gemini" : "local",
     model: embedModel,
     fallbackDimensions: mode === "cloud" ? 3072 : localEmbedDim,
@@ -133,7 +128,7 @@ export async function embedAndStore(opts: {
   });
   if (embedding.error) {
     // Records are still worth storing: content search works without vectors.
-    console.warn("[WS process_collection] Embedding failed, using zero vectors:", embedding.error);
+    logWarn("[WS process_collection] Embedding failed, using zero vectors:", embedding.error);
     send({
       type: "progress",
       percent: 94,
@@ -183,5 +178,35 @@ export async function embedAndStore(opts: {
     attempted: inserted.attempted,
   });
 
-  return { storedCount, embedderProvider, embedderModel };
+  // 5. Chunk the records — a question is asked of the chunks, not of the whole
+  //    record, and every chunk points back at the record it was cut from.
+  send({ type: "progress", percent: 98, label: "Chunking records…" });
+  const chunked = await chunkRecords(
+    batchObjects.map((object) => ({
+      id: object.id,
+      content: typeof object.properties["content"] === "string" ? object.properties["content"] : "",
+      properties: object.properties,
+    })),
+    {
+      collection: collection_name,
+      store: opts.chunks,
+      embed: embedBatch,
+      provider: embedderProvider,
+      model: embedderModel,
+      fallbackDimensions: mode === "cloud" ? 3072 : localEmbedDim,
+      onProgress: (done, total) =>
+        send({
+          type: "progress",
+          percent: 98 + Math.floor((done / total) * 2),
+          label: `Chunking ${done}/${total}…`,
+        }),
+    },
+  );
+  plog("WEAVIATE_CHUNKS_DONE", {
+    class: collection_name,
+    records: chunked.chunked,
+    chunks: chunked.chunks,
+  });
+
+  return { storedCount, chunkCount: chunked.chunks, embedderProvider, embedderModel };
 }

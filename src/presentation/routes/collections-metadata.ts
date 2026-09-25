@@ -17,9 +17,9 @@ import type { DecoratedApp } from "../../app/base";
 import type { CollectionMetadataPort, TenantPort } from "./route-deps";
 import { createCollectionGuards } from "./collections-guards";
 import { denialResponse } from "../http/denial";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
-import { asJsonObject } from "../http/json-object";
+import { asJsonObject } from "../../shared/json-object";
 
 export default function createCollectionsMetadataRoutes(
   app: DecoratedApp,
@@ -56,7 +56,7 @@ export default function createCollectionsMetadataRoutes(
           return { metadata, error: "" };
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
-          console.error("❌ Error getting metadata:", msg);
+          logError("❌ Error getting metadata:", msg);
           return { metadata: {}, error: msg };
         }
       })
@@ -88,7 +88,7 @@ export default function createCollectionsMetadataRoutes(
             return { metadata: updated || {}, error: "" };
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            console.error("❌ Error updating metadata:", msg);
+            logError("❌ Error updating metadata:", msg);
             return { metadata: {}, error: msg };
           }
         },
@@ -115,7 +115,7 @@ export default function createCollectionsMetadataRoutes(
             return { error: "" };
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            console.error("❌ Error clearing analysis metadata:", msg);
+            logError("❌ Error clearing analysis metadata:", msg);
             return { error: msg };
           }
         },
@@ -159,7 +159,7 @@ export default function createCollectionsMetadataRoutes(
               cleared.push(colName);
               logInfo(`  ✅ Cleared metadata: ${colName}`);
             } catch (e) {
-              console.warn(`  ⚠️  Failed to clear metadata for ${colName}:`, e);
+              logWarn(`  ⚠️  Failed to clear metadata for ${colName}:`, e);
             }
           }
 
@@ -167,7 +167,7 @@ export default function createCollectionsMetadataRoutes(
           return { error: "", cleared_count: cleared.length, cleared };
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
-          console.error("❌ Error clearing all collection metadata:", msg);
+          logError("❌ Error clearing all collection metadata:", msg);
           set.status = STATUS_BY_CODE.internal;
           return { error: msg, cleared_count: 0, cleared: [] };
         }
@@ -218,7 +218,7 @@ export default function createCollectionsMetadataRoutes(
 
           if (!gqlRes.ok) {
             const errText = await gqlRes.text();
-            console.error(`[files/records GET] Weaviate query failed ${gqlRes.status}: ${errText}`);
+            logError(`[files/records GET] Weaviate query failed ${gqlRes.status}: ${errText}`);
             set.status = STATUS_BY_CODE.internal;
             return { error: `Weaviate query failed: ${gqlRes.status}`, records: [], count: 0 };
           }
@@ -232,7 +232,7 @@ export default function createCollectionsMetadataRoutes(
           return { records, count: records.length, filename: source_filename, collection_name };
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
-          console.error("❌ Error fetching file records:", msg);
+          logError("❌ Error fetching file records:", msg);
           set.status = STATUS_BY_CODE.internal;
           return { error: msg, records: [], count: 0 };
         }
@@ -311,7 +311,7 @@ export default function createCollectionsMetadataRoutes(
           );
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
-          console.error("❌ Error serving source file:", msg);
+          logError("❌ Error serving source file:", msg);
           set.status = STATUS_BY_CODE.internal;
           return new Response(JSON.stringify({ error: msg }), { status: 500 });
         }
@@ -383,7 +383,7 @@ export default function createCollectionsMetadataRoutes(
               });
               if (delRes.ok || delRes.status === 204) deletedCount++;
             } catch (e) {
-              console.warn(`   ⚠ Failed to delete object ${id}:`, (e as Error).message);
+              logWarn(`   ⚠ Failed to delete object ${id}:`, (e as Error).message);
             }
           }
 
@@ -450,13 +450,13 @@ export default function createCollectionsMetadataRoutes(
               }
             }
           } catch (metaErr) {
-            console.warn("   ⚠ Failed to update metadata:", (metaErr as Error).message);
+            logWarn("   ⚠ Failed to update metadata:", (metaErr as Error).message);
           }
 
           return { success: true, deleted_count: deletedCount, filename: source_filename };
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
-          console.error("❌ Error deleting file records:", msg);
+          logError("❌ Error deleting file records:", msg);
           set.status = STATUS_BY_CODE.internal;
           return { success: false, error: msg, deleted_count: 0 };
         }

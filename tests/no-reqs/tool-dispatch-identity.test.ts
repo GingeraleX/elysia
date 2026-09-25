@@ -11,25 +11,29 @@
  * The table is the last piece of wiring a per-tool extraction leaves behind, so
  * it gets its own assertion: reference equality between each key and the
  * handler module's export. It is not a behaviour test — it is the statement that
- * the six handlers are wired to the six names, which no turn can observe without
+ * every handler is wired to its own name, which no turn can observe without
  * running the real one.
  */
 import { describe, expect, it } from "bun:test";
 import { builtinToolDispatch } from "../../src/application/chat/pipeline/tool-stage";
 import { aggregateTool } from "../../src/application/chat/pipeline/tools/aggregate";
 import { queryTool } from "../../src/application/chat/pipeline/tools/query";
+import { recallTool } from "../../src/application/chat/pipeline/tools/recall";
 import { retrieveStructuredTool } from "../../src/application/chat/pipeline/tools/retrieve-structured";
+import { silkodeTool } from "../../src/application/chat/pipeline/tools/silkode";
 import { textResponseTool } from "../../src/application/chat/pipeline/tools/text-response";
 import { visualizeTool } from "../../src/application/chat/pipeline/tools/visualize";
 import { webSearchTool } from "../../src/application/chat/pipeline/tools/web-search";
 
 const EXPECTED = {
   text_response: textResponseTool,
+  recall: recallTool,
   query: queryTool,
   aggregate: aggregateTool,
   visualize: visualizeTool,
   retrieve_structured: retrieveStructuredTool,
   web_search: webSearchTool,
+  silkode: silkodeTool,
 };
 
 describe("builtinToolDispatch", () => {
@@ -44,7 +48,7 @@ describe("builtinToolDispatch", () => {
     expect(new Set(handlers).size).toBe(handlers.length);
   });
 
-  it("exports only these six names", () => {
+  it("exports exactly the registry's names", () => {
     expect(Object.keys(builtinToolDispatch).sort()).toEqual(Object.keys(EXPECTED).sort());
   });
 });

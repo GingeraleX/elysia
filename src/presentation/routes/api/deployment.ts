@@ -8,9 +8,10 @@
 import type { DecoratedApp } from "../../../app/base";
 import { defaultBackendConfig, defaultFrontendConfig } from "../../../domain/config/defaults";
 import { STATUS_BY_CODE } from "../../http/errors";
-import { asJsonObject } from "../../http/json-object";
+import { asJsonObject } from "../../../shared/json-object";
 import { ONLINE_CONFIG, buildModelsResponse } from "../../../domain/inference/model-registry";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logError } from "../../../shared/pipeline-logger";
+import { redactBackendConfig, redactFrontendConfig } from "../config-redaction";
 import type { RuntimeState } from "../../../infrastructure/inference/runtime/runtime-state";
 import type { CollectionLifecyclePort, CollectionMetadataPort } from "../route-deps";
 import { providerHost } from "./provider-host";
@@ -48,7 +49,7 @@ export const createApiDeploymentRoutes = (
         };
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        console.error("❌ Error deleting collection:", msg);
+        logError("❌ Error deleting collection:", msg);
         set.status = STATUS_BY_CODE.internal;
         return { status: "error", message: msg, error: msg };
       }
@@ -60,6 +61,8 @@ export const createApiDeploymentRoutes = (
   // Mirrors the config shape expected by the frontend importer.
   // The overrides are caller-chosen keys, so the body is checked as an object
   // (`asJsonObject`) instead of through a schema that would reshape a stray array.
+  // The defaults read the deployment's credentials from the environment and the
+  // route has no gate, so they leave masked like every other config response.
   return deleteCollection.post("/api/default_config", ({ body, set }) => {
     const overrides = asJsonObject(body ?? {});
     if (!overrides) {
@@ -87,8 +90,8 @@ export const createApiDeploymentRoutes = (
         port: parseInt(process.env.WEAVIATE_PORT ?? "8080"),
         grpc_port: parseInt(process.env.WEAVIATE_GRPC_PORT ?? "50051"),
       },
-      backend_config: defaultBackendConfig("default"),
-      frontend_config: defaultFrontendConfig(),
+      backend_config: redactBackendConfig(defaultBackendConfig("default")),
+      frontend_config: redactFrontendConfig(defaultFrontendConfig()),
       available_models: buildModelsResponse(),
     };
 

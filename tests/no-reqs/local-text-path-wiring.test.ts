@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import * as textPath from "../../src/application/ingestion/extract/text-path";
+import { routerHealth } from "../support/local-endpoint-health";
 
 let healthSpy: ReturnType<typeof spyOn> | null = null;
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
@@ -28,7 +29,7 @@ const settings = {
 const payload = Buffer.from("A customer note about a late delivery.").toString("base64");
 
 beforeEach(() => {
-  healthSpy = spyOn(connection, "checkSlotHealth").mockResolvedValue(true);
+  healthSpy = spyOn(connection, "probeLocalEndpoint").mockResolvedValue(routerHealth());
   fetchSpy = spyOn(globalThis, "fetch");
   fetchSpy.mockImplementation(
     fetchStub(

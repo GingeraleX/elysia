@@ -6,6 +6,7 @@
 import type { EmbeddingHandler, RawChunk } from "../types";
 import { CsvChunker } from "../chunkers/csv-chunker";
 import { parse } from "csv-parse/sync";
+import { logError } from "../../../shared/pipeline-logger";
 
 export class CsvHandler implements EmbeddingHandler {
   private chunker = new CsvChunker();
@@ -28,7 +29,7 @@ export class CsvHandler implements EmbeddingHandler {
       });
       return this.chunker.chunk(records as Record<string, unknown>[]);
     } catch (error) {
-      console.error("❌ CSV parsing error:", error);
+      logError("❌ CSV parsing error:", error);
       throw new Error(
         `Failed to parse CSV: ${error instanceof Error ? error.message : "unknown error"}`,
         { cause: error },

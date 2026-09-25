@@ -28,7 +28,7 @@
 
 import type { DecoratedApp } from "../../app/base";
 import type { ClientPort, TenantPort } from "./route-deps";
-import type { ScopeTenantPort } from "../../application/tenancy/caller-scope";
+import { scopeDepsFor, type ScopeTenantPort } from "../../application/tenancy/caller-scope";
 import { extractToken, verifyToken } from "../middleware/tenancy";
 import { detectLocale, getMessages } from "../../domain/locales";
 import type { Messages } from "../../domain/locales/types";
@@ -118,7 +118,9 @@ async function resolveViewer(
 
   // Membership in Weaviate is authoritative for tenancy; the PostgreSQL column
   // is the fallback for an account whose membership row is missing.
-  const resolved = await weaviateService.resolveTenantForUser(user.id).catch(() => null);
+  const resolved = await scopeDepsFor(weaviateService)
+    .resolveTenantForUser(user.id)
+    .catch(() => null);
   return {
     userId: user.id,
     role: user.role,
@@ -418,7 +420,9 @@ export default function createPresetRoutes(
           );
         }
 
-        const { messages, decision } = await gate(ctx, "delete");
+        const { messages, decision } = await gate(ctx, "delete", {
+          requestedTenantId: (ctx.query as { tenant_id?: string } | undefined)?.tenant_id ?? null,
+        });
         if (!decision.allowed) return deny(decision.reason, messages);
 
         const removed = await presets.deletePreset(decision.tenantId, id);
@@ -437,7 +441,9 @@ export default function createPresetRoutes(
           );
         }
 
-        const { messages, decision } = await gate(ctx, "setDefault");
+        const { messages, decision } = await gate(ctx, "setDefault", {
+          requestedTenantId: (ctx.query as { tenant_id?: string } | undefined)?.tenant_id ?? null,
+        });
         if (!decision.allowed) return deny(decision.reason, messages);
 
         const updated = await presets.setDefaultPreset(decision.tenantId, id);

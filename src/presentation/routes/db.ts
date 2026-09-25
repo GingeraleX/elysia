@@ -3,7 +3,7 @@
  * Mirrors: remote/elysia/elysia/api/routes/db.py
  *
  * Endpoints (all prefixed /db):
- *   GET    /:user_id/saved_trees               → list all conversations
+ *   GET    /:user_id/saved_trees               → one page of conversations
  *   GET    /:user_id/load_tree/:conv_id         → load a single conversation
  *   POST   /:user_id/save_tree/:conv_id         → save / update a conversation
  *   DELETE /:user_id/delete_tree/:conv_id       → delete a conversation
@@ -11,10 +11,18 @@
 
 import type { DecoratedApp } from "../../app/base";
 import { t } from "elysia";
-import type { ConversationPort, TenantPort } from "./route-deps";
+import { conversationPageRequest } from "@enviria/contracts";
+import type { ConversationPageRequest } from "@enviria/contracts";
+import type { ConversationPort, FeedbackVotesPort, TenantPort } from "./route-deps";
 import { denialResponse } from "../http/denial";
 import { resolveCallerScope, scopeDepsFor } from "../../application/tenancy/caller-scope";
+import { purgeRawAuditForConversation } from "../../application/chat/raw-audit";
+import {
+  deleteConversation,
+  type ConversationDeletionPort,
+} from "../../application/conversation/conversation-deletion";
 import { STATUS_BY_CODE } from "../http/errors";
+import { logError } from "../../shared/pipeline-logger";
 
 /**
  * A conversation saves a title and the tree itself. Both are optional because a
@@ -26,9 +34,21 @@ const SAVE_TREE_BODY = t.Object({
   rebuild: t.Optional(t.Array(t.Unknown())),
 });
 
+/**
+ * A page with nothing in it, still shaped like a page.
+ *
+ * A caller whose tenant did not resolve, or whose read failed, is told the same
+ * thing as a caller with no history: nothing here, nothing further. An envelope
+ * that dropped `total` on the error path would leave the sidebar unable to tell
+ * "empty" from "unread".
+ */
+function emptyPage(page: ConversationPageRequest) {
+  return { trees: {}, total: 0, ...page };
+}
+
 export default function createDbRoutes(
   app: DecoratedApp,
-  weaviateService: ConversationPort & TenantPort,
+  weaviateService: ConversationPort & FeedbackVotesPort & TenantPort,
 ) {
   /**
    * Conversation rows are addressed by `:user_id` in the path, which used to be
@@ -46,41 +66,68 @@ export default function createDbRoutes(
       scopeDepsFor(weaviateService),
     );
 
+  /**
+   * What deleting a conversation has to clear: the rows the service owns, and
+   * the audit buffer that lives in this process rather than in Weaviate.
+   */
+  const deletion: ConversationDeletionPort = {
+    deleteFeedbackForConversation: (userId, conversationId) =>
+      weaviateService.deleteFeedbackForConversation(userId, conversationId),
+    deleteTree: (userId, conversationId) => weaviateService.deleteTree(userId, conversationId),
+    purgeRawAudit: purgeRawAuditForConversation,
+  };
+
   return app.group("/db", (app) =>
     app
 
       // ── GET /:user_id/saved_trees ─────────────────────────────────────────
-      .get("/:user_id/saved_trees", async ({ params, headers: reqHeaders }) => {
-        const { user_id } = params;
-        const headers = { "Cache-Control": "no-cache" };
+      .get(
+        "/:user_id/saved_trees",
+        async ({ params, query, headers: reqHeaders }) => {
+          const { user_id } = params;
+          const headers = { "Cache-Control": "no-cache" };
+          const page = conversationPageRequest(query);
 
-        try {
-          // Guests resolve to the showcase tenant, so their list works without
-          // an account while never reaching another tenant's rows.
-          const scoped = await callerScope(reqHeaders, user_id);
-          if (!scoped.ok) return denialResponse(scoped.denial);
-          const tenantId = scoped.scope.tenantId;
-          if (!tenantId) {
-            return new Response(JSON.stringify({ trees: {}, error: "" }), {
+          try {
+            // Guests resolve to the showcase tenant, so their list works without
+            // an account while never reaching another tenant's rows.
+            const scoped = await callerScope(reqHeaders, user_id);
+            if (!scoped.ok) return denialResponse(scoped.denial);
+            const tenantId = scoped.scope.tenantId;
+            if (!tenantId) {
+              return new Response(JSON.stringify({ ...emptyPage(page), error: "" }), {
+                status: 200,
+                headers: { ...headers, "Content-Type": "application/json" },
+              });
+            }
+
+            const { trees, total } = await weaviateService.getSavedTrees(
+              scoped.scope.userId,
+              tenantId,
+              page,
+            );
+            return new Response(JSON.stringify({ trees, total, ...page, error: "" }), {
               status: 200,
               headers: { ...headers, "Content-Type": "application/json" },
             });
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            logError("❌ /db saved_trees:", msg);
+            return new Response(JSON.stringify({ ...emptyPage(page), error: msg }), {
+              status: 500,
+              headers: { ...headers, "Content-Type": "application/json" },
+            });
           }
-
-          const trees = await weaviateService.getSavedTrees(scoped.scope.userId, tenantId);
-          return new Response(JSON.stringify({ trees, error: "" }), {
-            status: 200,
-            headers: { ...headers, "Content-Type": "application/json" },
-          });
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          console.error("❌ /db saved_trees:", msg);
-          return new Response(JSON.stringify({ trees: {}, error: msg }), {
-            status: 500,
-            headers: { ...headers, "Content-Type": "application/json" },
-          });
-        }
-      })
+        },
+        {
+          // Bounded on the way in as well as on the way out: the contract clamps
+          // the page, and this refuses a value that is not a number at all.
+          query: t.Object({
+            limit: t.Optional(t.Number()),
+            offset: t.Optional(t.Number()),
+          }),
+        },
+      )
 
       // ── GET /:user_id/load_tree/:conversation_id ──────────────────────────
       .get("/:user_id/load_tree/:conversation_id", async ({ params, headers: reqHeaders }) => {
@@ -91,14 +138,24 @@ export default function createDbRoutes(
           const scoped = await callerScope(reqHeaders, user_id);
           if (!scoped.ok) return denialResponse(scoped.denial);
           const rebuild = await weaviateService.loadTree(scoped.scope.userId, conversation_id);
-          return new Response(JSON.stringify({ rebuild, error: "" }), {
+          // The ratings this reader cast on these turns, so the chat that
+          // rebuilds the transcript can show them again. A transcript that
+          // cannot be read is a failed read; ratings that cannot be read are
+          // only missing ratings, and the transcript still opens.
+          const feedback = await weaviateService
+            .feedbackForConversation(scoped.scope.userId, conversation_id)
+            .catch((e: unknown) => {
+              logError("❌ /db load_tree ratings:", e instanceof Error ? e.message : e);
+              return {};
+            });
+          return new Response(JSON.stringify({ rebuild, feedback, error: "" }), {
             status: 200,
             headers: { ...headers, "Content-Type": "application/json" },
           });
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          console.error("❌ /db load_tree:", msg);
-          return new Response(JSON.stringify({ rebuild: [], error: msg }), {
+          logError("❌ /db load_tree:", msg);
+          return new Response(JSON.stringify({ rebuild: [], feedback: {}, error: msg }), {
             status: 500,
             headers: { ...headers, "Content-Type": "application/json" },
           });
@@ -134,7 +191,7 @@ export default function createDbRoutes(
             return { error: "" };
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            console.error("❌ /db save_tree:", msg);
+            logError("❌ /db save_tree:", msg);
             set.status = STATUS_BY_CODE.internal;
             return { error: msg };
           }
@@ -152,11 +209,11 @@ export default function createDbRoutes(
           try {
             const scoped = await callerScope(reqHeaders, user_id, "write");
             if (!scoped.ok) return denialResponse(scoped.denial);
-            await weaviateService.deleteTree(scoped.scope.userId, conversation_id);
+            await deleteConversation(deletion, scoped.scope.userId, conversation_id);
             return { error: "" };
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            console.error("❌ /db delete_tree:", msg);
+            logError("❌ /db delete_tree:", msg);
             set.status = STATUS_BY_CODE.internal;
             return { error: msg };
           }

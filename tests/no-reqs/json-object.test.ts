@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { asJsonObject } from "../../src/presentation/http/json-object";
+import { asJsonObject } from "../../src/shared/json-object";
 
 /**
  * The predicate exists because a TypeBox `Record` schema does not reject a

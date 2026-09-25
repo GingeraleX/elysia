@@ -11,7 +11,7 @@ import {
   detectLocalContext,
 } from "../../../../application/ingestion/ingestion-engine";
 import type { RawFilePayload } from "../../../../application/ingestion/file-preprocessor";
-import { logInfo } from "../../../../shared/pipeline-logger";
+import { logInfo, logWarn } from "../../../../shared/pipeline-logger";
 
 export async function detectDocumentContext(opts: {
   files: readonly RawFilePayload[];
@@ -43,7 +43,7 @@ export async function detectDocumentContext(opts: {
         logInfo(`[WS process_collection] Auto-detected context: "${detected}"`);
       }
     } catch (ctxErr) {
-      console.warn(
+      logWarn(
         "[WS process_collection] Context detection failed (non-fatal):",
         (ctxErr as Error).message,
       );
@@ -74,7 +74,7 @@ export async function detectDocumentContext(opts: {
         logInfo(`[WS process_collection] Auto-detected context (local): "${detected}"`);
       }
     } catch (ctxErr) {
-      console.warn(
+      logWarn(
         "[WS process_collection] Local context detection failed (non-fatal):",
         (ctxErr as Error).message,
       );

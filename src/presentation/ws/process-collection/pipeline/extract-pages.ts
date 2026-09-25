@@ -14,6 +14,7 @@ import type { RawFilePayload } from "../../../../application/ingestion/file-prep
 import type { ProcessingMode } from "../../../../domain/inference/model-registry";
 import type { RuntimeState } from "../../../../infrastructure/inference/runtime/runtime-state";
 import { cleanSourceFilename, isVisionPage, pageProgressLabel } from "../frames";
+import { logWarn } from "../../../../shared/pipeline-logger";
 
 export async function extractPages(opts: {
   files: readonly RawFilePayload[];
@@ -97,7 +98,7 @@ export async function extractPages(opts: {
           mode === "local"
             ? `Local ${(settingsWithStack?.STACK_MODE as string) ?? "conversation"} mode — check that the correct AI model is running and restart the stack if needed.`
             : "Cloud mode — check your Gemini API key is valid.";
-        console.warn(`[WS process_collection] 0 records from ${file.filename} — ${modeHint}`);
+        logWarn(`[WS process_collection] 0 records from ${file.filename} — ${modeHint}`);
         send({
           type: "extraction_warning",
           file: file.filename,
@@ -124,7 +125,7 @@ export async function extractPages(opts: {
         // first page, warn about this file but continue — don't discard everything.
         // Only abort completely when the very first file fails (stack clearly not running).
         if (allRecords.length > 0 || i > 0) {
-          console.warn(
+          logWarn(
             `[WS process_collection] Skipping ${file.filename} (model unavailable): ${e.message}`,
           );
           send({

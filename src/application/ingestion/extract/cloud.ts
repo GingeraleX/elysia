@@ -11,6 +11,7 @@ import { csvToText, loadGenAI } from "./connection";
 import { parseExtractionJson, stripThinkingBlocks } from "../../../domain/ingestion/parsing";
 import { buildExtractionPrompt } from "../../../domain/ingestion/prompts";
 import type { ExtractedRecord } from "../../../domain/ingestion/record";
+import { logWarn, logError } from "../../../shared/pipeline-logger";
 
 export async function extractCloud(
   imageBase64: string,
@@ -23,7 +24,7 @@ export async function extractCloud(
 ): Promise<ExtractedRecord[]> {
   const GoogleGenAI = await loadGenAI();
   if (!GoogleGenAI) {
-    console.warn("[IngestionEngine] @google/genai not installed — cloud extraction unavailable");
+    logWarn("[IngestionEngine] @google/genai not installed — cloud extraction unavailable");
     return [];
   }
 
@@ -83,7 +84,7 @@ export async function extractCloud(
     ) {
       throw e;
     }
-    console.error(`[IngestionEngine][Cloud] ${filename}: ${msg}`);
+    logError(`[IngestionEngine][Cloud] ${filename}: ${msg}`);
     return [];
   }
 }

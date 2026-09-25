@@ -1,6 +1,12 @@
 import { CollectionAnalysisMetadata } from "./collection-analysis-metadata";
+import { CollectionAggregate } from "./collection-aggregate";
+import type { CollectionAggregateRequest, CollectionAggregateResult } from "./collection-aggregate";
 import { CollectionData } from "./collection-data";
 import { CollectionRegistry } from "./collection-registry";
+import { CollectionSchema } from "./collection-schema";
+import { CollectionSearch } from "./collection-search";
+import type { CollectionSearchRequest, CollectionSearchResult } from "./collection-search";
+import type { PropertyTypes } from "../../domain/retrieval/filter-model";
 import type { CollectionMetadata, CollectionRow, DocumentConfig } from "./service";
 import type { WeaviateQueryPort } from "./tenant-repository";
 
@@ -19,12 +25,18 @@ import type { WeaviateQueryPort } from "./tenant-repository";
 export class CollectionRepository {
   private readonly registry: CollectionRegistry;
   private readonly analysis: CollectionAnalysisMetadata;
+  private readonly aggregate: CollectionAggregate;
   private readonly data: CollectionData;
+  private readonly schema: CollectionSchema;
+  private readonly search: CollectionSearch;
 
   constructor(port: WeaviateQueryPort) {
     this.registry = new CollectionRegistry(port);
     this.analysis = new CollectionAnalysisMetadata(port);
+    this.aggregate = new CollectionAggregate(port);
     this.data = new CollectionData(port);
+    this.schema = new CollectionSchema(port);
+    this.search = new CollectionSearch(port);
   }
 
   async findCollectionMetadata(
@@ -85,6 +97,33 @@ export class CollectionRepository {
     queryVector?: number[];
   }): Promise<{ items: unknown[] }> {
     return this.data.semanticSearch(opts);
+  }
+
+  /**
+   * Run one of the four searches over a collection.
+   *
+   * The shape of the question — which search, which filter, which order — is
+   * decided by the caller; this is the part that knows how to ask the database.
+   */
+  async searchCollection(request: CollectionSearchRequest): Promise<CollectionSearchResult> {
+    return this.search.search(request);
+  }
+
+  /**
+   * Compute one aggregate over one collection.
+   *
+   * What to compute and with which filter is decided by the caller; this is
+   * the part that knows how to ask the database for the numbers.
+   */
+  async aggregateCollection(
+    request: CollectionAggregateRequest,
+  ): Promise<CollectionAggregateResult> {
+    return this.aggregate.aggregate(request);
+  }
+
+  /** The properties a collection has, and their types, as they are right now. */
+  async collectionPropertyTypes(collection_name: string): Promise<PropertyTypes> {
+    return this.schema.propertyTypes(collection_name);
   }
 
   async getObjectById(

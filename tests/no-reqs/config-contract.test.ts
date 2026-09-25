@@ -51,6 +51,10 @@ describe("config defaults vs the shared contract", () => {
     expectKeysAgree(defaultSettings(), settingsSchema);
   });
 
+  it("should leave owner-managed ERP absent until configured", () => {
+    expect(defaultSettings().ERP).toBeUndefined();
+  });
+
   it("should produce exactly the keys backendConfigSchema declares", () => {
     expectKeysAgree(defaultBackendConfig("config-1"), backendConfigSchema);
   });

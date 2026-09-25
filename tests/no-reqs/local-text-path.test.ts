@@ -19,10 +19,14 @@ import { fetchStub } from "./support/fetch-stub";
 import * as connection from "../../src/application/ingestion/extract/connection";
 import { RouterConnectionError } from "../../src/application/ingestion/extract/connection";
 import { defined } from "../support/narrow";
+import { routerHealth, singleModelHealth } from "../support/local-endpoint-health";
+import type { LocalSlot } from "../../src/domain/inference/model-registry";
 
 let requests: Array<{ url: string; body: Record<string, unknown> }>;
-let probes: number[];
-let slotsUp: Record<number, boolean>;
+/** How many times the endpoint was asked how it is doing. */
+let probes: number;
+/** The slots the endpoint reports as down. */
+let slotsDown: LocalSlot[];
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
 let healthSpy: ReturnType<typeof spyOn> | null = null;
 
@@ -64,12 +68,12 @@ const userMessage = (body: Record<string, unknown>): string =>
 
 beforeEach(() => {
   requests = [];
-  probes = [];
-  slotsUp = {};
-  healthSpy = spyOn(connection, "checkSlotHealth");
-  healthSpy.mockImplementation(async (port: number) => {
-    probes.push(port);
-    return slotsUp[port] ?? true;
+  probes = 0;
+  slotsDown = [];
+  healthSpy = spyOn(connection, "probeLocalEndpoint");
+  healthSpy.mockImplementation(async () => {
+    probes++;
+    return routerHealth(slotsDown);
   });
 });
 
@@ -107,7 +111,7 @@ describe("the tiny-content guard", () => {
 
 describe("slot health", () => {
   it("re-points text at the Brain model when Flash is down", async () => {
-    slotsUp = { 8082: false };
+    slotsDown = ["flash"];
     serve(() => oneRecord());
 
     await extractLocal(
@@ -118,12 +122,29 @@ describe("slot health", () => {
       settings("conversation"),
     );
 
-    expect(probes).toEqual([8082, 8081]);
+    // One probe answers for every slot.
+    expect(probes).toBe(1);
     expect(defined(requests[0]).body.model).toBe("complex-x");
   });
 
+  it("makes the call when the endpoint is a single-model server, which has no slots", async () => {
+    healthSpy.mockImplementation(async () => singleModelHealth());
+    serve(() => oneRecord());
+
+    const records = await extractLocal(
+      base64("A customer note about a late delivery."),
+      "text/plain",
+      "n.txt",
+      "c",
+      settings("conversation"),
+    );
+
+    expect(records).toHaveLength(1);
+    expect(requests).toHaveLength(1);
+  });
+
   it("refuses when Flash and Brain are both down in conversation mode", async () => {
-    slotsUp = { 8082: false, 8081: false };
+    slotsDown = ["flash", "brain"];
     serve(() => oneRecord());
 
     await expect(
@@ -141,7 +162,7 @@ describe("slot health", () => {
   });
 
   it("refuses when Flash is down in ingestion mode, naming the mode", async () => {
-    slotsUp = { 8082: false };
+    slotsDown = ["flash"];
     serve(() => oneRecord());
 
     await expect(
@@ -157,7 +178,7 @@ describe("slot health", () => {
     );
   });
 
-  it("never probes Flash in ocr-solo, where the OCR model answers text", async () => {
+  it("uses the OCR model in ocr-solo, where no Flash slot is consulted", async () => {
     serve(() => oneRecord());
 
     await extractLocal(
@@ -168,12 +189,11 @@ describe("slot health", () => {
       settings("ocr-solo"),
     );
 
-    expect(probes).not.toContain(8082);
     expect(defined(requests[0]).body.model).toBe("ocr-x");
   });
 
   it("refuses when the Big Brain slot is still loading", async () => {
-    slotsUp = { 8081: false };
+    slotsDown = ["brain"];
     serve(() => oneRecord());
 
     await expect(
@@ -248,7 +268,7 @@ describe("the zero-record Brain retry", () => {
   });
 
   it("does not retry when the Brain slot is down", async () => {
-    slotsUp = { 8081: false };
+    slotsDown = ["brain"];
     serve(() => completion("[]"));
 
     await extractLocal(
@@ -314,7 +334,7 @@ describe("CSV", () => {
 
 describe("the error a dead slot raises", () => {
   it("is a RouterConnectionError, so the websocket can abort the loop", async () => {
-    slotsUp = { 8082: false, 8081: false };
+    slotsDown = ["flash", "brain"];
     serve(() => oneRecord());
 
     const error = await extractLocal(

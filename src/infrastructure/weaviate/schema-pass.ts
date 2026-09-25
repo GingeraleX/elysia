@@ -13,10 +13,10 @@
  * retry rules can be exercised against a fake client.
  */
 import type { WeaviateClient as V3Client, WeaviateField } from "weaviate-client";
-import { WEAVIATE_CLASSES } from "./schemas";
-import type { ClassProperty } from "./schemas";
+import { WEAVIATE_CLASSES, toRestClass } from "./schemas";
+import type { ClassDefinition, ClassProperty, WeaviateDataType } from "./schemas";
 import { errorMessage } from "./errors";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn, logError } from "../../shared/pipeline-logger";
 
 /** A property definition inside a Weaviate class schema. */
 export interface SchemaProperty {
@@ -92,6 +92,170 @@ export function needsTokenizationFix(
 }
 
 /**
+ * What a rebuild did to one class.
+ *
+ * `created` — the class was not there and now is.
+ * `properties-added` — the class was there and gained the properties it lacked.
+ * `up-to-date` — the class already had everything the schema declares.
+ */
+export interface ClassUpgradeOutcome {
+  className: string;
+  status: "created" | "properties-added" | "up-to-date";
+  addedProperties: string[];
+}
+
+/**
+ * The slice of a Weaviate client the class upgrade needs.
+ *
+ * The upgrade asks four things of a client — does the class exist, create it,
+ * read its properties, add one — and nothing else. Naming that slice keeps the
+ * SDK out of the upgrade's own logic and lets a test double implement the
+ * contract exactly, instead of asserting a client type it does not have: the
+ * compiler then says so the moment the upgrade asks for a fifth thing.
+ */
+export interface ClassUpgradeClient {
+  collections: {
+    exists: (name: string) => Promise<boolean>;
+    createFromSchema: (schema: ClassDefinition) => Promise<unknown>;
+    get: (name: string) => ClassUpgradeTarget;
+  };
+}
+
+/** A class as the upgrade sees it: its configuration and its properties. */
+export interface ClassUpgradeTarget {
+  config: {
+    get: () => Promise<{ properties: ReadonlyArray<{ name: string }> }>;
+    addProperty: (property: UpgradeProperty) => Promise<void>;
+  };
+}
+
+/** The property the upgrade adds to a class. */
+export interface UpgradeProperty {
+  name: string;
+  dataType: WeaviateDataType;
+  tokenization?: "word" | "field";
+  description?: string;
+}
+
+/**
+ * The SDK client seen through the slice the upgrade needs.
+ *
+ * This is the one place that knows both shapes — the SDK on the left, the port
+ * on the right. Everything the upgrade does works against the port, so the
+ * conversion from `ClassDefinition` to the REST schema happens here and
+ * nowhere else.
+ */
+export function classUpgradeClient(client: V3Client): ClassUpgradeClient {
+  return {
+    collections: {
+      exists: (name) => client.collections.exists(name),
+      createFromSchema: (schema) => client.collections.createFromSchema(toRestClass(schema)),
+      get: (name) => {
+        const target = client.collections.get(name);
+        return {
+          config: {
+            get: async () => {
+              const config = await target.config.get();
+              return {
+                properties: config.properties.map((property) => ({ name: property.name })),
+              };
+            },
+            addProperty: async (property) => {
+              await target.config.addProperty({
+                name: property.name,
+                dataType: property.dataType,
+                ...(property.tokenization ? { tokenization: property.tokenization } : {}),
+                ...(property.description ? { description: property.description } : {}),
+              });
+            },
+          },
+        };
+      },
+    },
+  };
+}
+
+/**
+ * Bring one class up to the shape `schema` declares.
+ *
+ * A class that does not exist is created; a class that exists but lacks a
+ * property gets it added. Nothing else is touched: no class is dropped and no
+ * object is read or written, because a collection's data class is shared by
+ * every tenant that uses the collection and its rows are theirs.
+ *
+ * The tokenization rebuild — export, drop, recreate, reimport — is deliberately
+ * NOT part of this. Weaviate cannot change a live property's tokenization any
+ * other way, but that branch destroys the rows it reimports, so it belongs to
+ * the boot pass, where the classes are the platform's own.
+ */
+export async function ensureClassUpToDate(
+  client: ClassUpgradeClient,
+  schema: ClassDefinition,
+): Promise<ClassUpgradeOutcome> {
+  const className = schema.name;
+
+  if (!(await client.collections.exists(className))) {
+    await client.collections.createFromSchema(schema);
+    return { className, status: "created", addedProperties: [] };
+  }
+
+  const config = await client.collections.get(className).config.get();
+  const present = new Set(config.properties.map((property) => property.name));
+  const missing = missingProperties(schema.properties, present);
+  const addedProperties = await addProperties(client, className, missing);
+
+  return {
+    className,
+    status: missing.length > 0 ? "properties-added" : "up-to-date",
+    addedProperties,
+  };
+}
+
+/** The properties a class does not have yet. */
+function missingProperties(
+  desired: readonly ClassProperty[],
+  present: ReadonlySet<string>,
+): ClassProperty[] {
+  return desired.filter((property) => !present.has(property.name));
+}
+
+/**
+ * Add properties to a class, and report the ones that took.
+ *
+ * A property Weaviate already has is not a failure — two callers can race to
+ * add the same one — so "already exists" is swallowed and the rest of the
+ * properties still get their chance.
+ */
+async function addProperties(
+  client: ClassUpgradeClient,
+  className: string,
+  missing: readonly ClassProperty[],
+): Promise<string[]> {
+  const added: string[] = [];
+
+  for (const property of missing) {
+    try {
+      await client.collections.get(className).config.addProperty({
+        name: property.name,
+        // The tuple type guarantees exactly one entry, so no lookup can fail.
+        dataType: property.dataType[0],
+        ...(property.tokenization ? { tokenization: property.tokenization } : {}),
+        ...(property.description ? { description: property.description } : {}),
+      });
+      added.push(property.name);
+    } catch (e: unknown) {
+      if (!(e instanceof Error) || !e.message.includes("already exists")) {
+        logWarn(
+          `⚠️  Could not add property ${property.name} to ${className}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+  }
+
+  return added;
+}
+
+/**
  * Initialize all Weaviate schema classes with retry logic for cluster stability.
  *
  * TOKENIZATION MIGRATION: If an existing class has text properties that lack
@@ -109,7 +273,7 @@ export async function initializeSchema(deps: SchemaPassDeps): Promise<void> {
   try {
     await waitForReady();
   } catch (error) {
-    console.error("❌ Weaviate health check failed:", error);
+    logError("❌ Weaviate health check failed:", error);
     throw error;
   }
 
@@ -177,7 +341,7 @@ export async function initializeSchema(deps: SchemaPassDeps): Promise<void> {
             properties: obj.properties,
           });
         } catch (e: unknown) {
-          console.warn(
+          logWarn(
             `  ⚠️  Re-import failed for ${className}/${obj.uuid}: ${e instanceof Error ? e.message : String(e)}`,
           );
         }
@@ -202,15 +366,7 @@ export async function initializeSchema(deps: SchemaPassDeps): Promise<void> {
         logInfo(`→ Creating ${className}...`);
         // createFromSchema takes the same REST class definition the v2 creator took,
         // so vectorizer/index type and per-property tokenization keep their meaning.
-        await (
-          await getClient()
-        ).collections.createFromSchema({
-          class: className,
-          description: classConfig.description,
-          vectorizer: "none",
-          vectorIndexType: classConfig.vectorIndexType || "hnsw",
-          properties: desiredProps,
-        });
+        await (await getClient()).collections.createFromSchema(toRestClass(classConfig));
         logInfo(`✓ ${className} created`);
       } else if (needsTokenizationFix(existingClass, desiredProps)) {
         // Tokenization mismatch — must drop + recreate (Weaviate doesn't allow altering tokenization)
@@ -223,15 +379,7 @@ export async function initializeSchema(deps: SchemaPassDeps): Promise<void> {
         await (await getClient()).collections.delete(className);
         logInfo(`  Dropped old ${className} class`);
 
-        await (
-          await getClient()
-        ).collections.createFromSchema({
-          class: className,
-          description: classConfig.description,
-          vectorizer: "none",
-          vectorIndexType: classConfig.vectorIndexType || "hnsw",
-          properties: desiredProps,
-        });
+        await (await getClient()).collections.createFromSchema(toRestClass(classConfig));
         logInfo(`  Recreated ${className} with correct tokenization`);
 
         await reimportObjects(className, exported);
@@ -239,26 +387,10 @@ export async function initializeSchema(deps: SchemaPassDeps): Promise<void> {
       } else {
         // Add any new properties that are missing
         const existingPropNames = new Set((existingClass.properties || []).map((p) => p.name));
-        const missing = desiredProps.filter((p) => !existingPropNames.has(p.name));
+        const missing = missingProperties(desiredProps, existingPropNames);
         if (missing.length > 0) {
           logInfo(`→ Migrating ${className}: adding ${missing.map((p) => p.name).join(", ")}...`);
-          for (const prop of missing) {
-            try {
-              await (await getClient()).collections.get(className).config.addProperty({
-                name: prop.name,
-                // The tuple type guarantees exactly one entry, so no lookup can fail.
-                dataType: prop.dataType[0],
-                ...(prop.tokenization ? { tokenization: prop.tokenization } : {}),
-                ...(prop.description ? { description: prop.description } : {}),
-              });
-            } catch (e: unknown) {
-              if (!(e instanceof Error) || !e.message.includes("already exists")) {
-                console.warn(
-                  `⚠️  Could not add property ${prop.name} to ${className}: ${e instanceof Error ? e.message : String(e)}`,
-                );
-              }
-            }
-          }
+          await addProperties(classUpgradeClient(await getClient()), className, missing);
           logInfo(`✓ ${className} migrated`);
         } else {
           logInfo(`✓ ${className} already exists (up to date)`);
@@ -269,7 +401,7 @@ export async function initializeSchema(deps: SchemaPassDeps): Promise<void> {
     logInfo("=".repeat(60));
     logInfo("✅ SCHEMA INITIALIZATION COMPLETE\n");
   } catch (error) {
-    console.error("❌ Schema initialization failed:", error);
+    logError("❌ Schema initialization failed:", error);
     throw error;
   }
 }

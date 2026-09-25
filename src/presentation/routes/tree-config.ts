@@ -12,8 +12,13 @@ import type { DecoratedApp } from "../../app/base";
 import type { ConfigPort, TenantPort } from "./route-deps";
 import type { BackendConfig, Settings } from "../../domain/config/defaults";
 import { defaultBackendConfig } from "../../domain/config/defaults";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logError } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
+import { redactBackendConfig } from "./config-redaction";
+import { withoutErpSettings } from "../../domain/config/erp-secrets";
+import { assertNoErpOverride } from "../../application/erp/generic-config-guard";
+import { isAppError } from "../../domain/errors";
+import { denialResponse } from "../http/denial";
 
 // Per-conversation tree config, mirroring Python's in-memory UserManager.trees.
 // Key: `${user_id}:${conversation_id}`
@@ -91,7 +96,12 @@ async function loadDefaultTreeConfig(
     if (defaultMeta?.uuid) {
       const loaded = await weaviateService.getTenantConfig(defaultMeta.uuid).catch(() => null);
       if (loaded) {
-        return { ...loaded.backend, id: "tree_config", name: "Tree Config" };
+        return {
+          ...loaded.backend,
+          id: "tree_config",
+          name: "Tree Config",
+          settings: withoutErpSettings(loaded.backend.settings),
+        };
       }
     }
   }
@@ -118,7 +128,12 @@ export default function createTreeConfigRoutes(
 
           // Check cache first
           if (store.has(key)) {
-            return { error: "", config: store.get(key), overridden: store.isOverridden(key) };
+            const cached = store.get(key);
+            return {
+              error: "",
+              config: cached ? redactBackendConfig(cached) : null,
+              overridden: store.isOverridden(key),
+            };
           }
 
           // Fall back to user's Settings config, and seed the cache so the chat
@@ -126,10 +141,12 @@ export default function createTreeConfigRoutes(
           // override — the conversation still follows Settings.
           const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
           store.set(key, cfg);
-          return { error: "", config: cfg, overridden: false };
+          return { error: "", config: redactBackendConfig(cfg), overridden: false };
         } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          console.error("❌ Error getting tree config:", msg);
+          if (isAppError(error) && error.code === "forbidden")
+            return denialResponse("forbidden", error.message);
+          const msg = "Tree configuration is unavailable";
+          logError("❌ Error getting tree config:", msg);
           set.status = STATUS_BY_CODE.internal;
           return { error: msg, config: null };
         }
@@ -146,9 +163,11 @@ export default function createTreeConfigRoutes(
           const cfg = await loadDefaultTreeConfig(weaviateService, user_id);
           store.set(treeKey(user_id, conversation_id), cfg);
           store.clearOverride(treeKey(user_id, conversation_id));
-          return { error: "", config: cfg, overridden: false };
+          return { error: "", config: redactBackendConfig(cfg), overridden: false };
         } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
+          if (isAppError(error) && error.code === "forbidden")
+            return denialResponse("forbidden", error.message);
+          const msg = "Tree configuration is unavailable";
           set.status = STATUS_BY_CODE.internal;
           return { error: msg, config: null };
         }
@@ -158,6 +177,7 @@ export default function createTreeConfigRoutes(
       .post("/tree/config/:user_id/:conversation_id", async ({ params, body, set }) => {
         try {
           const { user_id, conversation_id } = params;
+          assertNoErpOverride(body);
           const data = (body ?? {}) as {
             style?: BackendConfig["style"];
             agent_description?: BackendConfig["agent_description"];
@@ -182,16 +202,18 @@ export default function createTreeConfigRoutes(
             agent_description: data.agent_description ?? existing.agent_description,
             end_goal: data.end_goal ?? existing.end_goal,
             branch_initialisation: data.branch_initialisation ?? existing.branch_initialisation,
-            settings: { ...existing.settings, ...incomingSettings },
+            settings: withoutErpSettings({ ...existing.settings, ...incomingSettings }),
           };
 
           store.set(key, merged);
           // The conversation now supersedes the Settings agent config — this
           // flag is what enables the Reset button in the panel.
           store.markOverridden(key);
-          return { error: "", config: merged, overridden: true };
+          return { error: "", config: redactBackendConfig(merged), overridden: true };
         } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
+          if (isAppError(error) && error.code === "forbidden")
+            return denialResponse("forbidden", error.message);
+          const msg = "Tree configuration is unavailable";
           set.status = STATUS_BY_CODE.internal;
           return { error: msg, config: null };
         }
@@ -212,7 +234,7 @@ export default function createTreeConfigRoutes(
           }
 
           // Strip API keys — tree configs don't inherit user key changes
-          const treeSettings: Settings = { ...loaded.backend.settings };
+          const treeSettings = withoutErpSettings(loaded.backend.settings);
           treeSettings.API_KEYS = {};
 
           const treeConfig: BackendConfig = {
@@ -224,9 +246,11 @@ export default function createTreeConfigRoutes(
 
           store.set(treeKey(user_id, conversation_id), treeConfig);
           store.markOverridden(treeKey(user_id, conversation_id));
-          return { error: "", config: treeConfig, overridden: true };
+          return { error: "", config: redactBackendConfig(treeConfig), overridden: true };
         } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
+          if (isAppError(error) && error.code === "forbidden")
+            return denialResponse("forbidden", error.message);
+          const msg = "Tree configuration is unavailable";
           set.status = STATUS_BY_CODE.internal;
           return { error: msg, config: null };
         }

@@ -1,29 +1,45 @@
 /**
- * The structured-retrieval path: `Base.query`'s dump, rendered as documents.
+ * The structured retrieval: the model picks what kind of thing to retrieve, and
+ * the retrieval that follows is the one that kind needs.
  *
- * The first page of each collection plus the class's own shape, so the canvas
- * can draw the table without a second round trip per collection.
+ * Upstream lets the model choose *what kind of thing* to read
+ * (`elysia/tools/retrieval/objects.py`): a message, a conversation, a document or
+ * an aggregation. This tool had one generic retriever that fetched a page of
+ * rows and showed them as cards, so a question about a conversation was answered
+ * from a table of rows and a question about a number was answered from a sample
+ * rather than from a measurement.
+ *
+ * The tool does three things, and each of them belongs to someone else:
+ *
+ *   - the schema is read from the database, and the strategies the data can
+ *     bear are read from it (the domain owns the rule);
+ *   - the model is asked which of those strategies to run (the application owns
+ *     the call);
+ *   - the strategy runs (each strategy owns its own retrieval).
+ *
+ * The choice is told to the reader twice: in the reasoning entry the strategy
+ * says its own name, and in the trace the step carries it — so a reader of a
+ * saved turn can tell "the answer came from a conversation" from "the answer
+ * came from a document".
  */
 
 import { plog } from "../../../../shared/pipeline-logger";
-import type { EnvRecord } from "../../../../domain/brain/environment-context";
-import { toDocumentPayload } from "../payload-builders";
-import { nothing, type ToolHandler } from "./tool-contract";
+import { availableStrategies } from "../../../../domain/retrieval/retrieval-strategy";
+import { readLiveSchema } from "./live-schema";
+import { authorRetrievalStrategy } from "./retrieval-strategy";
+import { strategyTable } from "./strategy-table";
+import type { ToolHandler } from "./tool-contract";
 
-/** Structured retrieval — mirrors Base.query tool (status: "Retrieving…"). */
-export const retrieveStructuredTool: ToolHandler = async ({
-  service: weaviateService,
-  decision,
-  emit: send,
-  userId: user_id,
-  conversationId: conversation_id,
-  queryId: query_id,
-  query,
-  searchQuery,
-  collectionNames: collection_names,
-  messages: wsMsg,
-}) => {
-  // Returns records as typed cards: tickets, products, documents, messages, conversations.
+/** Structured retrieval — the model's choice of what to read, and the reading. */
+export const retrieveStructuredTool: ToolHandler = async (ctx) => {
+  const {
+    emit: send,
+    userId: user_id,
+    conversationId: conversation_id,
+    queryId: query_id,
+    messages: wsMsg,
+  } = ctx;
+
   send({
     type: "status",
     id: query_id,
@@ -33,70 +49,35 @@ export const retrieveStructuredTool: ToolHandler = async ({
     payload: { text: wsMsg.chat.statusRetrieving, error: "" },
   });
 
-  const resultType = decision.displayHint ?? "document";
-  const envRecords: EnvRecord[] = [];
-  for (const colName of collection_names) {
-    try {
-      plog("RAG_RETRIEVE", {
-        tool: "retrieve_structured",
-        collection: colName,
-        pageSize: 20,
-        resultType,
-      });
-      const retrieveTs = Date.now();
-      const { items } = await weaviateService.getPaginatedCollectionData({
-        collection_name: colName,
-        page_size: 20,
-        query: searchQuery,
-      });
-      plog("RAG_RETRIEVE_DONE", {
-        tool: "retrieve_structured",
-        collection: colName,
-        records: items.length,
-        resultType,
-        durationMs: Date.now() - retrieveTs,
-      });
-      for (const item of items) envRecords.push(item as EnvRecord);
-      if (items.length > 0) {
-        // "table" hint → raw flat objects (BoringGenericDisplay / DataTable)
-        // "document" hint → map to DocumentPayload for richer card display
-        // Everything else → pass raw objects (ticket, product shapes expected by UI)
-        const objects =
-          resultType === "document"
-            ? items
-                .slice(0, 10)
-                .map((i) => toDocumentPayload(i as Record<string, unknown>, colName))
-            : items.slice(0, 50); // table can show more rows
-        send({
-          type: "result",
-          id: `str-${query_id}-${colName}`,
-          user_id,
-          conversation_id,
-          query_id,
-          payload: {
-            type: resultType,
-            objects,
-            metadata: {
-              collection_name: colName,
-              query_text: query,
-              return_type: "objects",
-              output_type: "original",
-            },
-          },
-        });
-      }
-    } catch (e) {
-      plog(
-        "RAG_RETRIEVE_ERROR",
-        { tool: "retrieve_structured", collection: colName, error: (e as Error).message },
-        "error",
-      );
-    }
-  }
+  // ── What the data can bear ──────────────────────────────────────────
+  // The schema is read once, for this turn: a strategy that the tenant's data
+  // cannot support is not offered to the model, and a model that names one
+  // anyway is refused by name.
+  const schema = await readLiveSchema(ctx.service, ctx.collectionNames);
+  const availability = availableStrategies(schema);
 
-  const toolMessage = wsMsg.chat.reasoningRetrievedAs
-    .replace("{records}", String(envRecords.length))
-    .replace("{type}", resultType);
+  // ── What the model chooses ──────────────────────────────────────────
+  const choice = await authorRetrievalStrategy({
+    endpoint: ctx.baseEndpoint,
+    question: ctx.searchQuery,
+    strategies: availability.strategies,
+    collections: ctx.collectionNames.map((name) => ({
+      name,
+      propertyTypes: schema[name] ?? {},
+    })),
+    ...(ctx.recorder ? { recorder: ctx.recorder } : {}),
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
+  });
+  plog("RETRIEVAL_STRATEGY", {
+    strategy: choice.strategy,
+    authored: choice.authored,
+    ...(choice.fallback ? { fallback: choice.fallback } : {}),
+    offered: availability.strategies,
+  });
+
+  // ── The retrieval that runs ─────────────────────────────────────────
+  const outcome = await strategyTable[choice.strategy]({ ctx, schema, availability });
+
   send({
     type: "status",
     id: query_id,
@@ -106,5 +87,11 @@ export const retrieveStructuredTool: ToolHandler = async ({
     payload: { text: wsMsg.chat.statusWritingResponse, error: "" },
   });
 
-  return { ...nothing(), envRecords, toolMessage };
+  return {
+    ...outcome,
+    strategy: {
+      strategy: choice.strategy,
+      ...(choice.fallback === undefined ? {} : { fallback: choice.fallback }),
+    },
+  };
 };

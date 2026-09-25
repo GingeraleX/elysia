@@ -2,13 +2,18 @@
  * Conversation titles, generated from the opening turns.
  *
  * Mirrors: elysia/api/routes/utils.py title generation.
+ *
+ * The naming prompt and the sanitiser are the pipeline's (conversation-title):
+ * a title repaired or named through this route must look exactly like one the
+ * chat pipeline wrote live, so neither owns a private prompt or limit.
  */
 import { t } from "elysia";
 import type { DecoratedApp } from "../../../app/base";
 import { STATUS_BY_CODE } from "../../http/errors";
-import { detectLocale, getMessages } from "../../../domain/locales";
+import { detectLocale } from "../../../domain/locales";
+import { sanitizeTitle, titleSystemPrompt } from "../../../application/chat/conversation-title";
 import type { ConfigPort, TenantPort } from "../route-deps";
-import { LOCALE_NATIVE_NAMES, callLLM, loadSettingsForUser } from "./llm";
+import { callLLM, loadSettingsForUser } from "./llm";
 
 export default function createUtilTitleRoutes(
   app: DecoratedApp,
@@ -20,29 +25,24 @@ export default function createUtilTitleRoutes(
       try {
         const { messages, user_id, locale = "" } = body;
 
-        // Title follows the UI language (see follow_up_suggestions)
-        const resolvedLocale = detectLocale(locale);
-        const titleMsg = getMessages(resolvedLocale);
-        const languageInstruction = ` ${titleMsg.chat.respondInLanguage.replace("{language}", LOCALE_NATIVE_NAMES[resolvedLocale])}`;
-
         if (!messages || messages.length === 0) {
           set.status = STATUS_BY_CODE.invalid_input;
           return { title: "New Chat", error: "messages array required" };
         }
+
+        // Title follows the UI language (see follow_up_suggestions); the shared
+        // prompt appends the same instruction the pipeline uses.
+        const resolvedLocale = detectLocale(locale);
+        const fallbackQuery = messages.find((m) => m.role === "user")?.content ?? "";
 
         // Load user settings for correct endpoint resolution (guests fall
         // back to the showcase tenant's config)
         const userSettings = await loadSettingsForUser(weaviateService, user_id);
 
         try {
-          const title = await callLLM(
+          const raw = await callLLM(
             [
-              {
-                role: "system",
-                content:
-                  "You are a naming assistant. Read this conversation and generate a concise, descriptive title of 3-5 words that captures the main topic. Do NOT repeat the user's words verbatim. Return ONLY the title text — no quotes, no punctuation at end." +
-                  languageInstruction,
-              },
+              { role: "system", content: titleSystemPrompt(resolvedLocale) },
               // /no_think: prevents Qwen3 thinking chain from using all max_tokens
               // before outputting any actual title text (content would be "").
               {
@@ -55,18 +55,13 @@ export default function createUtilTitleRoutes(
             ],
             userSettings,
             10_000,
+            "title",
           );
-          if (title && title.length > 2) return { title, error: "" };
+          return { title: sanitizeTitle(raw, fallbackQuery), error: "" };
         } catch {
-          /* fall through to heuristic */
+          // A naming call that failed still leaves a meaningful sidebar name.
+          return { title: sanitizeTitle("", fallbackQuery), error: "" };
         }
-
-        // Heuristic fallback — date-based, not raw user prompt
-        const dateStr = new Date().toLocaleDateString("en-GB", {
-          day: "numeric",
-          month: "short",
-        });
-        return { title: `Chat — ${dateStr}`, error: "" };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to generate title";
         set.status = STATUS_BY_CODE.internal;

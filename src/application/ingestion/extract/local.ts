@@ -26,8 +26,8 @@ import { extractVision } from "./vision-path";
 // ─── Settings-aware URL helpers ───────────────────────────────────────────────
 // NEVER use LOCAL_ROUTER_BASE_URL / LOCAL_VISION_URL directly in the local
 // extractor — those constants hardcode "http://localhost:8090/..." which breaks
-// in Docker where the inference host is host.docker.internal. Resolve them
-// through resolveStackRoute(settings) / getRouterUrl(settings) instead.
+// in Docker where the inference host is host.docker.internal. The URL always
+// comes from resolveStackRoute(settings), which reads the tenant's own endpoint.
 
 export async function extractLocal(
   payload: string,

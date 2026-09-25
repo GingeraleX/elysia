@@ -79,13 +79,41 @@ describe("answer parser — fenced, wrapped and thinking-prefixed replies", () =
   it("accepts a json fence and keeps the model's own reasoning sentence", async () => {
     const h = modelAnswer('```json\n{"tool": "web_search", "reasoning": "live info"}\n```');
     try {
-      const d = await decideIntent("elaborate on the alpine glacier survey", true, "", EP, {
-        webSearch: true,
-      });
+      // The question is about the outside world, so the web is earned and the
+      // model's own sentence survives: the fence, not the tool, is the subject.
+      const d = await decideIntent(
+        "the latest news about the alpine glacier survey",
+        true,
+        "",
+        EP,
+        {
+          webSearch: true,
+        },
+      );
       expect(d.tool).toBe("web_search");
       expect(d.reasoning).toBe("live info");
       expect(d.fallback).toBe(false);
       expect(d.reasoningKey).toBeUndefined();
+      expect(h.bodies.length).toBe(1);
+    } finally {
+      h.restore();
+    }
+  });
+
+  it("refuses a web proposal for a question that did not earn it", async () => {
+    const h = modelAnswer('```json\n{"tool": "web_search", "reasoning": "a public company"}\n```');
+    try {
+      // The model read the question as a question about a public company. The
+      // gate reads it as the tenant's own business, so the corpus takes it and
+      // the model's sentence — which explains a branch that was not taken —
+      // is dropped.
+      const d = await decideIntent("cos'e' arcanode e di cosa si occupa?", true, "", EP, {
+        webSearch: true,
+      });
+      expect(d.tool).toBe("query");
+      expect(d.reasoningKey).toBe("webNotRequested");
+      expect(d.reasoning).toBe("");
+      expect(d.fallback).toBe(false);
       expect(h.bodies.length).toBe(1);
     } finally {
       h.restore();
@@ -288,15 +316,18 @@ describe("attempt loop and degradation", () => {
     }
   });
 
-  it("routes a degraded external question to the web when collections are absent", async () => {
+  it("routes a degraded external question to the web when the tenant has collections", async () => {
+    // An empty tenant never reaches the model — it answers in prose before the
+    // routing call — so the degraded branch belongs to a tenant that has
+    // something to retrieve and an outside question to ask about.
     const h = modelAnswer("no json here at all");
     try {
       const d = await quiet(() =>
-        decideIntent("who won the championship yesterday", false, "", EP, { webSearch: true }),
+        decideIntent("who won the championship yesterday", true, "", EP, { webSearch: true }),
       );
       expect(d.fallback).toBe(true);
       expect(d.tool).toBe("web_search");
-      expect(d.reasoningKey).toBe("fallbackDefault");
+      expect(d.reasoningKey).toBe("fallbackDocuments");
     } finally {
       h.restore();
     }

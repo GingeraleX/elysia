@@ -11,8 +11,33 @@
  * repaired later must look exactly like one written live.
  */
 
+import { languageInstruction, type Locale } from "../../domain/locales";
+
 const MAX_CHARS = 52;
 const MAX_WORDS = 7;
+
+/**
+ * The naming contract. A JSON field, not a prose instruction: the gateway
+ * routes "auto" to whatever model is free, and some of them parrot instructions
+ * back ("We need answer title only") instead of following them. A bare JSON
+ * field is far harder to echo, and sanitizeTitle rejects the echo anyway.
+ *
+ * The example value is a placeholder, never a real title. A lazy model copies
+ * the example verbatim, and a plausible one ("Pricing comparison") would slip
+ * past every guard and name an unrelated chat in the wrong language. "…" cannot
+ * survive sanitizeTitle — no alphanumeric, brace-led — so a copy falls back to
+ * the user's question, which is always meaningful.
+ */
+const TITLE_CONTRACT =
+  'Name this chat. Reply with a JSON object like {"title":"…"} and nothing else.';
+
+/**
+ * The naming prompt in the reader's language — the same instruction /util/title
+ * appends, so a pipeline title and a repaired title ask for the same language.
+ */
+export function titleSystemPrompt(locale: Locale): string {
+  return `${TITLE_CONTRACT} ${languageInstruction(locale)}`;
+}
 
 /** Models like to wrap titles in quotes, markdown, or a "Title:" label. */
 const LEADING_LABEL = /^(?:title|titolo|conversation title)\s*[:\-–]\s*/i;
@@ -34,7 +59,7 @@ const PROMPT_ECHO = /\b(snippet|user prompt|conversation snippet|the conversatio
  * chat title never contains them.
  */
 const INSTRUCTION_ECHO =
-  /\b(?:title only|only (?:the )?title|answer only|only (?:the )?answer|reply with|respond with|return only|output only|the title|a title|in \d+[- ]\d+ words|in \d+ words|we need|i need|let me|we should|i should|must answer|the user(?:'s| asked| wants)|the assistant|this conversation|the conversation)\b/i;
+  /\b(?:title only|only (?:the )?title|answer only|only (?:the )?answer|reply with|respond with|return only|output only|the title|a title|in \d+[- ]\d+ words|in \d+ words|we need|i need|let me|we should|i should|must answer|the user(?:'s| asked| wants| said)|the assistant|this conversation|the conversation)\b/i;
 
 /** True when the text reads as an instruction rather than as a name. */
 export function looksLikeInstruction(text: string): boolean {

@@ -62,13 +62,14 @@ describe("POST /api/custom/toggle-mode", () => {
     expect((await res.json()).success).toBe(false);
   });
 
-  it("should switch the mode when the value is one of the two", async () => {
+  it("refuses an unauthenticated caller — the mode is per tenant now", async () => {
+    // A valid mode still needs an approved account: switching writes the caller's
+    // tenant config, and a guest has none. The success path is covered by
+    // tenant-mode-routes.test.ts against a resolved scope.
     const res = await request("/api/custom/toggle-mode", { mode: "local" });
 
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.success).toBe(true);
-    expect(body.mode).toBe("local");
+    expect(res.status).toBe(401);
+    expect((await res.json()).error).toBe("unauthenticated");
   });
 });
 

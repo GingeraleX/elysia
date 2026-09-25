@@ -7,12 +7,22 @@
 import type { ProcessingMode } from "../../../domain/inference/model-registry";
 import { isProcessingMode } from "../../../domain/inference/model-registry";
 import type { ExtractedRecord } from "../../../application/ingestion/ingestion-engine";
+import type { ChunkPropertyValue } from "../../../domain/retrieval/chunked-collection";
+import type { Messages } from "../../../domain/locales/types";
 import type { WsInbound } from "../query-handler";
 
 /** One object as Weaviate's batch endpoint expects it. */
 export interface WeaviateBatchObject {
+  /**
+   * The uuid the object is stored under.
+   *
+   * The uuid is assigned here rather than left to the database, because a chunk
+   * has to point back at the record it was cut from — and it can only do that
+   * if it knows the uuid before the record is written.
+   */
+  id: string;
   class: string;
-  properties: Record<string, unknown>;
+  properties: Record<string, ChunkPropertyValue>;
   vector: number[];
 }
 
@@ -80,6 +90,20 @@ export function isVisionPage(mimeType: string, mode: ProcessingMode): boolean {
     : mimeType.startsWith("image/");
 }
 
+/**
+ * The frame that tells the client the ingestion failed.
+ *
+ * The client waits for a "done" frame and says nothing on its own, so a
+ * failure has to arrive as a frame of its own: without one the socket stays
+ * quiet until the client's own timeout, and the reason goes unsaid.
+ */
+export function ingestionFailureFrame(
+  reason: string,
+  messages: Messages,
+): { type: "error"; message: string } {
+  return { type: "error", message: messages.chat.ingestionFailed.replace("{error}", reason) };
+}
+
 /** WEAVIATE_URL when set, otherwise host:port, otherwise localhost. */
 export function weaviateBaseUrl(env: Record<string, string | undefined>): string {
   return (
@@ -113,6 +137,7 @@ export function buildBatchObjects(
   opts: { collectionName: string; vectors: number[][]; tenantId: string },
 ): WeaviateBatchObject[] {
   return records.map((r, i) => ({
+    id: crypto.randomUUID(),
     class: opts.collectionName,
     properties: {
       content: r.content,

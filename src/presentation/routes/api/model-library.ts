@@ -17,7 +17,7 @@ import {
   getSlotCatalog,
   resolveSwapModel,
 } from "../../../domain/inference/model-registry";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logInfo, logError } from "../../../shared/pipeline-logger";
 import { plan as planStack } from "../../../application/planning/resource-planner";
 import type { SlotType } from "../../../domain/inference/model-registry";
 import type {
@@ -385,7 +385,7 @@ export const createApiModelRoutes = (
           },
         };
       } catch (err) {
-        console.error("❌ Failed to spawn swap:", err);
+        logError("❌ Failed to spawn swap:", err);
         set.status = STATUS_BY_CODE.internal;
         return { success: false, error: String(err) };
       }

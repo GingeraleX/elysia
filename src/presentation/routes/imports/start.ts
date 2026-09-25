@@ -10,7 +10,7 @@ import type { DecoratedApp } from "../../../app/base";
 import { t } from "elysia";
 import type { ClientPort, CollectionMetadataPort, TenantPort } from "../route-deps";
 import { toWeaviateClassName } from "../../../application/collections/collection-name-utils";
-import { logInfo } from "../../../shared/pipeline-logger";
+import { logDebug, logInfo, logError } from "../../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../../http/errors";
 import { denialResponse } from "../../http/denial";
 import { resolveCallerScope, scopeDepsFor } from "../../../application/tenancy/caller-scope";
@@ -84,10 +84,10 @@ export default function createImportStartRoutes(
             const dataRecords = bodyData.data_records || [];
             const embedderConfig: EmbedderConfig = bodyData.embedder_config || {};
 
-            logInfo(`📊 Collection (raw): ${rawCollectionName}`);
-            logInfo(`📊 Collection (sanitized): ${collectionName}`);
-            logInfo(`📍 Tenant ID claimed by body: ${bodyData.tenant_id ?? "(none)"}`);
-            logInfo(`👤 User ID claimed by body: ${bodyData.user_id ?? "(none)"}`);
+            logDebug(`📊 Collection (raw): ${rawCollectionName}`);
+            logDebug(`📊 Collection (sanitized): ${collectionName}`);
+            logDebug(`📍 Tenant ID claimed by body: ${bodyData.tenant_id ?? "(none)"}`);
+            logDebug(`👤 User ID claimed by body: ${bodyData.user_id ?? "(none)"}`);
             logInfo(`📄 Records to import: ${dataRecords.length}`);
             logInfo(
               `🧠 Embedder: ${embedderConfig.provider || "unknown"} / ${embedderConfig.model || "unknown"}`,
@@ -118,7 +118,7 @@ export default function createImportStartRoutes(
             // resolved, never choose a different one.
             const claimedTenantId = (bodyData.tenant_id ?? "").trim();
             if (claimedTenantId && claimedTenantId !== actualTenantId) {
-              console.error(
+              logError(
                 `❌ tenant_mismatch: body names ${claimedTenantId}, caller owns ${actualTenantId ?? "(none)"}`,
               );
               return denialResponse("tenant_mismatch");
@@ -127,12 +127,12 @@ export default function createImportStartRoutes(
             if (!actualTenantId) {
               // An unresolvable scope refuses the write rather than falling back to a
               // default tenant: showing nothing is the only safe answer.
-              console.error(`❌ Caller ${actualUserId || "(anonymous)"} has no tenant`);
+              logError(`❌ Caller ${actualUserId || "(anonymous)"} has no tenant`);
               return denialResponse("forbidden", "Caller has no tenant");
             }
 
             if (!actualUserId) {
-              console.error("❌ No user_id for an anonymous caller");
+              logError("❌ No user_id for an anonymous caller");
               set.status = STATUS_BY_CODE.invalid_input;
               return {
                 success: false,
@@ -142,7 +142,7 @@ export default function createImportStartRoutes(
             }
 
             if (!collectionName) {
-              console.error("❌ Missing collection_name");
+              logError("❌ Missing collection_name");
               set.status = STATUS_BY_CODE.invalid_input;
               return {
                 success: false,
@@ -152,7 +152,7 @@ export default function createImportStartRoutes(
             }
 
             if (dataRecords.length === 0) {
-              console.error("❌ No data records provided");
+              logError("❌ No data records provided");
               set.status = STATUS_BY_CODE.invalid_input;
               return {
                 success: false,
@@ -195,7 +195,7 @@ export default function createImportStartRoutes(
             });
 
             if (!embeddingResult.success) {
-              console.error(`❌ Embedding failed:`, embeddingResult.summary);
+              logError(`❌ Embedding failed:`, embeddingResult.summary);
               throw new Error(embeddingResult.summary?.error || "Embedding failed");
             }
 
@@ -254,14 +254,11 @@ export default function createImportStartRoutes(
               logInfo(`✅ Collection status set to "analyzed"`);
             } catch (metaError) {
               // Log the full error — this is the primary reason collections don't appear on the Data page
-              console.error(
+              logError(
                 `❌ CRITICAL: Failed to create collection metadata. Collection will NOT appear on the Data page.`,
               );
-              console.error(`   tenant_id: ${actualTenantId}, collection: ${collectionName}`);
-              console.error(
-                `   Error:`,
-                metaError instanceof Error ? metaError.message : metaError,
-              );
+              logError(`   tenant_id: ${actualTenantId}, collection: ${collectionName}`);
+              logError(`   Error:`, metaError instanceof Error ? metaError.message : metaError);
               // Don't fail the whole import — data is in Weaviate, just the registry entry is missing
             }
 
@@ -294,7 +291,7 @@ export default function createImportStartRoutes(
             };
           } catch (error) {
             const errorMsg = error instanceof Error ? error.message : "Unknown error";
-            console.error("❌ Import failed:", errorMsg);
+            logError("❌ Import failed:", errorMsg);
 
             set.status = STATUS_BY_CODE.internal;
             return {

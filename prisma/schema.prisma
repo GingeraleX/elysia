@@ -22,6 +22,12 @@ model User {
   email         String    @unique
   passwordHash  String
   name          String?
+  /// Profile picture as a data URL (uploaded from Settings → Profile). Null
+  /// falls back to the account's initials in the avatar circle.
+  avatarUrl     String?
+  /// Personal preferences that are not columns of their own (notification
+  /// toggles, digest frequency). JSON text; the route owns the shape.
+  preferencesJson String?
   tenantId      String?
   role          String    @default("USER")
   /// Sign-in gate: PENDING registrations cannot authenticate until an OWNER
@@ -33,10 +39,49 @@ model User {
   updatedAt     DateTime  @updatedAt
   
   sessions      Session[]
+  collectionAccess CollectionAccess[]
   
   @@index([email])
   @@index([tenantId])
   @@index([status])
+}
+
+/// Per-user grant to read a tenant collection. A collection with no rows here
+/// is open to every member of its tenant (the default); adding rows restricts
+/// it to exactly the listed users. Admins and owners bypass the grant entirely.
+/// `collectionName` is the Weaviate registry name and `tenantId` the Weaviate
+/// tenant — neither is a PostgreSQL table, so only `userId` carries a foreign key.
+model CollectionAccess {
+  id             String   @id @default(uuid())
+  tenantId       String
+  collectionName String
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now())
+
+  @@unique([tenantId, collectionName, userId])
+  @@index([tenantId])
+  @@index([tenantId, userId])
+}
+
+/// An open invite link into one tenant. Anyone holding the token may register
+/// through it, landing as a PENDING USER inside the tenant until its admin
+/// approves them. Only the SHA-256 hash of the token is stored — the plaintext
+/// is shown once, at creation. Single-use, expiring, revocable until used.
+/// `invitedBy`/`usedBy` are account ids without a foreign key, like `approvedBy`:
+/// an invite must outlive the admin who issued it being renamed or removed.
+model TenantInvite {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
+  tenantId  String
+  invitedBy String
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
+  usedBy    String?
+  revokedAt DateTime?
+
+  @@index([tenantId])
 }
 
 /// Per-day message counter for unauthenticated guest demos.
@@ -63,6 +108,16 @@ model Session {
   @@index([userId])
   @@index([token])
   @@index([expiresAt])
+}
+
+/// Deployment-wide settings the owner edits. One row, under a fixed id: there is
+/// one deployment. No row means the environment still decides, which is why the
+/// columns' defaults are never written by the boot — only by an owner's save.
+model DeploymentSettings {
+  id                    String   @id
+  loggingLevel          String   @default("info")
+  enableDetailedLogging Boolean  @default(false)
+  updatedAt             DateTime @updatedAt
 }
 
 

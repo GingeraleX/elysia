@@ -117,8 +117,8 @@ describe("buildAvailableGraph — injected registry", () => {
       ["root", "aggregate"],
       ["aggregate", "aggregate_text_response"],
     ]);
-    // The default registry still draws all six.
-    expect(Object.keys(buildAvailableGraph(ALL, "en").nodes)).toHaveLength(12);
+    // The default registry still draws every tool it ships.
+    expect(Object.keys(buildAvailableGraph(ALL, "en").nodes)).toHaveLength(14);
   });
 
   it("should ask the injected registry whether a tool is enabled", () => {
@@ -228,8 +228,9 @@ describe("runToolStage — injected dispatch", () => {
       const { calls, edges } = await aggregateTurn(substitute);
 
       expect(seen).toEqual(["how many rows are there?"]);
-      // The built-in aggregate pages the collection; the substitute never does.
-      expect(calls.paginated).toHaveLength(0);
+      // The built-in aggregate asks the database for the numbers; the
+      // substitute never does.
+      expect(calls.aggregated).toHaveLength(0);
       expect(defined(edges.find((edge) => edge.from === "aggregate")).reasoning).toBe(
         "substitute ran",
       );
@@ -243,7 +244,10 @@ describe("runToolStage — injected dispatch", () => {
     try {
       const { calls, edges, rec } = await aggregateTurn();
 
-      expect(calls.paginated).toHaveLength(1);
+      // The built-in aggregate asks the database for the numbers — it fetches no
+      // page of records to summarise.
+      expect(calls.aggregated).toHaveLength(1);
+      expect(calls.paginated).toHaveLength(0);
       expect(defined(edges.find((edge) => edge.from === "aggregate")).reasoning).not.toBe(
         "substitute ran",
       );

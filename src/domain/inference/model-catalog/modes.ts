@@ -23,8 +23,12 @@ export const LOCAL_CONFIG = {
   BASE_PROVIDER: "local",
   COMPLEX_PROVIDER: "local",
   // Deployment truth first: LOCAL_MODEL_API_BASE is where this install's router /
-  // gatekeeper actually lives (:8090 in the dev stack, the gatekeeper door on a GPU box).
-  MODEL_API_BASE: process.env.LOCAL_MODEL_API_BASE || "http://127.0.0.1:8090/v1",
+  // gatekeeper actually lives. Port 8189 is gpu_gatekeeper.py — it forwards to
+  // llama :8190 and parks a request until the arbiter has given the card to the
+  // llm tenant. The old :8090 temp_router no longer exists anywhere, so it is
+  // not the fallback either. The config layer's default reads this same value
+  // (see `domain/config/defaults.ts`), so there is one default base, not two.
+  MODEL_API_BASE: process.env.LOCAL_MODEL_API_BASE || "http://127.0.0.1:8189/v1",
   // llama-server behind the gatekeeper verifies a real key; only the legacy
   // temp_router ignored auth. Env/settings win, the dummy is a last resort.
   API_KEY: process.env.LOCAL_API_KEY || "sk-local-no-key",

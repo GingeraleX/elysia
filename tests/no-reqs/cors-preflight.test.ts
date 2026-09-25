@@ -5,7 +5,7 @@ import { createApp } from "../../src/app/app";
  * CORS: the browser's rules for a credentialed cross-origin call.
  *
  * The frontend is served on its own origin and talks to this backend directly
- * (`NEXT_PUBLIC_API_URL`), so every signed-in call is a cross-origin request
+ * (`API_BASE_URL`), so every signed-in call is a cross-origin request
  * that the browser preflights. The Eden client is built with
  * `credentials: "include"`, which makes the browser demand an explicit
  * `Access-Control-Allow-Credentials: true` on both the preflight and the real

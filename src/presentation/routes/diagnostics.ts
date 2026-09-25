@@ -20,6 +20,7 @@ import type { DecoratedApp } from "../../app/base";
 import { requireOwner } from "./admin-users";
 import type { ConversationPort } from "./route-deps";
 import { isBrokenTitle, sanitizeTitle } from "../../application/chat/conversation-title";
+import { purgeRawAuditForConversation } from "../../application/chat/raw-audit";
 import {
   TOOL_SPECS,
   isToolName,
@@ -377,6 +378,9 @@ export function createDiagnosticsRoutes(app: DecoratedApp, weaviateService: Conv
       if (!dryRun) {
         try {
           await weaviateService.deleteTree(row.user_id, row.uuid);
+          // The raw audit buffer lives in this process, so a wipe has to drop
+          // the deleted conversations' turns explicitly.
+          purgeRawAuditForConversation(row.uuid);
         } catch (err) {
           failed.push({ conversation_id: row.uuid, reason: (err as Error).message });
           continue;

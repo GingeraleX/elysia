@@ -11,6 +11,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   resolveCallerScope,
+  scopeDepsFor,
   type ScopeDeps,
   type ScopeUserRow,
 } from "../../src/application/tenancy/caller-scope";
@@ -70,6 +71,44 @@ function deps(
     },
   };
 }
+
+describe("production caller scope wiring", () => {
+  it("does not resolve absent membership through the guest showcase fallback", async () => {
+    const service = {
+      getUserTenants: async () => [],
+      resolveTenantForUser: async () => SHOWCASE,
+      getShowcaseTenantId: async () => SHOWCASE,
+    };
+    const injected = deps();
+    const scope = {
+      ...scopeDepsFor(service),
+      verify: injected.verify,
+      findUser: injected.findUser,
+    };
+    expect(await scope.resolveTenantForUser(USER_A.id)).toBeNull();
+    expect(await resolveCallerScope({ authorization: "Bearer user-a" }, scope)).toMatchObject({
+      ok: true,
+      scope: { tenantId: TENANT_A, authenticated: true, guest: false },
+    });
+    expect(await resolveCallerScope({ authorization: "Bearer owner" }, scope)).toMatchObject({
+      ok: true,
+      scope: { tenantId: null, authenticated: true, guest: false },
+    });
+    expect(await resolveCallerScope({ claimedUserId: "fingerprint" }, scope)).toMatchObject({
+      ok: true,
+      scope: { tenantId: SHOWCASE, authenticated: false, guest: true },
+    });
+  });
+
+  it("resolves an explicit membership without consulting the guest resolver", async () => {
+    const service = {
+      getUserTenants: async () => [{ user_id: USER_A.id, tenant_id: TENANT_B }],
+      resolveTenantForUser: async () => SHOWCASE,
+      getShowcaseTenantId: async () => SHOWCASE,
+    };
+    expect(await scopeDepsFor(service).resolveTenantForUser(USER_A.id)).toBe(TENANT_B);
+  });
+});
 
 describe("resolveCallerScope — unauthenticated callers", () => {
   it("scopes to the showcase tenant and keeps the named fingerprint as a row scope", async () => {

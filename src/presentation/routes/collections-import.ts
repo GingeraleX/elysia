@@ -25,7 +25,7 @@ import { analyseCollection } from "../../application/collections/collection-anal
 import type { Settings } from "../../domain/config/defaults";
 import fs from "fs";
 import path from "path";
-import { logInfo } from "../../shared/pipeline-logger";
+import { logInfo, logWarn } from "../../shared/pipeline-logger";
 import { STATUS_BY_CODE } from "../http/errors";
 import { detectFieldDisplayTypes } from "./collections-import/field-display-types";
 import { readStagedUpload, tempDir } from "./collections-import/staged-file";
@@ -295,7 +295,7 @@ export default function createCollectionsImportRoutes(
                 };
               } catch (analysisError) {
                 // LLM analysis failed — fall back to heuristic analysis
-                console.warn(
+                logWarn(
                   "[analyze] LLM analysis failed, falling back to heuristic:",
                   String(analysisError),
                 );

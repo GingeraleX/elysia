@@ -24,7 +24,7 @@ import {
   type ToolName,
   type ToolRegistry,
 } from "./tool-registry";
-import type { GraphNode, GraphPayload } from "@enviria/contracts";
+import type { GraphNode, GraphPayload, PresetOptions } from "@enviria/contracts";
 
 /**
  * The node id a tool's answer hangs off.
@@ -53,8 +53,33 @@ export type GraphReasoningKey =
   | "identityGreeting"
   | "conversationalMeta"
   | "explicitWeb"
+  /**
+   * The router proposed the internet for a question that did not earn it.
+   *
+   * The branch was refused and the documents took the turn, so the reader is
+   * told the system decided — not that the model chose.
+   */
+  | "webNotRequested"
+  /**
+   * The documents had nothing about the question, so the turn looked on the
+   * web.
+   *
+   * The reader did not ask for the internet: the corpus was tried first, and
+   * the second route is what the turn took when it came back empty.
+   */
+  | "webEscalation"
   | "internalBusinessData"
   | "recoveredNonJson"
+  /** The question leans on an earlier turn, so the conversation is the source. */
+  | "conversationRecall"
+  /**
+   * A rule decided the hop, so the model was never asked.
+   *
+   * The rule is deterministic, so the reader is told the branch was taken
+   * rather than chosen — the difference between "the model picked this" and
+   * "the graph said so".
+   */
+  | "ruleFired"
   | "fallbackDocuments"
   | "fallbackDefault";
 
@@ -93,10 +118,10 @@ export interface GraphBuildOptions extends RegistryOptions {
  * having to know about presets.
  */
 export function localizePresetGraph(
-  graph: { nodes: Record<string, GraphNode>; edges: [string, string][] },
+  graph: { nodes: Record<string, GraphNode>; edges: [string, string][]; options?: PresetOptions },
   locale: Locale,
   registry: ToolRegistry = toolRegistry,
-): { nodes: Record<string, GraphNode>; edges: [string, string][] } {
+): { nodes: Record<string, GraphNode>; edges: [string, string][]; options?: PresetOptions } {
   const nodes: Record<string, GraphNode> = {};
 
   for (const [id, node] of Object.entries(graph.nodes)) {
@@ -123,7 +148,57 @@ export function localizePresetGraph(
     nodes[id] = { ...node };
   }
 
-  return { nodes, edges: graph.edges.map(([from, to]): [string, string] => [from, to]) };
+  return {
+    nodes,
+    edges: graph.edges.map(([from, to]): [string, string] => [from, to]),
+    // The options are not localized — they are switches, not words — but they
+    // belong to the graph, so they travel with it.
+    ...(graph.options ? { options: graph.options } : {}),
+  };
+}
+
+/**
+ * Narrow a preset graph to the tools this turn may actually run.
+ *
+ * The canonical preset describes what the tree *may* contain; a deployment
+ * without ERP (or without collections, or SearXNG) must not draw branches the
+ * walk can never take. Tool nodes and their answer leaves go when the tool is
+ * not offered, edges touching them go with them, and a tenant node left
+ * orphaned by a removal is pruned so the picture stays reachable from the
+ * root. Anything the tenant invented under a live tool is kept, as are the
+ * graph's options.
+ */
+export function narrowGraphToTools(
+  graph: { nodes: Record<string, GraphNode>; edges: [string, string][]; options?: PresetOptions },
+  tools: readonly ToolName[],
+  registry: ToolRegistry = toolRegistry,
+): { nodes: Record<string, GraphNode>; edges: [string, string][]; options?: PresetOptions } {
+  const keep = new Set<string>(["root", ...tools]);
+  for (const tool of tools) {
+    for (const outcome of registry.spec(tool).outcomes) keep.add(outcome);
+  }
+  const nodes: Record<string, GraphNode> = {};
+  for (const [id, node] of Object.entries(graph.nodes)) {
+    const base = id.endsWith("_text_response") ? id.slice(0, -"_text_response".length) : "";
+    const owned = registry.isToolName(id) || registry.isToolName(base);
+    if (!owned || keep.has(id)) nodes[id] = node;
+  }
+  let edges = graph.edges.filter(([from, to]) => from in nodes && to in nodes);
+  const reachable = new Set<string>(["root"]);
+  const queue = ["root"];
+  for (const current of queue) {
+    for (const [from, to] of edges) {
+      if (from === current && !reachable.has(to)) {
+        reachable.add(to);
+        queue.push(to);
+      }
+    }
+  }
+  for (const id of Object.keys(nodes)) {
+    if (!reachable.has(id)) delete nodes[id];
+  }
+  edges = edges.filter(([from, to]) => reachable.has(from) && reachable.has(to));
+  return { nodes, edges, ...(graph.options ? { options: graph.options } : {}) };
 }
 
 /**

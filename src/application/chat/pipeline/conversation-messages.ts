@@ -1,20 +1,33 @@
-/** Phrases that make a question depend on the previous one. */
-const REFERENTIAL_PATTERNS =
-  /\b(that|this|those|these|it|they|them|again|continue|more|previous|earlier|above|before|last|you said|you mentioned|follow.?up|the others?|the differences?|differences? between|compared?)\b/i;
+import type { Locale } from "@enviria/contracts/locale";
+import { classifyFollowUp } from "../../../domain/conversation/follow-up";
+import { vocabularyFor } from "../../../domain/conversation/vocabulary";
+import { TURN_CONTENT_BUDGET, trimTurnContent } from "../../../domain/conversation/turn-content";
 
+/** How many of the most recent turns the answer model is shown. */
+const RECENT_TURNS = 4;
+
+/**
+ * The previous turns a question is allowed to lean on.
+ *
+ * A self-contained question gets none: folding history into every answer costs
+ * tokens and invites the model to answer the previous question again. Anything
+ * that refers back — a question about what was said, a request to re-present it,
+ * a request for more on the same subject — gets the recent turns, in the
+ * language the turn is actually in.
+ */
 export function buildConversationMessages(
   query: string,
   history: Array<{ role?: string; content?: string; type?: string; text?: string }>,
+  locale: Locale,
 ): Array<{ role: string; content: string }> {
   if (!history || history.length === 0) return [];
-  if (!REFERENTIAL_PATTERNS.test(query)) return [];
+  if (classifyFollowUp(query, vocabularyFor(locale)) === "fresh") return [];
 
-  // Include last 4 turns max (2 user + 2 assistant) to stay token-efficient
-  const recent = history.slice(-4);
-  return recent
-    .map((t) => ({
-      role: t.role === "assistant" || t.type === "system" ? "assistant" : "user",
-      content: (t.content || t.text || "").slice(0, 500),
+  return history
+    .slice(-RECENT_TURNS)
+    .map((turn) => ({
+      role: turn.role === "assistant" || turn.type === "system" ? "assistant" : "user",
+      content: trimTurnContent(turn.content || turn.text || "", TURN_CONTENT_BUDGET),
     }))
-    .filter((m) => m.content.length > 0);
+    .filter((message) => message.content.length > 0);
 }

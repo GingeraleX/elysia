@@ -13,7 +13,7 @@ import type {
 } from "../../../routes/route-deps";
 import type { ExtractedRecord } from "../../../../application/ingestion/ingestion-engine";
 import { asString } from "../../../../infrastructure/weaviate/graphql-result";
-import { logInfo, plog } from "../../../../shared/pipeline-logger";
+import { logInfo, plog, logWarn, logError } from "../../../../shared/pipeline-logger";
 import { mergeCollectionMetadata } from "../frames";
 
 export type RegistryService = CollectionMetadataPort & CollectionAnalysisPort & ClientPort;
@@ -150,13 +150,11 @@ export async function registerCollection(opts: {
         field_count: fieldInfo.length,
       })
       .catch((e: Error) =>
-        console.warn("[WS] storeAnalysis placeholder failed (non-fatal):", e.message),
+        logWarn("[WS] storeAnalysis placeholder failed (non-fatal):", e.message),
       );
     await weaviateService
       .updateCollectionStatus(collection_name, "analyzed")
-      .catch((e: Error) =>
-        console.warn("[WS] updateCollectionStatus failed (non-fatal):", e.message),
-      );
+      .catch((e: Error) => logWarn("[WS] updateCollectionStatus failed (non-fatal):", e.message));
 
     logInfo(
       `[WS process_collection] Collection metadata registered: ${collection_name} (tenant: ${resolvedTenantId}, records: ${storedCount})`,
@@ -169,7 +167,7 @@ export async function registerCollection(opts: {
       embedder: `${embedderProvider}/${embedderModel}`,
     });
   } catch (metaErr) {
-    console.error(
+    logError(
       "[WS process_collection] ⚠️ Metadata registration FAILED — collection will not appear on the Data page:",
       (metaErr as Error).message,
       metaErr,

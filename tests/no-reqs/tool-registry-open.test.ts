@@ -134,16 +134,37 @@ describe("buildRoutingPrompt", () => {
         '- The user\'s own documents, records, customers, orders, products or reports → "query" (or "aggregate"/"visualize"/"retrieve_structured").',
       );
       expect(prompt.system).toContain(
-        '- Anything outside those documents, or that changes over time → "web_search".',
+        '- The outside world — the news, the weather, today\'s prices, a score, a version → "web_search".',
       );
       expect(prompt.system).toContain(
-        '- Conversation, greetings, capability questions → "text_response".',
+        '- Conversation, greetings, capability questions → "text_response"/"recall".',
+      );
+      // The documents are the default and the web is asked for: the model used
+      // to read "cos'è Arcanode" as a question about a public company and sent
+      // the turn to the internet, where a stranger's answer came back.
+      expect(prompt.system).toContain("- The documents are the default:");
+      expect(prompt.system).toContain(
+        "- Use the web only when the user asks for the internet, or the question is unmistakably about the outside world",
       );
     });
 
     it("should carry the conversation history and the user message", () => {
       expect(prompt.user).toContain("user: hello");
       expect(prompt.user).toContain("what is the refund policy?");
+    });
+  });
+
+  describe("ERP vocabulary", () => {
+    it("never names silkode or the ERP when the tool is not offered", () => {
+      const offered = registeredTools({ hasCollections: true, webSearch: false });
+      const prompt = buildRoutingPrompt({
+        userQuery: "list all the clients",
+        hasCollections: true,
+        conversationHistory: "",
+        availableTools: offered.map((spec) => spec.id),
+      });
+
+      expect(`${prompt.system}\n${prompt.user}`).not.toMatch(/silkode|odoo|\berp\b|\bcrm\b/i);
     });
   });
 });
