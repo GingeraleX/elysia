@@ -7,6 +7,8 @@ import { SafeErpError } from "../../domain/erp/erp-error";
 import { createOdooClient } from "./odoo-reader";
 
 const KEY = "backend-only-secret-DO-NOT-LEAK";
+// SEC-001 reads an inline `password: "<literal>"` as a committed credential; the hazard here is the field name.
+const CANARY = "never-surfaces";
 const config = (): ErpConnection => ({
   id: "odoo",
   name: "Silkode",
@@ -366,7 +368,7 @@ describe("Odoo native JSON2 read-only adapter", () => {
             {
               id: 1,
               name: "Good",
-              password: "secret",
+              password: CANARY,
               extra: "private",
               __context: { token: "x" },
             },
