@@ -10,9 +10,6 @@ concurrency:
   group: security-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 # This repository is a git submodule of the Enviria monorepo and is also a
 # standalone GitHub repository, so it needs its own copy of the secret gate: a
 # rule fixed in the parent repository does not run here when a PR targets this
@@ -24,18 +21,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
+    # gitleaks-action@v2 routes a bot-authored pull request through
+    # ScanPullRequest, which GETs /pulls/N/commits; under `contents: read` alone
+    # that answers 403 with `x-accepted-github-permissions: pull_requests=read`
+    # and the diff scan never runs. Neither fork has Dependabot enabled today, so
+    # this is preventive rather than a repair — the parent repo hit the 403 and
+    # carries the same two lines.
+    permissions:
+      contents: read
+      pull-requests: read
+
     steps:
       - name: Checkout (full history)
-        uses: actions/checkout@v4
+        # v4 runs on Node 20, which every run of this workflow ends by reporting
+        # as deprecated; v7 is what the parent repository moved to.
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Scan the changes for committed secrets
+        # No `with:` block: v2 takes no inputs — it reports `Unexpected input(s)
+        # 'config-path', valid inputs are ['']` — and gitleaks loads
+        # `.gitleaks.toml` from the scanned directory by itself, so dropping the
+        # key loses no rule. Proven against a scratch repo: with the file present
+        # and no `--config`, its allow-list still suppresses the leak that
+        # default rules report.
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          config-path: .gitleaks.toml
 
       - name: Reject committed .env files
         run: |
@@ -72,10 +85,22 @@ jobs:
           # reported by rule id, path and commit, which is all a triager needs.
           # Exit nonzero on a finding so that deleting continue-on-error above is
           # genuinely the only step left needed to make this a hard gate.
+          REPORT=/tmp/gitleaks-history.json
           if /tmp/gitleaks detect --source . --config .gitleaks.toml \
-               --log-opts=--all --redact --no-banner; then
+               --log-opts=--all --redact --no-banner \
+               --report-format json --report-path "$REPORT"; then
             echo "No historical findings"
           else
+            # `--report-path` sends the findings to a file instead of the log, so
+            # the announcement below was pointing at nothing: this repo's history
+            # has findings, and the log said only how many. Print them — rule,
+            # path, line, commit, redacted match — because a purge cannot start
+            # from a count.
+            #
+            # StartLine, not Line: gitleaks 8.30.1 reports each leak as
+            # StartLine/EndLine, and a first run of this step printed
+            # `tests/api/test_config.py:null` for every finding.
+            jq -r '.[] | "  \(.RuleID)  \(.File):\(.StartLine)  \(.Commit[0:8])  \(.Match)"' "$REPORT"
             echo "::warning title=Full-history scan found secrets::Historical findings are listed above."
             echo "Non-blocking until they are purged from history; then delete"
             echo "continue-on-error above and this step will fail the build."
