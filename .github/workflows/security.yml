@@ -96,7 +96,11 @@ jobs:
             # has findings, and the log said only how many. Print them — rule,
             # path, line, commit, redacted match — because a purge cannot start
             # from a count.
-            jq -r '.[] | "  \(.RuleID)  \(.File):\(.Line)  \(.Commit[0:8])  \(.Match)"' "$REPORT"
+            #
+            # StartLine, not Line: gitleaks 8.30.1 reports each leak as
+            # StartLine/EndLine, and a first run of this step printed
+            # `tests/api/test_config.py:null` for every finding.
+            jq -r '.[] | "  \(.RuleID)  \(.File):\(.StartLine)  \(.Commit[0:8])  \(.Match)"' "$REPORT"
             echo "::warning title=Full-history scan found secrets::Historical findings are listed above."
             echo "Non-blocking until they are purged from history; then delete"
             echo "continue-on-error above and this step will fail the build."
